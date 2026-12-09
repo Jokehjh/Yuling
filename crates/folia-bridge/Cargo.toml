@@ -1,0 +1,64 @@
+# Android bridge: app directories, library scan, and queued playback.
+[package]
+name = "folia-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64.workspace = true
+flate2.workspace = true
+lofty.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rustls.workspace = true
+folia-spatial = { path = "../folia-spatial" }
+folia-core.workspace = true
+folia-i18n.workspace = true
+folia-lyrics.workspace = true
+folia-store.workspace = true
+folia-player.workspace = true
+folia-library.workspace = true
+folia-omni.workspace = true
+keyring.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+uniffi.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+lyricchain_native = { path = "../salam-lyricchain" }
+folia-visualizer.workspace = true
+folia-render.workspace = true
+iced_core.workspace = true
+iced_widget.workspace = true
+iced_wgpu.workspace = true
+wgpu.workspace = true
+ndk = "0.9"
+raw-window-handle = "0.6"
+jni.workspace = true
+ndk-context.workspace = true
+# QuickJS needs generated bindings for Android; unify this feature with folia-omni.
+rquickjs = { workspace = true, features = ["bindgen"] }
+rustls-platform-verifier = "=0.7.1"
+
+# UniFFI and the Android context JNI need unsafe. The rest of the workspace forbids it.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

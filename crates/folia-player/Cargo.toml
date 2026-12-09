@@ -1,0 +1,19 @@
+[package]
+name = "folia-player"
+version = "0.1.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+[dependencies]
+folia-core.workspace = true
+realfft = "3.5.1"
+rtrb = "0.4.1"
+rubato = "5.0.1"
+symphonia = { version = "0.6.1", features = ["all"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18.2"
+[build-dependencies]
+cc = "1"

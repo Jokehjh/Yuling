@@ -1,0 +1,24 @@
+# Build output
+target/
+build/
+app/build/
+.gradle/
+*.apk
+*.aab
+*.zip
+
+# Local machine configuration and signing secrets
+local.properties
+*.jks
+*.keystore
+*.p12
+key.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Rust / native intermediates
+*.so
+!app/src/main/jniLibs/**/*.so

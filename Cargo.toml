@@ -1,0 +1,139 @@
+# Android workspace and shared dependency versions.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["test", "crates/cryoglyph"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-only"
+repository = "https://github.com/Techuouo520/Folia-rust-android"
+
+[workspace.dependencies]
+folia-core = { path = "crates/folia-core" }
+folia-i18n = { path = "crates/folia-i18n" }
+folia-lyrics = { path = "crates/folia-lyrics" }
+folia-store = { path = "crates/folia-store" }
+folia-player = { path = "crates/folia-player" }
+folia-library = { path = "crates/folia-library" }
+folia-omni = { path = "crates/folia-omni", default-features = false, features = ["netease", "kugou", "qq"] }
+folia-render = { path = "crates/folia-render" }
+folia-visualizer = { path = "crates/folia-visualizer" }
+aes = "=0.8.4"
+base64 = "0.23.1"
+bytemuck = "1.25.2"
+bytes = "1.12.1"
+chacha20 = "=0.10.2"
+encoding_rs = "0.8.44"
+flate2 = "=1.1.10"
+futures-util = { version = "0.3.34", features = ["sink"] }
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+jni = "=0.22.4"
+keyring = { version = "=4.2.0", features = ["android-native-keyring-store"] }
+lofty = "0.25.5"
+lyon_path = "1.0.19"
+md-5 = "=0.10.6"
+ndk-context = "=0.1.1"
+num-bigint = "=0.4.8"
+parking_lot = "0.12.5"
+qrcode = { version = "=0.14.1", default-features = false }
+quick-xml = "0.42.0"
+rayon = "1.12.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "form", "gzip", "deflate"] }
+ring = "=0.17.14"
+rquickjs = "=0.14.0"
+rsa = "=0.9.10"
+rumqttc = { version = "=0.25.1", default-features = false }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "=0.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["sync", "rt", "time", "net", "macros"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+toml = "1.1.8"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uniffi = "=0.32.2"
+walkdir = "2.5.0"
+webpki-roots = "1.0.12"
+wgpu = "27.0.1"
+zhconv = "0.4.2"
+iced_core = "=0.14.0"
+iced_graphics = { version = "=0.14.0", features = ["geometry"] }
+iced_widget = { version = "=0.14.2", default-features = false, features = ["canvas", "wgpu", "image"] }
+iced_renderer = { version = "=0.14.0", features = ["wgpu"] }
+iced_wgpu = { version = "=0.14.0", features = ["web-colors"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+# SalamPlayer always optimizes its native animation kernels, including debug APKs.
+# Keep Folia's app/bridge debuggable while compiling the imported per-frame scene,
+# BVH occlusion and light packing loops with the same optimization level.
+[profile.dev.package.folia-spatial]
+opt-level = 3
+codegen-units = 1
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+# UniFFI reads its metadata from this library. Gradle strips the copy that goes into the APK.
+strip = false
+
+# Keep hot rendering, audio, spatial and spring paths at opt-level = 3 while shrinking cold paths.
+[profile.release.package.folia-visualizer]
+opt-level = 3
+[profile.release.package.folia-spatial]
+opt-level = 3
+[profile.release.package.folia-player]
+opt-level = 3
+[profile.release.package.lyricchain_native]
+opt-level = 3
+
+[profile.release.package.folia-omni]
+opt-level = "z"
+[profile.release.package.folia-library]
+opt-level = "z"
+[profile.release.package.folia-store]
+opt-level = "z"
+[profile.release.package.folia-i18n]
+opt-level = "z"
+
+# Coverage gamma for dark text in web color mode; see crates/cryoglyph/PATCH.md.
+[patch.crates-io]
+cryoglyph = { path = "crates/cryoglyph" }
+# keyring 4.2's v1 constructor rejects Android. This stand-in opens the native store.
+keyring = { path = "crates/keyring" }
+
+
+[profile.dev.package.folia-player]
+opt-level = 3
+
+
+# The live Monet frame performs shaping and tessellation on its own render thread.
+[profile.dev.package.folia-visualizer]
+opt-level = 3
+[profile.dev.package.cosmic-text]
+opt-level = 3
+[profile.dev.package.lyon_tessellation]
+opt-level = 3
+# Glyph rasterization and FFT execute during live lyric playback in debug builds as well.
+[profile.dev.package.swash]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
