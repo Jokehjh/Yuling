@@ -675,7 +675,7 @@ impl Poster {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_drawFrame(
+pub extern "system" fn Java_top_izuna_yuling_MonetView_drawFrame(
     _: EnvUnowned,
     _: JObject,
     width: i32,
@@ -703,7 +703,7 @@ pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_drawFrame(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_attach(
+pub extern "system" fn Java_top_izuna_yuling_MonetView_attach(
     env: EnvUnowned,
     _: JObject,
     surface: JObject,
@@ -728,12 +728,12 @@ pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_attach(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_detach(_: EnvUnowned, _: JObject) {
+pub extern "system" fn Java_top_izuna_yuling_MonetView_detach(_: EnvUnowned, _: JObject) {
     POSTER.set(None);
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_techuouo520_folia_MonetView_pointer(
+pub extern "system" fn Java_top_izuna_yuling_MonetView_pointer(
     _: EnvUnowned,
     _: JObject,
     kind: i32,

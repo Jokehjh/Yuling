@@ -24,7 +24,7 @@ impl From<jni::errors::Error> for InitError {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_techuouo520_folia_AndroidContext_nativeInit<'local>(
+pub extern "system" fn Java_top_izuna_yuling_AndroidContext_nativeInit<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     context: JObject<'local>,

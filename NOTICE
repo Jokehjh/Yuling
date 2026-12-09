@@ -14,7 +14,8 @@ Copyright (C) 2026 Yuling contributors
   修改内容：
     1. 应用更名为「屿灵」，applicationId 改为 top.izuna.Yuling，替换应用图标；
        Kotlin 包命名空间与 uniffi 绑定包统一改为 top.izuna.yuling，不再使用上游
-       命名空间；Rust crate 目录名（crates/folia-*）保留为内部模块标识。
+       命名空间；Rust 侧 JNI 导出符号同步改为 Java_top_izuna_yuling_*；
+       Rust crate 目录名（crates/folia-*）保留为内部模块标识。
        源码中面向用户的品牌文案改为屿灵。
     2. 移除波点音乐（bodian）与汽水音乐（qishui）在线音源：
        删除 crates/folia-omni/src/providers/{bodian,qishui}，

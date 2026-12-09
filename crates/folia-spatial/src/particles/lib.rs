@@ -14,7 +14,7 @@ unsafe fn dust<'a>(handle: i64) -> Option<&'a mut Dust> {
 /// `pixels`: the cover drawn small (`sw` × `sh` ARGB, transparent outside its outline), over a
 /// cover of `width` × `height` units, `unit` units to a dp; the wind blows along (`wind_x`, `wind_y`).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDust_nativeCreate(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialDust_nativeCreate(
     env: Env,
     _class: JObject,
     pixels: JObject,
@@ -42,7 +42,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDu
 
 /// Cells (high 32 bits) and grains (low 32 bits): the quads the step arrays must hold.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDust_nativeCapacity(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialDust_nativeCapacity(
     _env: Env,
     _class: JObject,
     handle: i64,
@@ -54,7 +54,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDu
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDust_nativeDestroy(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialDust_nativeDestroy(
     _env: Env,
     _class: JObject,
     handle: i64,
@@ -67,7 +67,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDu
 /// Moves on by `dt` and fills the quads; `counts` gets mask quads, dust quads, and 1 once the
 /// whole picture has given way. Returns 0 once the last grain is gone.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialDust_nativeStep(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialDust_nativeStep(
     env: Env,
     _class: JObject,
     handle: i64,

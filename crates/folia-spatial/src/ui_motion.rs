@@ -202,7 +202,7 @@ impl Bubble {
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_bubble(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_bubble(
     env: Env,
     _: JObject,
     array: JObject,
@@ -230,7 +230,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_bubb
 
 // Shared closed-form solution for the album camera, collection entry and hand-to-hand flight.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_travel(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_travel(
     env: Env,
     _: JObject,
     array: JObject,
@@ -288,7 +288,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_trav
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_albumPose(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_albumPose(
     env: Env,
     _: JObject,
     array: JObject,
@@ -314,7 +314,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_albu
 /// A reversible camera from the preview footprint into the full lyric viewport.
 /// Output is normalized bounds, uniform zoom, pixel release, lyric alpha and portal alpha.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_lyricsPortalPose(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_lyricsPortalPose(
     env: Env,
     _: JObject,
     array: JObject,
@@ -354,7 +354,7 @@ fn lyrics_portal_pose(progress: f32, left: f32, top: f32, right: f32, bottom: f3
 /// Pixel coverage grows radially from the tapped preview. Detached frontier cells drift
 /// outwards and join their final grid positions. Hashes are stable for exact reverse playback.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_lyricsPixels(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_lyricsPixels(
     env: Env,
     _: JObject,
     array: JObject,
@@ -458,7 +458,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_lyri
 // Frame packet: one edge x per row, then (column, lane, inset, dx, dy) per live group.
 // At most eight columns are in flight even at the last scan step.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_scan(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_scan(
     env: Env,
     _: JObject,
     array: JObject,
@@ -513,7 +513,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_scan
 /// Controls register unshifted rectangles in root pixels. Propagate displacement
 /// from the bottom upwards only between horizontally intersecting controls.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_clearance(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_clearance(
     env: Env,
     _: JObject,
     array: JObject,
@@ -554,7 +554,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_clea
 
 /// Quarter turn around the avatar. State carries angular velocity through a navigation reversal.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_backDock(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_backDock(
     env: Env,
     _: JObject,
     array: JObject,
@@ -618,7 +618,7 @@ fn player_reflow(state: &mut [f64], targets: &[f64], seconds: f64) -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_MotionKernel_playerReflow(
+pub unsafe extern "system" fn Java_top_izuna_yuling_MotionKernel_playerReflow(
     env: Env,
     _: JObject,
     array: JObject,

@@ -5,7 +5,7 @@ use jni::{array_length, direct_range, Critical, Env, JObject};
 const FALSE: u8 = 0;
 const TRUE: u8 = 1;
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeCoverAccent(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeCoverAccent(
     env: Env,
     _class: JObject,
     pixels: JObject,
@@ -21,7 +21,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 pub mod daily_spatial;
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeCoverClusters(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeCoverClusters(
     env: Env,
     _class: JObject,
     pixels: JObject,
@@ -56,7 +56,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 mod daily_snapshot;
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySnapshotPixels(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySnapshotPixels(
     env: Env,
     _class: JObject,
     rgba: JObject,
@@ -80,14 +80,14 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySpatialCreate(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySpatialCreate(
     _env: Env,
     _class: JObject,
 ) -> i64 {
     daily_spatial::create()
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySpatialRelease(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySpatialRelease(
     _env: Env,
     _class: JObject,
     id: i64,
@@ -95,7 +95,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     daily_spatial::release(id)
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySpatialCommand(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySpatialCommand(
     _env: Env,
     _class: JObject,
     id: i64,
@@ -111,7 +111,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     }
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySpatialHit(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySpatialHit(
     _env: Env,
     _class: JObject,
     id: i64,
@@ -121,7 +121,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     daily_spatial::hit(id, x, y)
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailySpatialStep(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailySpatialStep(
     env: Env,
     _class: JObject,
     id: i64,
@@ -159,7 +159,7 @@ fn lyric_preload_quota(period_ns: i64, elapsed_ns: i64, cost_ns: i64, remaining:
     (budget / cost_ns.max(100_000)).clamp(1, 4).min(remaining as i64) as i32
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeLyricPreloadQuota(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeLyricPreloadQuota(
     _env: Env,
     _class: JObject,
     period: i64,
@@ -184,7 +184,7 @@ mod lyric_preload_tests {
 
 mod render_policy;
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeFrameSubmission(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeFrameSubmission(
     _env: Env,
     _class: JObject,
     frame: i64,
@@ -197,7 +197,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     render_policy::submission(frame, deadline, now, last, cost, waiting != 0)
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeFrameDrawCost(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeFrameDrawCost(
     _env: Env,
     _class: JObject,
     previous: i64,
@@ -206,7 +206,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     render_policy::draw_cost(previous, sample)
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeLoudnessRamp(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeLoudnessRamp(
     _env: Env,
     _class: JObject,
     from: i32,
@@ -218,7 +218,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeFrameUploadAllowance(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeFrameUploadAllowance(
     _env: Env,
     _class: JObject,
     deadline: i64,
@@ -229,7 +229,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyBlurRegions(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyBlurRegions(
     _env: Env,
     _class: JObject,
     h: i32,
@@ -241,7 +241,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     render_policy::blur_regions(h, d, t, b, r)
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyMeshLevel(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyMeshLevel(
     _env: Env,
     _class: JObject,
     s: f32,
@@ -252,7 +252,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyPackInstances(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyPackInstances(
     env: Env,
     _class: JObject,
     input: JObject,
@@ -287,7 +287,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyContextBlurKernel(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyContextBlurKernel(
     env: Env,
     _class: JObject,
     radius: f32,
@@ -309,7 +309,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyRhineMesh(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyRhineMesh(
     env: Env,
     _class: JObject,
     kind: i32,
@@ -327,7 +327,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     }
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyRhineIndexedMesh(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyRhineIndexedMesh(
     env: Env,
     _class: JObject,
     kind: i32,
@@ -354,7 +354,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     }
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyRhinePack(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyRhinePack(
     env: Env,
     _class: JObject,
     scene: JObject,
@@ -388,7 +388,7 @@ pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNa
     }
 }
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_github_techuouo520_folia_spatial_SpatialNative_nativeDailyRhinePackChanged(
+pub unsafe extern "system" fn Java_top_izuna_yuling_spatial_SpatialNative_nativeDailyRhinePackChanged(
     env: Env,
     _class: JObject,
     scene: JObject,
