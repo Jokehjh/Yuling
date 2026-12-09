@@ -1,5 +1,5 @@
 # Android bindings use the packaged JNA native runtime.
 [bindings.kotlin]
-package_name = "io.github.techuouo520.folia.bridge"
+package_name = "top.izuna.yuling.bridge"
 cdylib_name = "folia_bridge"
 android = true

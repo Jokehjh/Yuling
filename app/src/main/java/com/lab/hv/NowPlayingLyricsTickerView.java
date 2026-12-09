@@ -35,7 +35,7 @@ import androidx.annotation.Nullable;
 import com.lab.hv.util.AppStrings;
 import com.lab.hv.util.HdrColor;
 import com.lab.hv.util.LyricsStyleStore;
-import io.github.techuouo520.folia.R.string;
+import top.izuna.yuling.R.string;
 import com.lab.xui.Interpolator.BezierControl;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -799,7 +799,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    }
 
    /** Folia already parsed its provider's lyrics, including the independently supplied translation. */
-   public void setMonetLines(@NonNull List<io.github.techuouo520.folia.bridge.MonetTickerLine> source) {
+   public void setMonetLines(@NonNull List<top.izuna.yuling.bridge.MonetTickerLine> source) {
       long token = ++this.lyricsParseToken;
       this.lyricsParseInFlight = true;
       this.lyricsParseExecutor.execute(() -> {
@@ -807,7 +807,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
             List<TimedLine> lines = new ArrayList<>(source.size());
             List<String> translations = new ArrayList<>(source.size());
             List<KaraokeTimeline> subtitles = new ArrayList<>(source.size());
-            for (io.github.techuouo520.folia.bridge.MonetTickerLine line : source) {
+            for (top.izuna.yuling.bridge.MonetTickerLine line : source) {
                List<Long> times = line.getWordTimes();
                List<Integer> ends = line.getWordEnds();
                KaraokeTimeline timeline = buildKaraokeTimeline(times, ends, line.getText());

@@ -148,7 +148,7 @@ fun releaseProperty(name: String, alternate: String): String? {
 }
 
 android {
-    namespace = "io.github.techuouo520.folia"
+    namespace = "top.izuna.yuling"
     compileSdk = libs.versions.compileSdk.get().toInt()
     ndkVersion = ndkRevision
     buildToolsVersion = libs.versions.buildTools.get()
@@ -158,6 +158,8 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = configuredVersionCode
         versionName = configuredVersionName
+        val updateSource = providers.gradleProperty("YULING_UPDATE_SOURCE").orNull.orEmpty()
+        buildConfigField("String", "UPDATE_SOURCE", "\"${updateSource.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         ndk { abiFilters += targetAbi }
     }
     val storePath = releaseProperty("RELEASE_STORE_FILE", "storeFile")

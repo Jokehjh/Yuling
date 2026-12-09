@@ -17,11 +17,11 @@
 
 本仓库基于 Folia-rust-android 的 v0.1.2 源码快照（对应原版 0.1.0.24 功能面）修改，主要变更：
 
-1. **品牌**：应用名改为「屿灵」，applicationId 改为 `top.izuna.Yuling`，图标替换为自有设计；码内可见文案统一为屿灵。
+1. **品牌**：应用名改为「屿灵」，applicationId 改为 `top.izuna.Yuling`，图标替换为自有设计；Kotlin 包命名空间（含 uniffi 绑定）统一改为 `top.izuna.yuling`，不再使用上游命名空间；码内可见文案统一为屿灵。
 2. **移除两个在线音源**：波点音乐、汽水音乐在 Rust 内核层不再注册（删除 provider 与 feature），不是界面隐藏；曲库来源仅保留网易云、酷狗、QQ 音乐。
 3. **移除赞助条**：歌词页赞助卡片、多语言赞助文案、`sponsors.json` 全部删除。
 4. **关于页重做**：版本卡、`android-arm64` / 正式版标签、检查更新、更新源、包名与来源说明。
-5. **应用内更新**：读取自建清单页，下载 APK 后交系统安装器；包含进度显示、重定向跟随、失败重试、包名/版本校验与缓存复用。
+5. **应用内更新**：读取构建参数 `YULING_UPDATE_SOURCE` 指定的清单页（默认空，未配置时不联网检查），下载 APK 后交系统安装器；包含进度显示、重定向跟随、失败重试、包名/版本校验与缓存复用。同时移除上游的签名自动更新通道（`UpdateManager`），不再请求上游更新域名。
 6. **下载目录**：默认 `Music/Yuling`。
 7. **性能**：封面解码上限 768、主页目录刷新降频、封面等待超时收敛；动画效果未删减。
 
@@ -33,7 +33,7 @@
 - 网易云 / 酷狗 / QQ 音乐扫码登录、搜索、歌单与在线播放
 - 空间封面墙、合集与专辑页、莫奈歌词页、悬浮歌词、横屏歌词
 - 音效与均衡器、深浅色与外观设置、歌词导入导出
-- 应用内检查更新（自建更新源）
+- 应用内检查更新（更新源由构建参数指定）
 
 ## 构建
 
@@ -49,8 +49,10 @@ cp local.properties.example local.properties   # 填入 sdk.dir
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 export LIBCLANG_PATH=$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/lib
-./gradlew :app:assembleRelease
+./gradlew :app:assembleRelease -PYULING_UPDATE_SOURCE=https://example.com/your-manifest
 ```
+
+`YULING_UPDATE_SOURCE` 指向你的更新清单页（本项目的清单格式见 `YulingUpdater`，需含 `@@MANIFEST@@` JSON 块）；不传则应用内不检查更新。
 
 签名通过环境变量或 `local.properties` 提供，**不要把 keystore 与口令提交到仓库**：
 
@@ -65,7 +67,7 @@ RELEASE_KEY_PASSWORD=...
 
 ## 更新源
 
-`app/src/main/java/io/github/techuouo520/folia/YulingUpdater.kt` 中的 `SOURCE` 指向本项目维护者的更新清单页。自行构建发布时请替换为你自己的清单地址与签名，否则会检查到他人的安装包（签名不同也无法覆盖安装）。
+更新地址不再硬编码，而是由构建参数 `YULING_UPDATE_SOURCE` 注入 `BuildConfig.UPDATE_SOURCE`；仓库默认值为空，克隆后构建不会连到任何人的更新通道。发布时请填写自己的清单地址并使用自己的签名。
 
 ## 许可证与义务（重要）
 
