@@ -23,10 +23,15 @@
 
 AndroidX、Jetpack Compose、Media3 等按 Apache-2.0 授权；UniFFI 生成的绑定按其上游许可（MPL-2.0）使用。
 
+## 预编译库
+
+- `app/libs/hiddenapibypass-6.1.aar` — HiddenApiBypass（作者 Rikka），Apache-2.0，用于反射访问隐藏 API。
+
 ## 素材
 
-- `assets/nebbia/` — 见目录内 `nebbiaRaindrop.LICENSE.txt`
-- `app/src/main/assets/shaders/` — 本项目与上游自有着色器代码
-- `docs/icon.png` — 本项目维护者提供的应用图标
+- `app/src/main/assets/nebbia/` — 笔画数据由 AnimCJK 生成，按 **Arphic Public License** 分发，原文见同目录 `ARPHICPL.TXT`、`COPYING.txt`、`NOTICE.txt`；该目录内容不在 AGPL-3.0 授权范围内。
+- `app/src/main/assets/shaders/` — 本项目与上游自有着色器代码，随 AGPL-3.0 分发。
+- `docs/icon.png` — 本项目维护者提供的应用图标，不来自上游。
+- 应用内展示的音乐平台名称与图标为各平台商标，仅用于标识对应平台，归各权利人所有，不在本项目授权范围内；本项目与这些平台无关联。
 
 如你是权利人并认为此处署名有误，请提交 Issue，我们会及时更正。
