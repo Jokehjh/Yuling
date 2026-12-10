@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>屿灵 · 让每一首曲子，都有自己的位置</title>
+<meta name="description" content="屿灵是一款本地与在线都能听的音乐播放器：本地曲库、三方登录、跟唱歌词、悬浮歌词，开与不开网络，音乐都在。">
+<link rel="icon" type="image/png" href="assets/icon-360.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<style>
+:root{
+  --paper:#fcfdfe;
+  --ink:#0d1522;
+  --dim:#5b6a7e;
+  --dimmer:#8d99a9;
+  --line:rgba(13,21,34,.10);
+  --aqua:#37a9c4;
+  --mint:#4fbf92;
+  --max:1140px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+a,button{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+a:focus,a:focus-visible,button:focus,button:focus-visible{outline:none;box-shadow:none}
+html{scroll-behavior:smooth}
+body{
+  background:var(--paper);color:var(--ink);
+  font-family:"Noto Sans SC",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;line-height:1.7;overflow-x:hidden;
+}
+.serif{font-family:"Noto Serif SC","Songti SC",serif}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 28px}
+.dim{color:var(--dim)}
+
+/* ---------- ambient jelly ---------- */
+.ambient{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;contain:strict;will-change:transform}
+.blob{position:absolute;opacity:.9;will-change:transform;backface-visibility:hidden}
+.blob.a{width:78vw;height:66vw;left:-18vw;top:-14vh;background:radial-gradient(closest-side,#d5f3fb 0%,#e2f8fd 48%,rgba(226,248,253,0) 76%);animation:swim 26s ease-in-out infinite}
+.blob.b{width:68vw;height:58vw;right:-16vw;top:8vh;background:radial-gradient(closest-side,#dcf8ec 0%,#e8fbf3 48%,rgba(232,251,243,0) 76%);animation:swim 32s ease-in-out infinite reverse}
+.blob.c{width:84vw;height:54vw;left:14vw;bottom:-16vh;background:radial-gradient(closest-side,#e6edfb 0%,#eff4fd 46%,rgba(239,244,253,0) 74%);animation:swim 40s ease-in-out infinite}
+@keyframes swim{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(2vw,-2.4vh,0) scale(1.06)}}
+main,header,footer{position:relative;z-index:2}
+
+/* ---------- nav ---------- */
+header{position:sticky;top:0;z-index:30;background:var(--paper);
+  box-shadow:0 1px 0 rgba(13,21,34,.05);
+  border-bottom:1px solid rgba(13,21,34,.06)}
+.nav{display:flex;align-items:center;justify-content:space-between;height:66px}
+.brand{display:flex;align-items:center;gap:10px;font-size:15px;letter-spacing:.12em}
+.brand img{width:28px;height:28px;border-radius:13%;box-shadow:0 6px 16px rgba(55,169,196,.2)}
+.nav ul{display:flex;gap:26px;list-style:none;font-size:13.5px;color:var(--dim)}
+.nav ul a{display:inline-block;--ty:0px;transform:translateY(var(--ty)) scale(1);transition:transform .17s cubic-bezier(.3,.75,.4,1),color .3s;user-select:none;-webkit-user-select:none}
+.brand{--ty:0px;transform:translateY(var(--ty)) scale(1);transition:transform .17s cubic-bezier(.3,.75,.4,1)}
+.nav ul a:hover{color:var(--ink)}
+.nav .cta{display:flex;gap:10px;align-items:center}
+ .pill{--ty:0px;border:1px solid var(--line);border-radius:999px;padding:9px 18px;font-size:13px;background:rgba(255,255,255,.7);
+  transform:translateY(var(--ty)) scale(1);transform-origin:50% 50%;
+  transition:transform .17s cubic-bezier(.3,.75,.4,1),background .3s,box-shadow .3s,border-color .3s;white-space:nowrap;
+  user-select:none;-webkit-user-select:none;will-change:transform}
+@media (hover:hover){
+  .pill:hover{--ty:-2px;background:#fff;border-color:rgba(13,21,34,.18);box-shadow:0 10px 26px rgba(13,21,34,.09)}
+}
+.pill.solid{background:linear-gradient(120deg,#79d3e6,#37a9c4 52%,#4fbf92);color:#fff;border-color:transparent;font-weight:600;
+  box-shadow:0 12px 28px rgba(55,169,196,.28)}
+.pill.solid:hover{filter:brightness(1.05);box-shadow:0 16px 36px rgba(55,169,196,.34)}
+
+
+/* ---------- hero ---------- */
+.hero-grid{display:flex;flex-direction:column;align-items:center;gap:0}
+.hero-visual{display:flex;flex-direction:column;align-items:center;order:-1}
+.kicker{display:none}
+.hero .lead.sub{font-size:15px;color:#6b7b8f;margin-top:12px}
+.visual-cap{display:none}
+.hero{padding:88px 0 24px;text-align:center;position:relative}
+.stagehalo{position:relative;width:320px;height:220px;margin:0 auto}
+.goo{position:absolute;inset:0}
+.goo i{position:absolute;display:block;border-radius:50%;will-change:transform;backface-visibility:hidden}
+.goo i:nth-child(1){width:150px;height:150px;left:48px;top:26px;background:radial-gradient(closest-side,#d3f4fa 0%,#bfeaf3 52%,rgba(191,234,243,0) 80%);animation:jelly1 8s ease-in-out infinite}
+.goo i:nth-child(2){width:104px;height:104px;right:44px;top:52px;background:radial-gradient(closest-side,#ddf8ec 0%,#c6efdc 52%,rgba(198,239,220,0) 80%);animation:jelly2 9s ease-in-out infinite}
+.goo i:nth-child(3){width:72px;height:72px;left:118px;bottom:16px;background:radial-gradient(closest-side,#ecf1fd 0%,#d8e4f9 52%,rgba(216,228,249,0) 80%);animation:jelly3 7s ease-in-out infinite}
+@keyframes jelly1{0%,100%{transform:translate(0,0) scale(1)}40%{transform:translate(-12px,8px) scale(1.06,.94)}70%{transform:translate(10px,-6px) scale(.95,1.05)}}
+@keyframes jelly2{0%,100%{transform:translate(0,0) scale(1)}45%{transform:translate(14px,-10px) scale(.94,1.07)}75%{transform:translate(-8px,6px) scale(1.05,.95)}}
+@keyframes jelly3{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(-10px,-8px) scale(1.08,.92)}}
+.hero .icon{position:absolute;left:50%;top:44px;width:118px;height:118px;border-radius:13%;transform:translateX(-50%);
+  box-shadow:0 26px 60px rgba(20,60,80,.24);animation:breathe 6s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:translateX(-50%) translateY(0) scale(1)}50%{transform:translateX(-50%) translateY(-7px) scale(1.02)}}
+.hero h1{font-size:clamp(62px,10vw,124px);line-height:1;font-weight:600;letter-spacing:.08em;margin-top:6px;
+  background:linear-gradient(180deg,#16212f 25%,#35536a 70%,#37a9c4 110%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .latin{margin-top:16px;font-size:12px;letter-spacing:.52em;color:var(--dimmer);text-indent:.52em}
+.hero .lead{margin:30px auto 0;max-width:620px;font-size:clamp(16px,2vw,19px);color:#3f4e61;line-height:1.95;font-weight:300}
+.hero .lead em{font-style:normal;color:var(--aqua);font-weight:500}
+.hero .actions{margin-top:36px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.hero .fine{margin-top:18px;font-size:12.5px;color:var(--dimmer)}
+.meta{margin:46px auto 0;display:flex;flex-wrap:wrap;justify-content:center;gap:9px;max-width:780px}
+.chip{border:1px solid rgba(13,21,34,.1);border-radius:999px;padding:8px 16px;font-size:12.5px;color:#4c5b6e;background:rgba(255,255,255,.72);
+  box-shadow:0 2px 6px rgba(13,21,34,.04)}
+.scrollcue{margin:58px auto 0;display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--dimmer);font-size:11.5px;letter-spacing:.18em}
+.scrollcue i{width:1px;height:42px;background:linear-gradient(to bottom,rgba(55,169,196,.7),transparent);animation:cue 2.4s ease-in-out infinite}
+@keyframes cue{0%,100%{transform:scaleY(.6);transform-origin:top;opacity:.5}50%{transform:scaleY(1);opacity:1}}
+
+/* ---------- one-take ---------- */
+.take{padding:96px 0 40px}
+.take-head{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;margin-bottom:24px;flex-wrap:wrap}
+.take-head h2{font-size:clamp(28px,4vw,40px);font-weight:600;line-height:1.3}
+.take-head p{color:var(--dim);font-size:14px;max-width:360px}
+.take-grid{display:grid;grid-template-columns:1fr 1fr;gap:max(4vw,40px);align-items:start}
+.chapters{position:relative}
+.chapter{min-height:86vh;display:flex;flex-direction:column;justify-content:center;padding:10vh 0}
+.chapter .k{display:flex;align-items:center;gap:12px;font-size:11px;letter-spacing:.22em;color:var(--dimmer);margin-bottom:18px}
+.chapter .k b{font-family:"Noto Serif SC",serif;font-size:26px;font-weight:600;color:var(--aqua);letter-spacing:0;line-height:1}
+.chapter .k s{width:34px;height:1px;background:rgba(13,21,34,.18);text-decoration:none}
+.chapter h3{font-size:clamp(26px,3.4vw,38px);line-height:1.35;font-weight:600;margin-bottom:16px;letter-spacing:.01em}
+.chapter h3 em{font-style:normal;color:transparent;background:linear-gradient(100deg,#37a9c4,#4fbf92);-webkit-background-clip:text;background-clip:text}
+.chapter p{color:var(--dim);font-size:15px;max-width:420px;margin-bottom:22px}
+.chapter .tags{display:flex;flex-wrap:wrap;gap:8px}
+.tagline{border:1px solid rgba(13,21,34,.1);background:rgba(255,255,255,.7);border-radius:999px;padding:5px 12px;font-size:11.5px;color:#536174}
+.chapter{opacity:.42;transition:opacity .7s cubic-bezier(.22,1,.36,1)}
+.chapter.on{opacity:1}
+.take-stage{position:relative}
+.pinned{position:sticky;top:calc(50vh - 320px);display:flex;flex-direction:column;align-items:center;gap:26px}
+.phone{width:310px;height:626px;border-radius:48px;padding:9px;position:relative;
+  background:linear-gradient(155deg,#ffffff,#eef4f8 46%,#ffffff);
+  box-shadow:0 44px 90px rgba(16,40,60,.18),0 8px 22px rgba(16,40,60,.10),inset 0 0 0 1px rgba(255,255,255,.9);
+  transition:box-shadow .5s}
+.phone::after{content:"";position:absolute;inset:-1px;border-radius:49px;box-shadow:inset 0 0 0 1px rgba(13,21,34,.06);pointer-events:none}
+.phone.squish{animation:squish .9s cubic-bezier(.34,1.56,.64,1)}
+@keyframes squish{0%{transform:scale(1)}28%{transform:scale(1.035,.962)}52%{transform:scale(.978,1.024)}76%{transform:scale(1.008,.994)}100%{transform:scale(1)}}
+.screen{width:100%;height:100%;border-radius:40px;overflow:hidden;position:relative;background:#f7fafc}
+.notch{position:absolute;top:14px;left:50%;transform:translateX(-50%);width:86px;height:21px;border-radius:11px;background:#0d1522;z-index:9;opacity:.9}
+.panel{position:absolute;inset:0;opacity:0;transform:scale(1.05) translateY(8px);will-change:transform,opacity;
+  transition:opacity .46s ease,transform .68s cubic-bezier(.34,1.4,.6,1);pointer-events:none}
+.panel.on{opacity:1;transform:none}
+
+/* panel 1: library */
+.lib{padding:64px 16px 18px;height:100%;display:flex;flex-direction:column}
+.lib .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;font-size:11.5px;color:#43536a;font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{aspect-ratio:1;border-radius:12px;position:relative;overflow:hidden;box-shadow:0 6px 14px rgba(20,50,70,.10)}
+.tile::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 52%,rgba(255,255,255,.55))}
+.t1{background:linear-gradient(135deg,#79d3e6,#bfeee4)}
+.t2{background:linear-gradient(135deg,#a9b7ea,#e2d6f2)}
+.t3{background:linear-gradient(135deg,#f4b9a4,#f6dcc4)}
+.t4{background:linear-gradient(135deg,#9fdcb9,#d9f0d2)}
+.t5{background:linear-gradient(135deg,#a9c8ee,#dfeafb)}
+.t6{background:linear-gradient(135deg,#e8d3a9,#f5ead2)}
+.now{position:absolute;bottom:18px;left:14px;right:14px;border-radius:16px;padding:10px 12px;background:rgba(255,255,255,.86);
+  border:1px solid rgba(255,255,255,.9);display:flex;align-items:center;gap:10px;
+  box-shadow:0 16px 34px rgba(20,50,70,.14)}
+.now .c{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#79d3e6,#bfeee4);flex:none}
+.now .txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.now .txt span{font-size:11px;color:#16212f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.now .txt b{font-size:9.5px;font-weight:400;color:#3aa083;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bars{display:flex;gap:2px;align-items:flex-end;height:15px;flex:none}
+.bars i{width:2.5px;border-radius:2px;background:#37a9c4;animation:eq 1.1s ease-in-out infinite}
+.bars i:nth-child(2){animation-delay:.14s}.bars i:nth-child(3){animation-delay:.28s}.bars i:nth-child(4){animation-delay:.42s}
+@keyframes eq{0%,100%{height:4px;opacity:.45}50%{height:14px;opacity:1}}
+
+/* panel 2: lyrics */
+.lyrics{padding:72px 24px 22px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative;
+  background:radial-gradient(120% 90% at 20% 0%,#f2f9fb,#fbfdfe 60%,#f7fbfc)}
+.lyrics .song{position:absolute;top:62px;left:24px;font-size:11px;color:#6b7b8f;letter-spacing:.06em}
+.lyrics .line{font-size:19.5px;line-height:1.7;font-weight:500;color:#c3ccd8;margin-bottom:8px;letter-spacing:.02em}
+.lyrics .on{color:transparent;background:linear-gradient(100deg,#16212f 5%,#37a9c4 55%,#4fbf92 95%);-webkit-background-clip:text;background-clip:text;font-weight:700}
+.lyrics .progress{margin-top:20px;height:3px;border-radius:3px;background:rgba(13,21,34,.1);position:relative;overflow:hidden}
+.lyrics .progress::after{content:"";position:absolute;left:0;top:0;height:100%;width:46%;border-radius:3px;background:linear-gradient(90deg,#79d3e6,#4fbf92)}
+.lyrics .ctl{display:flex;justify-content:space-between;margin-top:14px;color:#5b6a7e;font-size:10px}
+.monet{position:absolute;right:-26px;top:44px;width:112px;height:142px;border-radius:16px;opacity:.8;filter:blur(1px);
+  background:linear-gradient(160deg,#cfeaf2,#eaf6f9);border:1px solid rgba(255,255,255,.9);box-shadow:0 18px 40px rgba(20,50,70,.14)}
+
+/* panel 3: floating */
+.floatwrap{position:relative;height:100%;background:linear-gradient(160deg,#eef6f9,#f9fcfd)}
+.floatwrap .home{position:absolute;inset:0;padding:80px 22px;opacity:.8;
+  background:repeating-linear-gradient(180deg,transparent 0 54px,rgba(13,21,34,.05) 54px 55px)}
+.floatwrap .home b{display:block;height:13px;width:56%;border-radius:7px;background:rgba(13,21,34,.10);margin-bottom:17px}
+.floatwrap .home b:nth-child(2){width:38%;opacity:.7}
+.floatwrap .home b:nth-child(3){width:64%;opacity:.5}
+.floatpill{position:absolute;left:15px;right:15px;bottom:108px;border-radius:22px;padding:13px 15px;
+  background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(255,255,255,.82));border:1px solid rgba(255,255,255,.95);
+  box-shadow:0 22px 46px rgba(20,50,70,.18)}
+.floatpill .row{display:flex;align-items:center;gap:9px}
+.floatpill .dot{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#79d3e6,#bfeee4);flex:none}
+.floatpill .row span{font-size:10.5px;color:#16212f;font-weight:500}
+.floatpill .line{margin-top:8px;font-size:12.5px;color:#5b6a7e}
+.floatpill .line strong{color:#2f9a78;font-weight:600}
+.lockm{position:absolute;top:66px;right:16px;font-size:10px;color:#2f9a78;border:1px solid rgba(47,154,120,.32);border-radius:999px;padding:4px 9px;background:rgba(255,255,255,.8)}
+
+/* panel 4: settings */
+.settings{padding:66px 16px 18px}
+.settings h4{font-size:13px;color:#16212f;margin-bottom:12px;font-weight:600}
+.tabs{display:flex;gap:14px;font-size:10.5px;color:#8d99a9;margin-bottom:14px}
+.tabs b{color:#2f9a78;font-weight:600;border-bottom:1px solid #2f9a78;padding-bottom:3px}
+.card{border-radius:15px;background:#fff;border:1px solid rgba(13,21,34,.07);padding:13px;margin-bottom:10px;box-shadow:0 8px 20px rgba(20,50,70,.05)}
+.item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 2px}
+.lab{font-size:11.5px;color:#16212f}
+.sub{font-size:9.5px;color:#8d99a9;display:block;margin-top:2px}
+.sw{width:34px;height:20px;border-radius:999px;background:linear-gradient(120deg,#79d3e6,#4fbf92);position:relative;flex:none}
+.sw::after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.sw.off{background:rgba(13,21,34,.14)}
+.sw.off::after{right:16px}
+.slider{margin-top:8px;height:3px;border-radius:3px;background:rgba(13,21,34,.1);position:relative}
+.slider::before{content:"";position:absolute;left:0;top:0;height:100%;width:58%;border-radius:3px;background:linear-gradient(90deg,#79d3e6,#4fbf92)}
+.slider::after{content:"";position:absolute;left:58%;top:50%;width:12px;height:12px;border-radius:50%;background:#fff;border:1px solid rgba(13,21,34,.15);transform:translate(-50%,-50%);box-shadow:0 2px 8px rgba(55,169,196,.4)}
+
+.rail{display:flex;gap:8px}
+.rail i{width:7px;height:7px;border-radius:50%;background:rgba(13,21,34,.16);transition:.5s}
+.rail i.on{background:var(--aqua);box-shadow:0 0 0 5px rgba(55,169,196,.12)}
+
+/* ---------- film ---------- */
+.film-sec{padding:110px 0 20px}
+.film-head{text-align:center;margin-bottom:44px}
+.film-head h2{font-size:clamp(28px,4vw,42px);font-weight:600;line-height:1.35}
+.film-head p{color:var(--dim);font-size:14px;margin-top:10px}
+.film{border-radius:26px;overflow:hidden;background:#fff;border:1px solid rgba(13,21,34,.08);
+  box-shadow:0 40px 90px rgba(16,40,60,.14)}
+.film video{display:block;width:100%;height:auto;aspect-ratio:16/9}
+.film .cap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:18px 24px;font-size:12px;color:#6b7b8f;border-top:1px solid rgba(13,21,34,.06)}
+.film .cap span{white-space:nowrap}
+
+/* ---------- download ---------- */
+.download{padding:112px 0 30px}
+.dl-grid{display:grid;grid-template-columns:1.12fr .88fr;gap:22px;align-items:stretch}
+.dlcard{border-radius:28px;padding:38px;background:linear-gradient(150deg,#ffffff,#f2f9fb);
+  border:1px solid rgba(13,21,34,.08);box-shadow:0 34px 80px rgba(16,40,60,.12)}
+.dlcard .top{display:flex;gap:18px;align-items:center;margin-bottom:22px}
+.dlcard img{width:60px;height:60px;border-radius:13%;box-shadow:0 14px 30px rgba(20,50,70,.18)}
+.dlcard .v{font-size:13px;color:var(--dim)}
+.dlcard .v strong{display:block;font-size:22px;color:var(--ink);font-weight:600;margin-top:4px}
+.dlcard p{color:var(--dim);font-size:14px}
+.dlcard .btns{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
+.dlcard .fine{margin-top:16px;font-size:12px;color:var(--dimmer);line-height:1.85}
+.spec{border-radius:28px;padding:32px;border:1px solid rgba(13,21,34,.08);background:rgba(255,255,255,.72);
+  display:flex;flex-direction:column;justify-content:space-between}
+.spec .row{display:flex;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid rgba(13,21,34,.06);font-size:13.5px}
+.spec .row:last-child{border-bottom:0}
+.spec .row span{color:var(--dimmer)}
+.spec .note{margin-top:16px;font-size:12px;color:var(--dimmer);line-height:1.8}
+
+/* ---------- open source ---------- */
+.os{padding:112px 0 40px}
+.os-head{margin-bottom:36px}
+.os-head h2{font-size:clamp(28px,4vw,40px);font-weight:600}
+.os-head p{color:var(--dim);font-size:14px;margin-top:8px;max-width:520px}
+.os-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.oscard{border-radius:24px;padding:32px;border:1px solid rgba(13,21,34,.08);background:rgba(255,255,255,.78);
+  transition:transform .45s cubic-bezier(.34,1.56,.64,1),box-shadow .35s,border-color .35s}
+.oscard{--ty:0px;transform:translateY(var(--ty)) scale(1);transform-origin:50% 50%;
+  transition:transform .17s cubic-bezier(.3,.75,.4,1),box-shadow .35s,border-color .35s;will-change:transform;user-select:none;-webkit-user-select:none}
+@media (hover:hover){.oscard:hover{--ty:-4px;box-shadow:0 22px 50px rgba(16,40,60,.12);border-color:rgba(55,169,196,.36)}}
+.oscard .tag{font-size:11px;letter-spacing:.2em;color:var(--aqua);margin-bottom:12px}
+.oscard h4{font-size:18px;font-weight:600;margin-bottom:10px}
+.oscard p{font-size:13.5px;color:var(--dim)}
+.legal{margin-top:30px;font-size:12.5px;color:var(--dimmer);max-width:780px;line-height:1.9}
+
+/* ---------- footer ---------- */
+footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30px}
+.foot{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;font-size:12.5px;color:var(--dimmer)}
+.foot .fl{display:flex;gap:9px;align-items:center}
+.foot img{width:22px;height:22px;border-radius:13%}
+.foot a{color:#4c5b6e}
+.foot a:hover{color:var(--ink)}
+
+/* ---------- 果冻按压 / 回弹 ---------- */
+.qpress.qpress{transform:translateY(var(--ty,0px)) scale(.935,.88)}
+.qpop{animation:qpop .64s cubic-bezier(.22,1,.36,1) both}
+@keyframes qpop{
+  0%{transform:translateY(var(--ty,0px)) scale(.935,.88)}
+  32%{transform:translateY(var(--ty,0px)) scale(1.06,1.105)}
+  56%{transform:translateY(var(--ty,0px)) scale(.978,.962)}
+  76%{transform:translateY(var(--ty,0px)) scale(1.014,1.008)}
+  100%{transform:translateY(var(--ty,0px)) scale(1)}
+}
+.stagehalo{--ty:0px}
+.stagehalo.qpop{animation:qpop-soft .72s cubic-bezier(.22,1,.36,1) both}
+@keyframes qpop-soft{
+  0%{transform:scale(.975)}
+  34%{transform:scale(1.028)}
+  62%{transform:scale(.992)}
+  100%{transform:scale(1)}
+}
+.reveal{opacity:0;transform:translateY(24px);transition:opacity .9s cubic-bezier(.16,1,.3,1),transform .9s cubic-bezier(.16,1,.3,1)}
+.reveal.in{opacity:1;transform:none}
+
+@media (max-width:900px){
+  .nav ul{display:none}
+  .hero{padding-top:64px}
+  .take-grid{grid-template-columns:1fr;gap:0}
+  .chapters{order:2}
+  .take-stage{order:1}
+  .pinned{position:sticky;top:86px;z-index:5;padding:8px 0 12px;background:linear-gradient(to bottom,var(--paper) 70%,rgba(252,253,254,0))}
+  .phone{width:270px;height:548px}
+  .chapter{min-height:auto;padding:64px 0}
+  .chapter p{max-width:none}
+  .dl-grid,.os-grid{grid-template-columns:1fr}
+  .film .cap{flex-direction:column;align-items:flex-start}
+  .film-sec,.download,.os{padding-top:80px}
+}
+/* 隐藏平台浮层水印（用户要求） */
+.ccm-header-watermark{display:none !important;opacity:0 !important;visibility:hidden !important}
+/* ================= 电脑版（≥1024px）================= */
+@media (min-width:1024px){
+  .wrap{max-width:1200px;padding:0 44px}
+  .nav{height:74px}
+  .brand img{width:32px;height:32px}
+  .nav ul{gap:32px;font-size:14px}
+
+  .hero{padding:0}
+  .hero-grid{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,.96fr);
+    gap:clamp(44px,5vw,96px);align-items:center;text-align:left;
+    min-height:calc(100vh - 210px);padding:72px 0 56px}
+  .hero-copy{order:0}
+  .hero-visual{order:1;position:relative;padding:10px 0;justify-content:center}
+  .hero .icon{mix-blend-mode:multiply}
+  .hero-visual::before{content:"";position:absolute;width:min(46vw,620px);aspect-ratio:1;left:50%;top:44%;transform:translate(-50%,-50%);
+    border-radius:50%;background:radial-gradient(closest-side,rgba(214,244,250,.55),rgba(226,251,243,.32) 55%,rgba(252,253,254,0) 78%);pointer-events:none}
+  .kicker{display:block;font-size:11.5px;letter-spacing:.3em;color:var(--dimmer);margin-bottom:20px}
+  .hero .stagehalo{width:340px;height:244px;margin:0 auto;transform:scale(1.5);transform-origin:50% 50%}
+  .hero h1{font-size:clamp(84px,8.4vw,132px);letter-spacing:.05em;margin-top:0;line-height:.98}
+  .hero .latin{margin-top:14px;font-size:12.5px;letter-spacing:.64em;text-indent:.64em}
+  .hero .lead{margin:30px 0 0;max-width:520px;font-size:clamp(17px,1.35vw,20px);line-height:1.95}
+  .hero .lead.sub{margin-top:10px;font-size:15px}
+  .hero .actions{margin-top:34px;justify-content:flex-start}
+  .hero .actions .pill{padding:12px 22px;font-size:13.5px}
+  .hero .fine{margin-top:16px}
+  .hero .meta{margin:34px 0 0;justify-content:flex-start;max-width:560px}
+  .visual-cap{display:flex;align-items:center;gap:14px;margin-top:26px;font-size:12.5px;color:var(--dimmer);letter-spacing:.06em}
+  .visual-cap .serif{color:var(--dim);font-size:15px;letter-spacing:.1em}
+  .visual-cap::before{content:"";width:44px;height:1px;background:rgba(13,21,34,.18)}
+  .scrollcue{margin:18px auto 44px}
+
+  .take{padding:118px 0 60px}
+  .take-head{margin-bottom:18px}
+  .take-grid{grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:clamp(56px,6vw,112px);align-items:stretch}
+  .take-stage{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;height:100%;min-height:100%}
+  .chapter{min-height:74vh;padding:0}
+  .chapter h3{font-size:clamp(32px,2.7vw,42px)}
+  .chapter p{font-size:15.5px;max-width:440px}
+  .chapter .k b{font-size:30px}
+  .tagline{padding:7px 14px;font-size:12px}
+  .pinned{top:calc(50vh - 372px);gap:30px}
+  .phone{width:340px;height:700px;border-radius:52px}
+  .screen{border-radius:44px}
+
+  .film-sec{padding:130px 0 40px}
+  .film-head{display:flex;justify-content:space-between;align-items:flex-end;gap:40px;margin-bottom:40px}
+  .film-head h2{font-size:clamp(34px,3.4vw,50px);max-width:640px}
+  .film-head p{max-width:340px;text-align:right;font-size:14.5px}
+  .film{max-width:1040px;margin:0 auto}
+
+  .download{padding:120px 0 40px}
+  .dl-grid{gap:34px}
+  .os{padding:110px 0 60px}
+  .os .os-grid{gap:26px}
+  footer{padding:56px 0 44px}
+}
+</style>
+</head>
+<body>
+<div class="ambient"><span class="blob a"></span><span class="blob b"></span><span class="blob c"></span></div>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top"><img src="assets/icon-360.png" alt="屿灵图标"><span class="serif">屿灵</span></a>
+    <ul>
+      <li><a href="#features">功能</a></li>
+      <li><a href="#motion">动效</a></li>
+      <li><a href="#download">下载</a></li>
+      <li><a href="#opensource">开源</a></li>
+    </ul>
+    <div class="cta">
+      <a class="pill" href="https://github.com/Jokehjh/Yuling" target="_blank" rel="noopener">GitHub</a>
+      <a class="pill solid" href="#download">下载</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="kicker">ANDROID MUSIC PLAYER · 0.1.0.32</p>
+        <h1 class="serif">屿灵</h1>
+        <p class="latin">YULING</p>
+        <p class="lead">让每一首曲子，都有自己的位置。<br>本地曲库、三方登录、跟唱歌词、悬浮歌词，<em>一一安放</em>。</p>
+        <p class="lead sub">开与不开网络，音乐都在。</p>
+        <div class="actions">
+          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.1.0.32/Yuling-v0.1.0.32-open.apk">下载 0.1.0.32</a>
+          <a class="pill" href="#features">看看它能做什么</a>
+        </div>
+        <p class="fine">Android 8.0 及以上 · arm64 · 约 39 MB · 与旧版同签名，可直接覆盖安装</p>
+        <div class="meta">
+          <span class="chip">本地扫描与播放</span>
+          <span class="chip">网易云 / QQ / 酷狗</span>
+          <span class="chip">逐字跟唱歌词</span>
+          <span class="chip">桌面悬浮歌词</span>
+          <span class="chip">低频增压与均衡</span>
+          <span class="chip">深浅色与外观缩放</span>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <div class="stagehalo">
+          <div class="goo"><i></i><i></i><i></i></div>
+          <img class="icon" src="assets/icon-360.png" alt="屿灵应用图标">
+        </div>
+        <p class="visual-cap"><span class="serif">屿灵</span><span>本地与在线，同一套曲库</span></p>
+      </div>
+    </div>
+    <div class="scrollcue"><span>SCROLL</span><i></i></div>
+  </section>
+
+  <section class="take" id="features">
+    <div class="wrap">
+      <div class="take-head reveal">
+        <h2 class="serif">一镜到底，<br>看得见它怎么换气</h2>
+        <p>不切页，不跳转。镜头停在同一台机器上，功能自己接上来。</p>
+      </div>
+      <div class="take-grid">
+        <div class="chapters">
+          <article class="chapter on">
+            <div class="k"><b>01</b><s></s><span>LIBRARY</span></div>
+            <h3>曲库<em>一眼成墙</em></h3>
+            <p>全盘或指定目录扫描，按音频文件头识别，过滤过短的提示音。封面补齐后，歌曲铺成一面墙。</p>
+            <div class="tags"><span class="tagline">本地扫描</span><span class="tagline">封面墙</span><span class="tagline">播放队列</span></div>
+          </article>
+          <article class="chapter">
+            <div class="k"><b>02</b><s></s><span>LYRICS</span></div>
+            <h3>歌词<em>逐字咬在拍上</em></h3>
+            <p>逐字时间轴跟着唱，词与曲咬在同一拍。雾笺、雨夜窗景、莫奈几种样式，换一种心情听同一首歌。</p>
+            <div class="tags"><span class="tagline">逐字高亮</span><span class="tagline">横屏歌词</span><span class="tagline">导入导出</span></div>
+          </article>
+          <article class="chapter">
+            <div class="k"><b>03</b><s></s><span>FLOATING</span></div>
+            <h3>切出去，<em>歌还在眼前</em></h3>
+            <p>悬浮歌词浮在其他应用之上，双行显示带翻译或下一句预览，字号配色随你调。锁定之后不挡手。</p>
+            <div class="tags"><span class="tagline">桌面悬浮</span><span class="tagline">双行预览</span><span class="tagline">触摸穿透</span></div>
+          </article>
+          <article class="chapter">
+            <div class="k"><b>04</b><s></s><span>SOUND</span></div>
+            <h3>声音可以调，<em>界面也是</em></h3>
+            <p>低频增压只作用于内置扬声器，强度随系统音量智能调整；界面缩放从 90% 到 130%，深浅色一并照顾。</p>
+            <div class="tags"><span class="tagline">低频增压</span><span class="tagline">界面缩放</span><span class="tagline">深浅色</span></div>
+          </article>
+        </div>
+
+        <div class="take-stage">
+          <div class="pinned">
+            <div class="phone" id="phone">
+              <div class="screen">
+                <div class="notch"></div>
+
+                <div class="panel on">
+                  <div class="lib">
+                    <div class="top"><span>曲库 · 1049</span><span>≡</span></div>
+                    <div class="grid">
+                      <div class="tile t1"></div><div class="tile t2"></div><div class="tile t3"></div>
+                      <div class="tile t4"></div><div class="tile t5"></div><div class="tile t6"></div>
+                      <div class="tile t3"></div><div class="tile t1"></div><div class="tile t5"></div>
+                    </div>
+                    <div class="now">
+                      <div class="c"></div>
+                      <div class="txt"><span>晚风</span><b>副歌 · 正在跟唱</b></div>
+                      <div class="bars"><i></i><i></i><i></i><i></i></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="lyrics">
+                    <div class="monet"></div>
+                    <div class="song">晚风 · 陈婧霏</div>
+                    <div class="line">就让我，随风去</div>
+                    <div class="line on">吹过你，吹过我</div>
+                    <div class="line">吹散在，人海里</div>
+                    <div class="progress"></div>
+                    <div class="ctl"><span>02:14</span><span>⏮ &nbsp; ⏸ &nbsp; ⏭</span><span>04:38</span></div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="floatwrap">
+                    <div class="home"><b></b><b></b><b></b><b></b></div>
+                    <span class="lockm">已锁定 · 触摸穿透</span>
+                    <div class="floatpill">
+                      <div class="row"><div class="dot"></div><span>晚风 · 陈婧霏</span></div>
+                      <div class="line">吹过你，吹过我，<strong>吹散在人海里</strong></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="settings">
+                    <h4>声音</h4>
+                    <div class="tabs"><b>声音</b><span>播放</span><span>外观</span><span>关于</span></div>
+                    <div class="card">
+                      <div class="item"><div><span class="lab">低频增压</span><span class="sub">仅作用于内置扬声器</span></div><div class="sw"></div></div>
+                      <div class="item" style="display:block;padding-top:10px">
+                        <div style="display:flex;justify-content:space-between"><span class="lab">智能强度</span><span class="sub" style="margin:0">自动</span></div>
+                        <div class="slider"></div>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div class="item"><div><span class="lab">界面缩放</span><span class="sub">100%</span></div><div class="sw off"></div></div>
+                      <div class="item"><div><span class="lab">播放条</span><span class="sub">胶囊样式</span></div><div class="sw"></div></div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+            <div class="rail" id="rail"><i class="on"></i><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="film-sec" id="motion">
+    <div class="wrap">
+      <div class="film-head reveal">
+        <h2 class="serif">它动起来，不像一张 PPT</h2>
+        <p>二十五秒，一件件功能在镜头里接力，没有一页是停住不动的大字报。</p>
+      </div>
+      <div class="film reveal">
+        <video id="promo" src="assets/promo.mp4" muted loop playsinline preload="metadata" aria-label="屿灵宣传片"></video>
+        <div class="cap"><span>屿灵 · 功能演示</span><span>1920×1080 · 60fps · 25s · 无音轨</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="download" id="download">
+    <div class="wrap">
+      <div class="take-head reveal" style="margin-bottom:36px">
+        <h2 class="serif" style="font-size:clamp(28px,4vw,40px)">下载</h2>
+        <p>同一个证书签名，从任何旧版本覆盖安装都不会丢数据。</p>
+      </div>
+      <div class="dl-grid reveal">
+        <div class="dlcard">
+          <div class="top">
+            <img src="assets/icon-360.png" alt="屿灵图标">
+            <div class="v">当前版本<strong>0.1.0.32</strong></div>
+          </div>
+          <p>本次修复：一首歌播完后不再停住，自动接下一首；并对部分设备尾部时钟停摆做了兜底。</p>
+          <div class="btns">
+            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.1.0.32/Yuling-v0.1.0.32-open.apk">下载 APK</a>
+            <a class="pill" href="https://github.com/Jokehjh/Yuling/releases" target="_blank" rel="noopener">历史版本</a>
+          </div>
+          <p class="fine">首次安装需在系统设置里允许“安装未知应用”。若已装旧版，直接覆盖即可。</p>
+        </div>
+        <div class="spec">
+          <div>
+            <div class="row"><span>系统要求</span><span>Android 8.0+</span></div>
+            <div class="row"><span>架构</span><span>arm64-v8a</span></div>
+            <div class="row"><span>安装包</span><span>约 39 MB</span></div>
+            <div class="row"><span>包名</span><span>top.izuna.Yuling</span></div>
+            <div class="row"><span>许可</span><span>AGPL-3.0</span></div>
+          </div>
+          <p class="note">首次启动会请求音乐目录权限，用于扫描本地音频与同名歌词；不授权也能只用在线功能。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="os" id="opensource">
+    <div class="wrap">
+      <div class="os-head reveal">
+        <h2 class="serif">开源</h2>
+        <p>屿灵基于 Folia-rust-android 二次开发，沿用 AGPL-3.0，源码与安装包同仓发布。</p>
+      </div>
+      <div class="os-grid reveal">
+        <a class="oscard" href="https://github.com/Jokehjh/Yuling" target="_blank" rel="noopener">
+          <div class="tag">SOURCE</div>
+          <h4>源码仓库</h4>
+          <p>完整可编译工程、构建说明、修改声明与第三方许可清单，都在这里。</p>
+        </a>
+        <a class="oscard" href="https://github.com/Techuouo520/Folia-rust-android" target="_blank" rel="noopener">
+          <div class="tag">UPSTREAM</div>
+          <h4>上游项目</h4>
+          <p>Folia-rust-android（作者 Techuouo520）。屿灵与其无隶属关系，也不使用其名称与图标。</p>
+        </a>
+      </div>
+      <p class="legal">依据 AGPL-3.0，你可以复制、修改、分发屿灵，但分发（包括以网络服务方式提供）时必须同样以 AGPL-3.0 提供完整对应源码，并保留版权与修改声明。内置在线音乐接口来自第三方平台，本项目不托管任何音乐内容。</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div class="fl"><img src="assets/icon-360.png" alt=""><span class="serif">屿灵</span><span>·</span><span>让音乐，各得其所</span></div>
+    <div><span>© 2026 Yuling · AGPL-3.0 · </span><a href="https://github.com/Jokehjh/Yuling" target="_blank" rel="noopener">GitHub</a></div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  const chapters=[...document.querySelectorAll('.chapter')];
+  const panels=[...document.querySelectorAll('.panel')];
+  const dots=[...document.querySelectorAll('#rail i')];
+  const phone=document.getElementById('phone');
+  let active=-1;
+
+  function setActive(i){
+    if(i===active) return;
+    active=i;
+    panels.forEach((p,k)=>p.classList.toggle('on',k===i));
+    dots.forEach((d,k)=>d.classList.toggle('on',k===i));
+    chapters.forEach((c,k)=>c.classList.toggle('on',k===i));
+    phone.classList.remove('squish');
+    void phone.offsetWidth;
+    phone.classList.add('squish');
+  }
+
+  if('IntersectionObserver' in window){
+    const io=new IntersectionObserver((entries)=>{
+      entries.forEach(e=>{
+        if(e.isIntersecting){
+          const i=chapters.indexOf(e.target);
+          if(i>=0) setActive(i);
+        }
+      });
+    },{rootMargin:'-45% 0px -45% 0px',threshold:0});
+    chapters.forEach(c=>io.observe(c));
+
+    const io2=new IntersectionObserver((es)=>{
+      es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io2.unobserve(e.target);}});
+    },{threshold:.15,rootMargin:'0px 0px -6% 0px'});
+    document.querySelectorAll('.reveal').forEach(el=>io2.observe(el));
+  }else{
+    document.querySelectorAll('.reveal').forEach(el=>el.classList.add('in'));
+  }
+
+  // ---------- 果冻按压：按下塌陷 · 松手回弹 ----------
+  let pressed=null;
+  const SEL='a,button,.pill,.oscard,.brand';
+  function jellyDown(el){
+    pressed=el; el.classList.remove('qpop'); el.classList.add('qpress');
+  }
+  function jellyUp(el){
+    const t=el||pressed; pressed=null; if(!t) return;
+    t.classList.remove('qpress');
+    void t.offsetWidth;
+    t.classList.add('qpop');
+    const done=(ev)=>{ if(ev.animationName==='qpop'||ev.animationName==='qpop-soft'){ t.classList.remove('qpop'); t.removeEventListener('animationend',done);} };
+    t.addEventListener('animationend',done);
+  }
+  document.addEventListener('pointerdown',(e)=>{
+    const el=e.target.closest?e.target.closest(SEL):null;
+    if(el) jellyDown(el);
+  },{passive:true});
+  ['pointerup','pointercancel'].forEach(k=>document.addEventListener(k,(e)=>{
+    if(!pressed) return;
+    const el=e.target.closest?e.target.closest(SEL):null;
+    jellyUp(el===pressed?el:pressed);
+  },{passive:true}));
+  document.addEventListener('pointerleave',()=>{ if(pressed) jellyUp(pressed); },{passive:true});
+
+  // ---------- 返回 / 退出回来时的果冻招呼 ----------
+  function returnBounce(){
+    const halo=document.querySelector('.stagehalo');
+    if(halo){
+      halo.classList.remove('qpop'); void halo.offsetWidth; halo.classList.add('qpop');
+      halo.addEventListener('animationend',()=>halo.classList.remove('qpop'),{once:true});
+    }
+    document.querySelectorAll('.hero .actions .pill').forEach((el,i)=>{
+      setTimeout(()=>{
+        el.classList.remove('qpop'); void el.offsetWidth; el.classList.add('qpop');
+        el.addEventListener('animationend',()=>el.classList.remove('qpop'),{once:true});
+      },70+i*90);
+    });
+  }
+  window.addEventListener('pageshow',(e)=>{ if(e.persisted) returnBounce(); });
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') returnBounce(); });
+
+  // 视频：只在进入视口时播放，滚出即暂停，避免首屏解码抢资源
+  const promo=document.getElementById('promo');
+  if(promo){
+    if('IntersectionObserver' in window){
+      const vio=new IntersectionObserver((es)=>{
+        es.forEach(e=>{
+          if(e.isIntersecting){ const p=promo.play(); if(p&&p.catch) p.catch(()=>{}); }
+          else { promo.pause(); }
+        });
+      },{threshold:.55});
+      vio.observe(promo);
+    }else{
+      const p=promo.play(); if(p&&p.catch) p.catch(()=>{});
+    }
+  }
+
+  // 背景视差：仅桌面精确指针，且整体位移一次 transform，不触发布局
+  const ambient=document.querySelector('.ambient');
+  if(ambient && matchMedia('(pointer:fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    let raf=null,tx=0,ty=0;
+    window.addEventListener('pointermove',(ev)=>{
+      tx=(ev.clientX/window.innerWidth-.5)*10;
+      ty=(ev.clientY/window.innerHeight-.5)*8;
+      if(raf) return;
+      raf=requestAnimationFrame(()=>{
+        ambient.style.transform='translate3d('+tx+'px,'+ty+'px,0)';
+        raf=null;
+      });
+    },{passive:true});
+  }
+})();
+</script>
+</body>
+</html>
