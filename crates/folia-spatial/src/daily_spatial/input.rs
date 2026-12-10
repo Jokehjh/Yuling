@@ -119,14 +119,38 @@ impl State {
                 self.y.jump(self.y.value + b / self.zoom.value);
             }
             5 => {
-                self.lead_x = (a * 0.15).clamp(-320., 320.);
-                self.lead_y = (b * 0.15).clamp(-320., 320.);
-                self.quiet = 0.12;
                 self.follow = false;
-                self.x.velocity = a.clamp(-2400.0, 2400.0) / self.zoom.value;
-                self.y.velocity = b.clamp(-2400.0, 2400.0) / self.zoom.value;
-                self.x.target = self.x.value + self.x.velocity * 0.12;
-                self.y.target = self.y.value + self.y.velocity * 0.12;
+                let speed = (a * a + b * b).sqrt();
+                // A slow release eases the wall onto the card nearest the viewport centre, so a
+                // drag that ends mid-air still lands on a poster instead of between two of them.
+                let snapped = if speed < 120. && !self.pinching {
+                    self.candidates
+                        .iter()
+                        .filter(|cell| !self.is_lifted(cell.0) && cell.2 >= 0.)
+                        .min_by(|left, right| left.2.total_cmp(&right.2))
+                        .map(|cell| (cell.0, cell.3, cell.4, cell.2))
+                } else {
+                    None
+                };
+                let snap = snapped.filter(|cell| cell.3.sqrt() > 16.);
+                if let Some((_, sx, sy, _)) = snap {
+                    let (cx, cy, _, _) = self.camera();
+                    self.lead_x = 0.;
+                    self.lead_y = 0.;
+                    self.x.velocity = 0.;
+                    self.y.velocity = 0.;
+                    self.x.target = self.x.value + (cx - sx) / self.zoom.value;
+                    self.y.target = self.y.value + (cy - sy) / self.zoom.value;
+                    self.quiet = 0.32;
+                } else {
+                    self.lead_x = (a * 0.15).clamp(-320., 320.);
+                    self.lead_y = (b * 0.15).clamp(-320., 320.);
+                    self.quiet = 0.12;
+                    self.x.velocity = a.clamp(-2400.0, 2400.0) / self.zoom.value;
+                    self.y.velocity = b.clamp(-2400.0, 2400.0) / self.zoom.value;
+                    self.x.target = self.x.value + self.x.velocity * 0.12;
+                    self.y.target = self.y.value + self.y.velocity * 0.12;
+                }
             }
             6 => {
                 let zoom_min = self.min_zoom();
