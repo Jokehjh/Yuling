@@ -74,6 +74,8 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                         status = "检查失败：更新源不可达"; busy = false
                     } else if (!YulingUpdater.isNewer(info.version, version)) {
                         status = "已是最新版本 $version"; busy = false
+                    } else if (info.version == YulingUpdater.skipped(context)) {
+                        status = "已跳过 ${info.version}，可在下方「跳过此版本」恢复"; busy = false
                     } else {
                         status = "发现新版本 ${info.version}，开始下载"
                         val progress: (Int) -> Unit = { percent ->
@@ -89,6 +91,27 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                         else "下载完成，正在调起安装器"
                     }
                 }
+                }
+            }
+            var skipped by remember { mutableStateOf(YulingUpdater.skipped(context)) }
+            AboutAction("跳过此版本",
+                if (skipped.isBlank()) "标记后检查更新会略过该版本，不提醒也不下载"
+                else "已跳过 $skipped · 点按恢复提醒",
+                ink, accent, enabled = interactive && !busy,
+            ) {
+                if (skipped.isBlank()) {
+                    val info = YulingUpdater.checkSelected(context)
+                    if (info == null) status = "检查失败：更新源不可达"
+                    else if (!YulingUpdater.isNewer(info.version, version)) status = "已是最新版本 $version，无需跳过"
+                    else {
+                        YulingUpdater.skip(context, info.version)
+                        skipped = info.version
+                        status = "已跳过 ${info.version}"
+                    }
+                } else {
+                    YulingUpdater.unskip(context)
+                    skipped = ""
+                    status = "已恢复更新提醒"
                 }
             }
             val channel = remember { mutableStateOf(YulingUpdater.channel(context)) }

@@ -21,6 +21,7 @@ internal object YulingUpdater {
     const val CHANNEL_GITHUB = "github"
     private const val PREFS = "yuling.update"
     private const val CHANNEL_KEY = "channel"
+    private const val SKIP_KEY = "skipped"
     private const val GITHUB_API = "https://api.github.com/repos/Jokehjh/Yuling/releases/latest"
 
     fun channel(context: Context): String =
@@ -28,6 +29,18 @@ internal object YulingUpdater {
 
     fun setChannel(context: Context, value: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(CHANNEL_KEY, value).apply()
+    }
+
+    /** A version the user asked to be left alone; cleared from Settings when they want it back. */
+    fun skipped(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SKIP_KEY, "").orEmpty()
+
+    fun skip(context: Context, version: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SKIP_KEY, version).apply()
+    }
+
+    fun unskip(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(SKIP_KEY).apply()
     }
 
     fun channelLabel(context: Context): String =
