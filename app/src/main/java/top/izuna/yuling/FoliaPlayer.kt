@@ -39,6 +39,9 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var released=false
     private val appContext = context.applicationContext
     private var lastHistoryKey: String? = null
+    private var statKey: String? = null
+    private var statPosition = 0.0
+    private var pendingStatSeconds = 0.0
     private var cachedGeneration = Long.MIN_VALUE
     private var cachedIndex = -1
     private var cachedItems = emptyList<MediaItemData>()
@@ -83,7 +86,22 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
                         if (key != lastHistoryKey) {
                             lastHistoryKey = key
                             scope.launch(Dispatchers.IO) { PlayHistory.add(appContext, track) }
+                            scope.launch(Dispatchers.IO) { PlayStats.addListen(appContext, track.artist) }
                         }
+                        // 听歌时长：按播放进度增量累加，每满 10 秒落盘一次，避免频繁写盘。
+                        val sameTrack = key == statKey
+                        if (sameTrack && result.first.state == TransportState.PLAYING) {
+                            val delta = result.first.positionSeconds - statPosition
+                            if (delta > 0.0 && delta <= 5.0) pendingStatSeconds += delta
+                            if (pendingStatSeconds >= 10.0) {
+                                val chunk = pendingStatSeconds
+                                pendingStatSeconds = 0.0
+                                scope.launch(Dispatchers.IO) { PlayStats.addSeconds(appContext, chunk) }
+                            }
+                        } else if (!sameTrack) {
+                            pendingStatSeconds = 0.0
+                        }
+                        statPosition = result.first.positionSeconds
                     }
                     updateArtwork(result.first)
                     onSnapshot(result.first)

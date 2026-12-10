@@ -49,6 +49,26 @@ impl Source {
         cancelled: Arc<AtomicBool>,
         waiting: Arc<AtomicBool>,
     ) -> Result<Self, PlayerError> {
+        // Non-standard files (ID3-tagged or junk-prefixed .m4a) defeat the probe; retry past the prefix.
+        match Self::try_open(input, cancelled.clone(), waiting.clone(), 0) {
+            Ok(source) => Ok(source),
+            Err(first) => {
+                if input.download.is_some() {
+                    return Err(first);
+                }
+                let Some(offset) = sniff_offset(&input.path) else { return Err(first) };
+                tracing::info!(path = %input.path.display(), offset, "retrying probe past container prefix");
+                Self::try_open(input, cancelled, waiting, offset).map_err(|_| first)
+            }
+        }
+    }
+
+    fn try_open(
+        input: &AudioInput,
+        cancelled: Arc<AtomicBool>,
+        waiting: Arc<AtomicBool>,
+        offset: u64,
+    ) -> Result<Self, PlayerError> {
         let path = &input.path;
         let probing = Arc::new(AtomicBool::new(true));
         let linear_seek = Arc::new(AtomicBool::new(false));
@@ -58,7 +78,13 @@ impl Source {
                 probing: probing.clone(),
                 linear_seek: linear_seek.clone(),
             }),
-            None => Box::new(File::open(path).map_err(|source| PlayerError::Open { path: path.to_owned(), source })?),
+            None => {
+                let mut file = File::open(path).map_err(|source| PlayerError::Open { path: path.to_owned(), source })?;
+                if offset > 0 {
+                    file.seek(SeekFrom::Start(offset)).map_err(|source| PlayerError::Open { path: path.to_owned(), source })?;
+                }
+                Box::new(file)
+            }
         };
         let mut hint = Hint::new();
         if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
@@ -155,4 +181,32 @@ impl symphonia::core::io::MediaSource for Streaming {
     fn byte_len(&self) -> Option<u64> {
         if self.probing.load(Ordering::Acquire) { self.reader.byte_len() } else { self.reader.content_len() }
     }
+}
+
+/// Byte offset of the first plausible container header, or `None` when the file already starts clean.
+fn sniff_offset(path: &Path) -> Option<u64> {
+    const WINDOW: usize = 64 * 1024;
+    let mut file = File::open(path).ok()?;
+    let mut head = vec![0u8; WINDOW];
+    let filled = file.read(&mut head).ok()?;
+    head.truncate(filled);
+    if head.starts_with(b"ID3") && head.len() >= 10 {
+        let size = syncsafe(&head[6..10]);
+        let offset = 10 + u64::from(size);
+        if offset > 0 && offset < filled as u64 {
+            return Some(offset);
+        }
+    }
+    for marker in [b"ftyp".as_slice(), b"OggS", b"fLaC", b"RIFF"] {
+        if let Some(index) = head.windows(marker.len()).position(|window| window == marker) {
+            if index >= 4 {
+                return Some((index - 4) as u64);
+            }
+        }
+    }
+    None
+}
+
+fn syncsafe(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0u32, |size, byte| (size << 7) | u32::from(*byte & 0x7f))
 }

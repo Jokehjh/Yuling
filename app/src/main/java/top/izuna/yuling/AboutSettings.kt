@@ -133,6 +133,17 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 ) { PerfLog.share(context) }
             }
         }
+        WindowGroup("听歌统计", dark) {
+            var stats by remember { mutableStateOf(PlayStats.summary(context)) }
+            AboutInfo("今日听歌", PlayStats.duration(stats.todaySeconds), ink)
+            AboutInfo("累计听歌", PlayStats.duration(stats.totalSeconds), ink)
+            AboutInfo("播放次数", "${stats.listens} 次", ink)
+            AboutInfo("最常听", if (stats.topArtist.isBlank()) "还没有记录" else "${stats.topArtist}（${stats.topArtistListens} 次）", ink)
+            AboutAction("清空统计", "只清空本地计数，不影响播放历史", ink, accent, enabled = interactive) {
+                PlayStats.clear(context)
+                stats = PlayStats.summary(context)
+            }
+        }
         WindowGroup("关于", dark) {
             AboutInfo("屿灵", "版本 $version", ink)
             AboutInfo("本项目基于 Folia-rust 二次开发", null, ink)
