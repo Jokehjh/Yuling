@@ -139,6 +139,13 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                     delay(900)
                 }
             }
+            var compat by remember { mutableStateOf(RenderCompat.enabled) }
+            AboutAction("兼容渲染",
+                if (compat) "已开启：顶栏与卡片不再做实时模糊，低配机更稳" else "低配机卡顿或掉帧时可开启，牺牲毛玻璃换流畅",
+                ink, accent, enabled = interactive,
+            ) {
+                compat = RenderCompat.toggle(context)
+            }
             AboutAction("性能日志",
                 when {
                     !perfRunning -> "开启后逐秒采样帧率、掉帧率与最长单帧，仅用于排查卡顿"

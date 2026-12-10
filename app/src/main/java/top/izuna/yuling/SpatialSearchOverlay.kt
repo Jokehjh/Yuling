@@ -9,7 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -129,9 +131,18 @@ internal fun SpatialSearchBubble(
         }
     }
 
-    val matched = remember(items, trimmed) {
+    var letter by remember { mutableStateOf<Char?>(null) }
+    val buckets = remember(items) {
+        items.mapIndexedNotNull { index, item ->
+            initialOf(item.name)?.let { it to IndexedSpatialItem(index, item) }
+        }
+    }
+    LaunchedEffect(scope) { if (scope != SearchScope.CURRENT) letter = null }
+    val matched = remember(items, trimmed, letter, buckets) {
         if (trimmed.isEmpty()) {
-            items.take(40).mapIndexed { index, item -> IndexedSpatialItem(index, item) }
+            val pool = if (letter == null) items.take(40).mapIndexed { index, item -> IndexedSpatialItem(index, item) }
+            else buckets.filter { it.first == letter }.map { it.second }
+            pool
         } else {
             items.mapIndexedNotNull { index, item ->
                 if (item.name.contains(trimmed, ignoreCase = true) ||
@@ -321,6 +332,19 @@ internal fun SpatialSearchBubble(
                         modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                     )
                 } else {
+                    // A–Z rail: only letters that actually have titles, so the rail stays short.
+                    if (trimmed.isEmpty()) {
+                        val letters = remember(buckets) { buckets.map { it.first }.distinct() }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            LetterChip("全部", letter == null, colors) { letter = null }
+                            letters.forEach { initial ->
+                                LetterChip(initial.toString(), letter == initial, colors) { letter = initial }
+                            }
+                        }
+                    }
                     // 结果分层：先按歌手聚合，再落到具体歌曲，长列表不再混成一坨。
                     val artistRows = remember(matched, trimmed) {
                         if (trimmed.isEmpty()) emptyList()
@@ -583,4 +607,33 @@ private fun SearchSectionLabel(text: String, colors: androidx.compose.material3.
         fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp),
     )
+}
+
+/** Pinyin initial for a title's first character; plain A–Z for anything already Latin. */
+private fun initialOf(text: String): Char? {
+    val first = text.trim().firstOrNull() ?: return null
+    if (first.code < 128 && first.isLetter()) return first.uppercaseChar()
+    if (first.isDigit()) return '#'
+    return runCatching {
+        val latin = android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII").transliterate(first.toString())
+        latin.firstOrNull { it.code < 128 && it.isLetter() }?.uppercaseChar()
+    }.getOrNull()
+}
+
+@Composable
+private fun LetterChip(label: String, selected: Boolean, colors: androidx.compose.material3.ColorScheme, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (selected) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.06f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (selected) colors.primary else colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
 }

@@ -22,6 +22,8 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun Modifier.headerBlur(backdrop: FrostBackdrop): Modifier {
+    // Compatibility mode: skip the layer-backed blur entirely; the caller's flat fill still reads as glass.
+    if (RenderCompat.enabled) return this
     backdrop.observe()
     val blurred=rememberGraphicsLayer()
     var position by remember {mutableStateOf(Offset.Zero)}
