@@ -176,6 +176,17 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         return
     }
     val app = FoliaApp.from(context)
+    val introStore = remember { context.getSharedPreferences("yuling.intro", android.content.Context.MODE_PRIVATE) }
+    var introSeen by remember { mutableStateOf(introStore.getBoolean("seen", false)) }
+    if (!introSeen) {
+        FoliaTheme(bridge, dark) {
+            IntroScreen(onDone = {
+                introStore.edit().putBoolean("seen", true).apply()
+                introSeen = true
+            })
+        }
+        return
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val initialShell = remember(bridge) { idleShell(bridge) }
     val shell by produceState(initialValue = initialShell, bridge, lifecycle) {
