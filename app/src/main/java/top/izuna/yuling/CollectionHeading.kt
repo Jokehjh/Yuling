@@ -1,5 +1,6 @@
 package top.izuna.yuling
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.viewinterop.AndroidView
 import top.izuna.yuling.spatial.SceneLabel
 import top.izuna.yuling.spatial.sceneInk
@@ -24,7 +29,7 @@ import kotlin.math.min
 
 /** Album/playlist name, midway between the fixed account/settings circles in either scene. */
 @Composable
-internal fun CollectionHeading(title: String,summary: String,dark: Boolean,backdrop: FrostBackdrop,onClick: (() -> Unit)? = null) {
+internal fun CollectionHeading(title: String,summary: String,dark: Boolean,backdrop: FrostBackdrop,onClick: (() -> Unit)? = null,onDownloadAll: (() -> Unit)? = null) {
     val ink=sceneInk(dark)
     val navigation=LocalCornerNavigation.current
     val searchFade=(1f-(navigation?.searchProgress ?: 0f)*4f).coerceIn(0f,1f)
@@ -58,6 +63,11 @@ internal fun CollectionHeading(title: String,summary: String,dark: Boolean,backd
             horizontalArrangement=Arrangement.spacedBy(6.dp),
         ) {
             SceneLabel(summary,dark,muted=true)
+            if (onDownloadAll != null) Box(
+                Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.10f))
+                    .clickable(role = Role.Button, onClickLabel = "下载全部曲目", onClick = onDownloadAll)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) { BasicText("下载全部", style = TextStyle(color = ink.copy(alpha = 0.78f), fontSize = 11.sp)) }
             if (onClick != null) SearchGlyph(ink.copy(alpha = 0.62f), Modifier.size(12.dp))
         }
         }

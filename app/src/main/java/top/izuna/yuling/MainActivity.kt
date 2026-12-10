@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
         val bridge = FoliaApp.from(this).bridge
         configureSystemBars(FoliaApp.from(this).displaySettings.dark(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
         setContent { FoliaScreen(bridge, resumed.intValue) }
+        applyPeakRefreshRate()
     }
 
     override fun onStart() {
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
         val app = FoliaApp.from(this)
         app.inForeground = true
         app.floatingLyrics?.sync()
+        applyPeakRefreshRate()
         resumed.intValue += 1
     }
 
@@ -109,6 +111,17 @@ class MainActivity : ComponentActivity() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         super.onStop()
+    }
+}
+
+/** Pins the window to the panel's highest refresh mode so 120/144Hz devices stop floating between modes. */
+private fun ComponentActivity.applyPeakRefreshRate() {
+    runCatching {
+        val modes = display?.supportedModes ?: return
+        val peak = modes.maxByOrNull { it.refreshRate } ?: return
+        if (window.attributes.preferredDisplayModeId != peak.modeId) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = peak.modeId }
+        }
     }
 }
 
