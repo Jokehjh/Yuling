@@ -195,9 +195,11 @@ internal fun DownloadQualityDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DownloadPreferences.qualityOptions.forEach { (id, label) ->
                         val active = selected == id
+                        val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.965f)
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .then(pressMod)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) accent.copy(alpha = if (dark) 0.22f else 0.13f) else rowBg)
                                 .border(
@@ -205,7 +207,12 @@ internal fun DownloadQualityDialog(
                                     color = if (active) accent.copy(alpha = 0.55f) else Color.Transparent,
                                     shape = RoundedCornerShape(14.dp),
                                 )
-                                .clickable(enabled = !submitting, role = Role.RadioButton) { selected = id }
+                                .clickable(
+                                    interactionSource = pressSource,
+                                    indication = null,
+                                    enabled = !submitting,
+                                    role = Role.RadioButton,
+                                ) { selected = id }
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,11 +233,18 @@ internal fun DownloadQualityDialog(
                     }
                 }
 
+                val (rememberMod, rememberSource) = rememberPressModifier(pressedScale = 0.97f)
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .then(rememberMod)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !submitting, role = Role.Checkbox) { rememberDefault = !rememberDefault }
+                        .clickable(
+                            interactionSource = rememberSource,
+                            indication = null,
+                            enabled = !submitting,
+                            role = Role.Checkbox,
+                        ) { rememberDefault = !rememberDefault }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,24 +261,39 @@ internal fun DownloadQualityDialog(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val (cancelMod, cancelSource) = rememberPressModifier(pressedScale = 0.94f)
                     Box(
                         Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .then(cancelMod)
                             .clip(RoundedCornerShape(14.dp))
                             .background(rowBg)
-                            .clickable(enabled = !submitting, role = Role.Button, onClick = onDismiss),
+                            .clickable(
+                                interactionSource = cancelSource,
+                                indication = null,
+                                enabled = !submitting,
+                                role = Role.Button,
+                                onClick = onDismiss,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         WindowText("取消", ink.copy(alpha = 0.78f), 14, FontWeight.Medium)
                     }
+                    val (startMod, startSource) = rememberPressModifier(pressedScale = 0.94f)
                     Box(
                         Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .then(startMod)
                             .clip(RoundedCornerShape(14.dp))
                             .background(accent)
-                            .clickable(enabled = !submitting, role = Role.Button) {
+                            .clickable(
+                                interactionSource = startSource,
+                                indication = null,
+                                enabled = !submitting,
+                                role = Role.Button,
+                            ) {
                                 submitting = true
                                 error = null
                                 if (rememberDefault) {

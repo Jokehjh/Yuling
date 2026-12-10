@@ -18,6 +18,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,6 +27,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -80,7 +82,13 @@ class MainActivity : ComponentActivity() {
         val bridge = FoliaApp.from(this).bridge
         RenderCompat.init(this)
         configureSystemBars(FoliaApp.from(this).displaySettings.dark(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
-        setContent { FoliaScreen(bridge, resumed.intValue) }
+        setContent {
+            // Grey Material ripple is replaced app-wide by spring press feedback on each control.
+            val noRipple = androidx.compose.material3.ripple(color = androidx.compose.ui.graphics.Color.Transparent)
+            CompositionLocalProvider(LocalIndication provides noRipple) {
+                FoliaScreen(bridge, resumed.intValue)
+            }
+        }
         applyPeakRefreshRate()
     }
 

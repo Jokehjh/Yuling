@@ -267,9 +267,10 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                             Spacer(Modifier.height(6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
                                 itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
+                                    Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(14.dp))
                                         .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.10f) else Color.Transparent)
-                                        .clickable(enabled=p>.8f){action {bridge.playIndex(i)}}
+                                        .clickable(interactionSource = rowSource, indication = null, enabled=p>.8f){action {bridge.playIndex(i)}}
                                         .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                                         Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
                                         Column(Modifier.weight(1f)) {
@@ -278,11 +279,13 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                             if(t.artist.isNotBlank()) Text(t.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         }
                                         if(t.provider.isNotBlank()&&t.onlineId.isNotBlank()) {
-                                            Box(Modifier.clip(CircleShape).clickable(enabled=p>.8f){ requestOnlineTrackDownload(context,bridge,t) }.padding(horizontal=9.dp,vertical=6.dp)) {
+                                            val (dlMod, dlSource) = rememberPressModifier(pressedScale = 0.85f)
+                                            Box(Modifier.then(dlMod).clip(CircleShape).clickable(interactionSource = dlSource, indication = null, enabled=p>.8f){ requestOnlineTrackDownload(context,bridge,t) }.padding(horizontal=9.dp,vertical=6.dp)) {
                                                 Text("↓",fontSize=16.sp,color=colors.onSurface.copy(alpha=.55f))
                                             }
                                         }
-                                        Text("×",Modifier.clip(CircleShape).clickable(enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.62f))
+                                        val (delMod, delSource) = rememberPressModifier(pressedScale = 0.85f)
+                                        Text("×",Modifier.then(delMod).clip(CircleShape).clickable(interactionSource = delSource, indication = null, enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.62f))
                                     }
                                 }
                             }
@@ -312,10 +315,11 @@ private fun PlayerMarquee(text:String,size:Float,bold:Boolean,ink:Color,modifier
 /** Rounded chip used by the landscape queue header (下载 / 循环模式 / 定位). */
 @Composable
 private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.material3.ColorScheme,enabled:Boolean,onClick:()->Unit) {
+    val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
     Text(label,
-        Modifier.padding(start=8.dp).clip(RoundedCornerShape(50))
+        Modifier.padding(start=8.dp).then(pressMod).clip(RoundedCornerShape(50))
             .background(if(highlight) colors.primary.copy(alpha=.18f) else colors.onSurface.copy(alpha=.06f))
-            .clickable(enabled=enabled,onClick=onClick)
+            .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
             .padding(horizontal=14.dp,vertical=6.dp),
         fontSize=13.5.sp,color=if(highlight) colors.primary else colors.onSurface.copy(alpha=.8f))
 }
