@@ -71,7 +71,7 @@ internal fun IntroScreen(onDone: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.primary, RoundedCornerShape(50))
-                        .clickable(role = Role.Button) { onDone() }
+                        .springPress().clickable(role = Role.Button) { onDone() }
                         .padding(vertical = 15.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {

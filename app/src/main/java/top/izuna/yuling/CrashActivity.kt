@@ -457,7 +457,7 @@ private fun CrashActionButton(
             .height(46.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .clickable(onClick = onClick),
+            .springPress().clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = fg)

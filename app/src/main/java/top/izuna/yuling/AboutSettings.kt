@@ -187,7 +187,7 @@ private fun AboutAction(title: String, detail: String, ink: Color, accent: Color
                         enabled: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Column(Modifier.fillMaxWidth()
-        .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+        .springPress().clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = "$title：$detail" }
         .padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

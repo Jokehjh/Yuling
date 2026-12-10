@@ -82,7 +82,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                 Box(Modifier.fillMaxWidth().height(44.dp)
                     .background(if(active) accent.copy(alpha=.13f) else Color.Transparent,RoundedCornerShape(14.dp))
                     .semantics {selected=active;contentDescription=label}
-                    .clickable(interactionSource=source,indication=null,role=Role.Tab) {
+                    .springPress().clickable(interactionSource=source,indication=null,role=Role.Tab) {
                         if(section!=id) {section=id;menu=null}
                     }.padding(horizontal=4.dp),contentAlignment=Alignment.Center) {
                     WindowText(label,if(active) accent else ink.copy(alpha=.62f),14,
@@ -208,7 +208,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                                                     shape = androidx.compose.foundation.shape.CircleShape,
                                                 )
                                                 .semantics { contentDescription = name; selected = chosen }
-                                                .clickable(interactionSource = dotInteraction, indication = null, role = Role.RadioButton) {
+                                                .springPress().clickable(interactionSource = dotInteraction, indication = null, role = Role.RadioButton) {
                                                     app.displaySettings.setFloatingLyricsColor(idx)
                                                 },
                                         )
@@ -229,7 +229,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                                         12,
                                         FontWeight.SemiBold,
                                         modifier = Modifier
-                                            .clickable(interactionSource = unlockInteraction, indication = null, role = Role.Button) {
+                                            .springPress().clickable(interactionSource = unlockInteraction, indication = null, role = Role.Button) {
                                                 app.displaySettings.setFloatingLyricsLock(false)
                                             }
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -299,7 +299,7 @@ private fun SettingsDropdown(title: String,value: String,options: List<Pair<Stri
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min=64.dp).semantics(mergeDescendants=true) {
             contentDescription="$title，当前$selected";stateDescription=if(expanded) "已展开" else "已收起"
-        }.clickable(interactionSource=interaction,indication=null,role=Role.DropdownList) {
+        }.springPress().clickable(interactionSource=interaction,indication=null,role=Role.DropdownList) {
             if(expanded) onDismiss() else onOpen()
         },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -323,7 +323,7 @@ private fun SettingsDropdown(title: String,value: String,options: List<Pair<Stri
                     Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
                         .background(if(id==value) accent.copy(alpha=.10f) else Color.Transparent,RoundedCornerShape(12.dp))
                         .semantics {this.selected=id==value}
-                        .clickable(interactionSource=source,indication=null,role=Role.RadioButton){onSelect(id)}
+                        .springPress().clickable(interactionSource=source,indication=null,role=Role.RadioButton){onSelect(id)}
                         .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                         WindowText(label,if(id==value) accent else ink,14,if(id==value) FontWeight.SemiBold else FontWeight.Normal,lineHeight=21,modifier=Modifier.weight(1f))
                         if(id==value) Canvas(Modifier.size(18.dp)) {
@@ -524,7 +524,7 @@ private fun SettingsUiScaleSlider(
                 lineHeight = 26,
                 modifier = Modifier
                     .semantics { contentDescription = "当前界面缩放 $draft%，轻点恢复 100%" }
-                    .clickable(interactionSource = resetInteraction, indication = null, enabled = draft != 100, role = Role.Button) {
+                    .springPress().clickable(interactionSource = resetInteraction, indication = null, enabled = draft != 100, role = Role.Button) {
                         hapticTick()
                         draft = 100
                         currentCommit(100)

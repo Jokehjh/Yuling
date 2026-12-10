@@ -176,7 +176,7 @@ internal fun PlaybackQueueOverlay(
                         Box(
                             Modifier.clip(CircleShape)
                                 .background(colors.onSurface.copy(alpha = 0.08f))
-                                .clickable(role = Role.Button, onClickLabel = "切换播放历史") { historyMode = !historyMode }
+                                .springPress().clickable(role = Role.Button, onClickLabel = "切换播放历史") { historyMode = !historyMode }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
                             Text(
@@ -189,7 +189,7 @@ internal fun PlaybackQueueOverlay(
                             Box(
                                 Modifier.clip(CircleShape)
                                     .background(colors.onSurface.copy(alpha = 0.08f))
-                                    .clickable(role = Role.Button, onClickLabel = "下载队列") {
+                                    .springPress().clickable(role = Role.Button, onClickLabel = "下载队列") {
                                         requestQueueDownload(context, bridge, tracks)
                                     }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -200,7 +200,7 @@ internal fun PlaybackQueueOverlay(
                         if (historyMode) {
                             Box(
                                 Modifier.clip(CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = "清空播放历史") {
+                                    .springPress().clickable(role = Role.Button, onClickLabel = "清空播放历史") {
                                         PlayHistory.clear(context)
                                         historyStamp++
                                     }
@@ -217,7 +217,7 @@ internal fun PlaybackQueueOverlay(
                             Box(
                                 Modifier.clip(CircleShape)
                                     .background(colors.onSurface.copy(alpha = 0.08f))
-                                    .clickable(role = Role.Button, onClickLabel = "定位当前") {
+                                    .springPress().clickable(role = Role.Button, onClickLabel = "定位当前") {
                                         scope.launch {
                                             listState.animateScrollToItem((playback.queueIndex - 1).coerceAtLeast(0))
                                         }
@@ -234,7 +234,7 @@ internal fun PlaybackQueueOverlay(
                         Box(
                             Modifier.size(28.dp)
                                 .clip(CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = "关闭队列", onClick = onDismiss),
+                                .springPress().clickable(role = Role.Button, onClickLabel = "关闭队列", onClick = onDismiss),
                             contentAlignment = Alignment.Center,
                         ) {
                             CloseGlyph(colors.onSurfaceVariant, Modifier.size(12.dp))
@@ -255,7 +255,7 @@ internal fun PlaybackQueueOverlay(
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .clickable(role = Role.Button, onClickLabel = "播放历史曲目") {
+                                            .springPress().clickable(role = Role.Button, onClickLabel = "播放历史曲目") {
                                                 scope.launch {
                                                     withContext(Dispatchers.IO) {
                                                         runCatching { bridge.playTracks(listOf(entry.toTrack()), 0) }
@@ -349,7 +349,7 @@ internal fun PlaybackQueueOverlay(
                                         Box(
                                             Modifier.size(28.dp)
                                                 .clip(CircleShape)
-                                                .clickable(role = Role.Button, onClickLabel = "下载") {
+                                                .springPress().clickable(role = Role.Button, onClickLabel = "下载") {
                                                     requestOnlineTrackDownload(ctx, bridge, track)
                                                 },
                                             contentAlignment = Alignment.Center,
@@ -368,7 +368,7 @@ internal fun PlaybackQueueOverlay(
                                     Box(
                                         Modifier.size(28.dp)
                                             .clip(CircleShape)
-                                            .clickable(role = Role.Button, onClickLabel = "移除") { onRemoveIndex(index) },
+                                            .springPress().clickable(role = Role.Button, onClickLabel = "移除") { onRemoveIndex(index) },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CloseGlyph(colors.onSurfaceVariant.copy(alpha = 0.75f), Modifier.size(11.dp))
@@ -423,7 +423,7 @@ internal fun RepeatModePill(
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
             .background(bgColor)
-            .clickable(
+            .springPress().clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,

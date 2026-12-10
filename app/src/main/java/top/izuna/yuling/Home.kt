@@ -261,7 +261,7 @@ private fun LocalEmptyState(bridge: FoliaBridge, shell: Shell, onOpenScan: () ->
             Box(
                 Modifier.padding(top = 4.dp)
                     .background(accent, androidx.compose.foundation.shape.CircleShape)
-                    .clickable(onClick = onOpenScan)
+                    .springPress().clickable(onClick = onOpenScan)
                     .padding(horizontal = 22.dp, vertical = 11.dp),
             ) {
                 Text(

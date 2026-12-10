@@ -49,7 +49,7 @@ internal fun CollectionHeading(title: String,summary: String,dark: Boolean,backd
         Column(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "搜索当前歌单", onClick = onClick) else Modifier),
+                .then(if (onClick != null) Modifier.springPress().clickable(role = Role.Button, onClickLabel = "搜索当前歌单", onClick = onClick) else Modifier),
             horizontalAlignment=Alignment.CenterHorizontally,
         ) {
         AndroidView(factory={MarqueeTitleView(it)},update={view->
@@ -65,7 +65,7 @@ internal fun CollectionHeading(title: String,summary: String,dark: Boolean,backd
             SceneLabel(summary,dark,muted=true)
             if (onDownloadAll != null) Box(
                 Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.10f))
-                    .clickable(role = Role.Button, onClickLabel = "下载全部曲目", onClick = onDownloadAll)
+                    .springPress().clickable(role = Role.Button, onClickLabel = "下载全部曲目", onClick = onDownloadAll)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) { BasicText("下载全部", style = TextStyle(color = ink.copy(alpha = 0.78f), fontSize = 11.sp)) }
             if (onClick != null) SearchGlyph(ink.copy(alpha = 0.62f), Modifier.size(12.dp))

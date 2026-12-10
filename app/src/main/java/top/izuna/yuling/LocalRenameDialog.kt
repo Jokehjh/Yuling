@@ -141,7 +141,7 @@ internal fun LocalRenameDialog(
                             .clip(CircleShape)
                             .background(ink.copy(alpha = 0.07f))
                             .semantics { contentDescription = "关闭重命名弹窗" }
-                            .clickable(enabled = !saving, role = Role.Button, onClick = onDismiss),
+                            .springPress().clickable(enabled = !saving, role = Role.Button, onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
                         Canvas(Modifier.size(15.dp)) {
@@ -187,7 +187,7 @@ internal fun LocalRenameDialog(
                             Modifier.size(22.dp)
                                 .clip(CircleShape)
                                 .background(ink.copy(alpha = 0.10f))
-                                .clickable(role = Role.Button) { input = ""; error = null },
+                                .springPress().clickable(role = Role.Button) { input = ""; error = null },
                             contentAlignment = Alignment.Center,
                         ) {
                             Canvas(Modifier.size(11.dp)) {
@@ -211,7 +211,7 @@ internal fun LocalRenameDialog(
                         Modifier.weight(1f)
                             .clip(CircleShape)
                             .background(ink.copy(alpha = 0.08f))
-                            .clickable(enabled = !saving, role = Role.Button, onClick = onDismiss)
+                            .springPress().clickable(enabled = !saving, role = Role.Button, onClick = onDismiss)
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -223,7 +223,7 @@ internal fun LocalRenameDialog(
                         Modifier.weight(1f)
                             .clip(CircleShape)
                             .background(if (canSave) accent else accent.copy(alpha = 0.35f))
-                            .clickable(enabled = canSave, role = Role.Button) {
+                            .springPress().clickable(enabled = canSave, role = Role.Button) {
                                 saving = true
                                 error = null
                                 scope.launch {

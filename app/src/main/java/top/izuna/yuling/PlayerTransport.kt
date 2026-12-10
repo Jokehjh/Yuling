@@ -55,7 +55,7 @@ internal fun PlayerTransport(resource:Int,label:String,enabled:Boolean,onClick:(
     val pause=if(isPlayPause)painterResource(R.drawable.salam_transport_play) else icon
     val play=if(isPlayPause)painterResource(R.drawable.salam_transport_pause) else icon
     val ink=MaterialTheme.colorScheme.onSurface
-    Canvas(modifier.semantics {contentDescription=label}.clickable(enabled=enabled,role=Role.Button,interactionSource=interaction,indication=null) {
+    Canvas(modifier.semantics {contentDescription=label}.springPress().clickable(enabled=enabled,role=Role.Button,interactionSource=interaction,indication=null) {
         if(direction!=0) scope.launch {
             nudge.animateTo(0f,spring(.86f,900f),initialVelocity=nudge.velocity+direction*.16f*30f*2.7182818f)
         }

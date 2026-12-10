@@ -292,7 +292,7 @@ internal fun SpatialSearchBubble(
                         Box(
                             Modifier.size(24.dp)
                                 .clip(CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = "清空") { query = "" },
+                                .springPress().clickable(role = Role.Button, onClickLabel = "清空") { query = "" },
                             contentAlignment = Alignment.Center,
                         ) {
                             CloseGlyph(colors.onSurfaceVariant, Modifier.size(12.dp))
@@ -302,7 +302,7 @@ internal fun SpatialSearchBubble(
                 Box(
                     Modifier.height(36.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) { keyboard?.hide(); onDismiss() }
+                        .springPress().clickable(role = Role.Button) { keyboard?.hide(); onDismiss() }
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -365,7 +365,7 @@ internal fun SpatialSearchBubble(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(colors.primary.copy(alpha = 0.06f))
-                                        .clickable(role = Role.Button, onClickLabel = "跳转到该歌手第一首") {
+                                        .springPress().clickable(role = Role.Button, onClickLabel = "跳转到该歌手第一首") {
                                             keyboard?.hide()
                                             onDismiss()
                                             onJumpToIndex(hits.first().index)
@@ -421,7 +421,7 @@ internal fun SpatialSearchBubble(
                                     Modifier.size(32.dp)
                                         .clip(CircleShape)
                                         .background(colors.onSurface.copy(alpha = 0.08f))
-                                        .clickable(
+                                        .springPress().clickable(
                                             role = Role.Button,
                                             onClickLabel = if (hit.item.collection) "打开" else "播放",
                                         ) {
@@ -500,7 +500,7 @@ internal fun SpatialSearchBubble(
                                         Box(
                                             Modifier.size(28.dp)
                                                 .clip(CircleShape)
-                                                .clickable(role = Role.Button, onClickLabel = "下载") {
+                                                .springPress().clickable(role = Role.Button, onClickLabel = "下载") {
                                                     requestOnlineTrackDownload(ctx, bridge, track)
                                                 },
                                             contentAlignment = Alignment.Center,
@@ -536,7 +536,7 @@ private fun ScopeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.clip(CircleShape)
             .background(if (selected) colors.primaryContainer else colors.onSurface.copy(alpha = 0.06f))
-            .clickable(role = Role.Tab, onClick = onClick)
+            .springPress().clickable(role = Role.Tab, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
@@ -625,7 +625,7 @@ private fun LetterChip(label: String, selected: Boolean, colors: androidx.compos
     Box(
         Modifier.clip(RoundedCornerShape(50))
             .background(if (selected) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.06f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .springPress().clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {

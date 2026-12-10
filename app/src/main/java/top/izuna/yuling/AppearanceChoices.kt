@@ -27,7 +27,7 @@ internal fun AppearanceChoices(settings: DisplaySettings) {
                 val chosen=settings.themeMode==mode
                 val interaction=remember(mode) {MutableInteractionSource()}
                 Column(Modifier.weight(1f).semantics {selected=chosen;contentDescription=label}
-                    .clickable(interactionSource=interaction,indication=null,role=Role.RadioButton,onClick={settings.setTheme(mode)}),horizontalAlignment=Alignment.CenterHorizontally) {
+                    .springPress().clickable(interactionSource=interaction,indication=null,role=Role.RadioButton,onClick={settings.setTheme(mode)}),horizontalAlignment=Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().padding(3.dp).border(if(chosen) 2.dp else 0.dp,if(chosen) accent else Color.Transparent,RoundedCornerShape(18.dp)).padding(5.dp)) {
                         Canvas(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(14.dp))) {
                             fun palette(dark: Boolean) {

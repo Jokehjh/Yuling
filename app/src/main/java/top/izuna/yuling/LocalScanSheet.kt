@@ -146,7 +146,7 @@ internal fun LocalScanSheet(
                         .clip(CircleShape)
                         .background(ink.copy(alpha = 0.07f))
                         .semantics { contentDescription = "关闭扫描面板" }
-                        .clickable(role = Role.Button, onClick = onDismiss),
+                        .springPress().clickable(role = Role.Button, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(Modifier.size(16.dp)) {
@@ -228,7 +228,7 @@ internal fun LocalScanSheet(
                                         Box(
                                             Modifier.size(28.dp)
                                                 .clip(CircleShape)
-                                                .clickable(enabled = !running, role = Role.Button) {
+                                                .springPress().clickable(enabled = !running, role = Role.Button) {
                                                     scope.launch {
                                                         val err = withContext(Dispatchers.IO) {
                                                             runCatching {
@@ -447,7 +447,7 @@ private fun ModeChip(
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) accent.copy(alpha = 0.14f) else ink.copy(alpha = 0.05f))
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Tab, onClick = onClick)
+            .springPress().clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -469,7 +469,7 @@ private fun ScanPill(label: String, textColor: Color, bgColor: Color, enabled: B
     Box(
         Modifier.clip(CircleShape)
             .background(bgColor)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .springPress().clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -489,7 +489,7 @@ private fun ScanPrimaryButton(
         modifier
             .clip(CircleShape)
             .background(bgColor)
-            .clickable(role = Role.Button, onClick = onClick)
+            .springPress().clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {

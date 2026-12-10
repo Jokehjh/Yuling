@@ -90,7 +90,7 @@ fun LibraryPage(
 @Composable
 private fun MiniPlayer(bridge: FoliaBridge, playback: top.izuna.yuling.bridge.PlaybackSnapshot, onOpen: () -> Unit, onToggle: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().springPress().clickable(onClick = onOpen).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

@@ -74,7 +74,7 @@ internal fun PlayerPill(
                 Color.White.copy(alpha = if (dark) .20f else .90f),
                 Color.White.copy(alpha = if (dark) .05f else .18f),
             )), shape)
-            .clickable(onClickLabel = stringResource(R.string.player_pill_open), onClick = onOpen)
+            .springPress().clickable(onClickLabel = stringResource(R.string.player_pill_open), onClick = onOpen)
             .heightIn(min = 68.dp)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,

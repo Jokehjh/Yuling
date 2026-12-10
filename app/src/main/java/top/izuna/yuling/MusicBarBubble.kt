@@ -354,7 +354,7 @@ private fun BubblePlayerPanel(
     // Both rows keep their final text layout while the original content fling brings them out of the corner.
     Layout(modifier = modifier, content = {
         Box(Modifier.clip(RoundedCornerShape((13f + 13f*fusion.value).dp))
-            .clickable(enabled = enabled && canFold, role = Role.Button, onClickLabel = "收起播放条", onClick = onFold)) {
+            .springPress().clickable(enabled = enabled && canFold, role = Role.Button, onClickLabel = "收起播放条", onClick = onFold)) {
             // Sample only the artwork; neither button can feed its previous glass
             // back into the next blur frame during rotation.
             Box(Modifier.fillMaxSize().frostSource(coverFrost)) {
@@ -366,7 +366,7 @@ private fun BubblePlayerPanel(
             Box(Modifier.align(Alignment.TopStart).padding(LandscapeCardButtonInset).size(LandscapeCardButtonSize)
                 .graphicsLayer { alpha=fusion.value }
                 .clip(CircleShape)
-                .clickable(enabled=fusion.value>.5f, role=Role.Button, onClickLabel=backLabel) { navigation?.back() },
+                .springPress().clickable(enabled=fusion.value>.5f, role=Role.Button, onClickLabel=backLabel) { navigation?.back() },
                 contentAlignment=Alignment.Center) {
                 Box(Modifier.matchParentSize().graphicsLayer { alpha=LandscapeCardGlassAlpha }
                     .then(if(fusion.value>0f) Modifier.frostedBackdrop(coverFrost,LocalFoliaDark.current) else Modifier))
@@ -394,7 +394,7 @@ private fun BubblePlayerPanel(
                 Modifier.size(36.dp)
                     .clip(CircleShape)
                     .background(if (queueOpen) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.06f))
-                    .clickable(enabled = enabled && fusion.value < .5f, role = Role.Button, onClickLabel = "播放队列", onClick = onToggleQueue),
+                    .springPress().clickable(enabled = enabled && fusion.value < .5f, role = Role.Button, onClickLabel = "播放队列", onClick = onToggleQueue),
                 contentAlignment = Alignment.Center,
             ) {
                 QueueGlyph(if (queueOpen) colors.primary else colors.onSurfaceVariant, Modifier.size(18.dp))
@@ -420,7 +420,7 @@ private fun BubblePlayerPanel(
                             alpha = (1f - metaProgress).coerceIn(0f, 1f)
                             translationY = -8.dp.toPx() * metaProgress
                         }
-                        .clickable(enabled = enabled && hasTrack && !showMeta && fusion.value < .5f, role = Role.Button, onClickLabel = lyricsLabel) { lyrics.open() }
+                        .springPress().clickable(enabled = enabled && hasTrack && !showMeta && fusion.value < .5f, role = Role.Button, onClickLabel = lyricsLabel) { lyrics.open() }
                         .drawWithContent {
                             lyrics.preview.record { this@drawWithContent.drawContent() }
                             drawLayer(lyrics.preview)

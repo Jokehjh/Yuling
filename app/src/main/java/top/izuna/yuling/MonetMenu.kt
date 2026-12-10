@@ -484,7 +484,7 @@ private fun StylePreviewCard(
             .clip(shape)
             .background(bgBrush)
             .border(BorderStroke(if (selected) 2.dp else 1.dp, borderColor), shape)
-            .clickable(onClick = onClick)
+            .springPress().clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Canvas(Modifier.matchParentSize()) {
@@ -680,7 +680,7 @@ private fun LyricsSegmentedRow(label: String, first: String, second: String, sec
                     Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .background(bg)
-                        .clickable(interactionSource = src, indication = null) { change(isSecond) }
+                        .springPress().clickable(interactionSource = src, indication = null) { change(isSecond) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -718,7 +718,7 @@ private fun LyricsPillButton(
             .height(40.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (enabled) bg else bg.copy(alpha = 0.4f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .springPress().clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {

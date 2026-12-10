@@ -125,7 +125,7 @@ private fun PermissionPanel(legacy: Boolean, onAllow: () -> Unit, frost: FrostBa
             Row(Modifier.fillMaxWidth().graphicsLayer {
                 scaleX = press.floatValue; scaleY = press.floatValue
             }.clip(RoundedCornerShape(20.dp)).background(colors.primary)
-                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onAllow)
+                .springPress().clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onAllow)
                 .heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(if (legacy) R.string.permission_storage_legacy_action else R.string.permission_storage_action),

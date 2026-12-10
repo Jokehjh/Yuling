@@ -124,12 +124,19 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Pins the window to the panel's highest refresh mode so 120/144Hz devices stop floating between modes. */
+/**
+ * Locks the window to the highest refresh mode the panel reports, and asks the system for a
+ * variable-rate hint so animations stay at that rate instead of dropping to 60 Hz.
+ */
 private fun ComponentActivity.applyPeakRefreshRate() {
     runCatching {
         val modes = display?.supportedModes ?: return
         val peak = modes.maxByOrNull { it.refreshRate } ?: return
-        if (window.attributes.preferredDisplayModeId != peak.modeId) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = peak.modeId }
+        if (window.attributes.preferredDisplayModeId != peak.modeId || window.attributes.preferredRefreshRate != peak.refreshRate) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = peak.modeId
+                preferredRefreshRate = peak.refreshRate
+            }
         }
     }
 }

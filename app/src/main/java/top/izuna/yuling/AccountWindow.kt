@@ -217,7 +217,7 @@ internal fun AccountContents(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (isLocalMode) accent.copy(alpha = .11f) else Color.Transparent)
-                .clickable(interactionSource = localInteraction, indication = null, role = Role.Button) {
+                .springPress().clickable(interactionSource = localInteraction, indication = null, role = Role.Button) {
                     error = null
                     provider = null
                     bridge.cancelLogin()
@@ -273,7 +273,7 @@ internal fun AccountContents(
                 Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (isCurrent) accent.copy(alpha = .11f) else Color.Transparent)
-                    .clickable(interactionSource = rowInteraction, indication = null, enabled = !isLoggingOut, role = Role.Button) {
+                    .springPress().clickable(interactionSource = rowInteraction, indication = null, enabled = !isLoggingOut, role = Role.Button) {
                         error = null
                         if (isSignedIn) {
                             provider = null
@@ -517,7 +517,7 @@ private fun AccountAction(glyph: SceneGlyph, label: String, dark: Boolean, enabl
     Canvas(
         Modifier.size(40.dp)
             .semantics { contentDescription = label }
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = action),
+            .springPress().clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = action),
     ) {
         val unit = 20.dp.toPx() / 24
         translate((size.width - unit * 24) / 2, (size.height - unit * 24) / 2) {
