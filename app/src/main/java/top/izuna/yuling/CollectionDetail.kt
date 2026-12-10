@@ -142,7 +142,7 @@ internal fun CollectionDetail(bridge: FoliaBridge, cache: CollectionCache, item:
                 }
             } else null,
             onDownloadAll = if (page.tracks.isNotEmpty()) {
-                { requestQueueDownload(context, bridge, tracks.value) }
+                { requestQueueDownload(context, bridge, tracks.value, "歌单") }
             } else null,
         )
         if(visible.isEmpty()) Column(Modifier.align(Alignment.Center).padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,

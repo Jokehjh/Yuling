@@ -246,6 +246,12 @@ internal fun AppCornerWindows(bridge: FoliaBridge,playerInFront: Boolean,player:
                 app.libraryRevision++
             },
         )
+        BatchDownloadSheet(
+            request = app.batchDownload,
+            bridge = bridge,
+            dark = dark,
+            onDismiss = { app.batchDownload = null },
+        )
         DownloadQualityDialog(
             track = app.downloadingTrack,
             bridge = bridge,

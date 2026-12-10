@@ -69,45 +69,19 @@ internal object DownloadPreferences {
     fun qualityLabel(id: String): String = qualityOptions.firstOrNull { it.first == id }?.second ?: "高品质 320k"
 }
 
-/** Batch download for the current queue / playlist: one quality, sequential, with a summary toast. */
+/** Open the batch sheet so each track can be ticked before downloading. */
 internal fun requestQueueDownload(
     context: Context,
     bridge: FoliaBridge,
     tracks: List<LibraryTrack>,
+    sourceLabel: String = "播放队列",
 ) {
     val online = tracks.filter { it.provider.isNotBlank() && it.onlineId.isNotBlank() }
     if (online.isEmpty()) {
         Toast.makeText(context.applicationContext, "当前列表没有可下载的在线曲目", Toast.LENGTH_SHORT).show()
         return
     }
-    val quality = DownloadPreferences.defaultQuality(context).ifBlank { "high" }
-    val app = FoliaApp.from(context)
-    Toast.makeText(
-        context.applicationContext,
-        "开始批量下载 ${online.size} 首（${DownloadPreferences.qualityLabel(quality)}）",
-        Toast.LENGTH_SHORT,
-    ).show()
-    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-        var done = 0
-        var failed = 0
-        online.forEach { track ->
-            val result = runCatching {
-                bridge.downloadOnlineTrack(track, quality)
-                true
-            }.getOrDefault(false)
-            if (result) done++ else failed++
-            withContext(Dispatchers.Main) { app.downloadVersion++ }
-            kotlinx.coroutines.delay(350)
-        }
-        withContext(Dispatchers.Main) {
-            app.downloadVersion++
-            Toast.makeText(
-                context.applicationContext,
-                if (failed == 0) "已加入下载：$done 首" else "已加入 $done 首，$failed 首失败，可稍后重试",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
+    FoliaApp.from(context).batchDownload = BatchDownloadRequest(online, sourceLabel)
 }
 
 internal fun requestOnlineTrackDownload(

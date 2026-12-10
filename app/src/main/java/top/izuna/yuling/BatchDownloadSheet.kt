@@ -1,0 +1,307 @@
+// Batch download sheet: pick which queued tracks to fetch, then choose one quality and confirm.
+package top.izuna.yuling
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.izuna.yuling.bridge.FoliaBridge
+import top.izuna.yuling.bridge.LibraryTrack
+import top.izuna.yuling.spatial.sceneInk
+
+/** Which list the sheet was opened from, only used for the subtitle line. */
+internal data class BatchDownloadRequest(
+    val tracks: List<LibraryTrack>,
+    val sourceLabel: String,
+)
+
+@Composable
+internal fun BatchDownloadSheet(
+    request: BatchDownloadRequest?,
+    bridge: FoliaBridge,
+    dark: Boolean,
+    onDismiss: () -> Unit,
+) {
+    var retained by remember { mutableStateOf(request) }
+    if (request != null) retained = request
+    val active = retained
+    val visible = request != null
+
+    val ink = sceneInk(dark)
+    val accent = MaterialTheme.colorScheme.primary
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val downloadables = remember(active) {
+        active?.tracks.orEmpty().filter { it.provider.isNotBlank() && it.onlineId.isNotBlank() }
+    }
+    var selectedIds by remember(active) {
+        mutableStateOf(downloadables.mapNotNull { it.onlineId }.toSet())
+    }
+    var quality by remember(active) {
+        mutableStateOf(DownloadPreferences.defaultQuality(context).ifBlank { "high" })
+    }
+    var submitting by remember(active) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    BackHandler(enabled = visible && !submitting, onBack = onDismiss)
+
+    val chosen = downloadables.filter { it.onlineId in selectedIds }
+
+    Box(Modifier.fillMaxSize().zIndex(7f)) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(170)),
+            exit = fadeOut(tween(150)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (dark) 0.52f else 0.30f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    ) { if (!submitting) onDismiss() },
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(160)) + scaleIn(
+                spring(dampingRatio = 0.88f, stiffness = 420f),
+                initialScale = 0.94f,
+            ),
+            exit = fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.95f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth(0.92f)
+                    .fillMaxHeight(0.82f)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(if (dark) Color(0xF21B1D23) else Color(0xFAFFFFFF))
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "批量下载",
+                            color = ink,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "${active?.sourceLabel ?: "播放队列"} · 已选 ${chosen.size}/${downloadables.size}",
+                            color = ink.copy(alpha = 0.55f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    PillButton("反选", accent, dark) {
+                        val all = downloadables.mapNotNull { it.onlineId }.toSet()
+                        selectedIds = if (chosen.size == downloadables.size) emptySet() else all
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    PillButton("取消全选", accent, dark) {
+                        selectedIds = emptySet()
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(downloadables, key = { it.onlineId + it.title }) { track ->
+                        val checked = track.onlineId in selectedIds
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (checked) accent.copy(alpha = if (dark) 0.20f else 0.10f)
+                                    else ink.copy(alpha = 0.045f)
+                                )
+                                .clickable(role = Role.Checkbox) {
+                                    selectedIds = if (checked) selectedIds - track.onlineId
+                                    else selectedIds + track.onlineId
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (checked) accent else Color.Transparent)
+                                    .then(
+                                        if (checked) Modifier else Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(ink.copy(alpha = 0.09f))
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (checked) {
+                                    Text("✓", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    track.title,
+                                    color = ink,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (track.artist.isNotBlank()) {
+                                    Text(
+                                        track.artist,
+                                        color = ink.copy(alpha = 0.55f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DownloadPreferences.qualityOptions.forEach { (id, label) ->
+                        val picked = quality == id
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (picked) accent.copy(alpha = if (dark) 0.28f else 0.14f)
+                                    else ink.copy(alpha = 0.06f)
+                                )
+                                .clickable(role = Role.RadioButton) { quality = id }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                label,
+                                color = if (picked) accent else ink.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
+                            .background(ink.copy(alpha = 0.06f))
+                            .clickable(enabled = !submitting) { onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("取消", color = ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        Modifier
+                            .weight(1.25f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
+                            .background(
+                                if (chosen.isEmpty() || submitting) accent.copy(alpha = 0.35f)
+                                else accent
+                            )
+                            .clickable(enabled = chosen.isNotEmpty() && !submitting) {
+                                submitting = true
+                                val target = chosen
+                                val picked = quality
+                                val app = FoliaApp.from(context)
+                                DownloadPreferences.setDefaultQuality(context, picked)
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        var done = 0
+                                        var failed = 0
+                                        target.forEach { track ->
+                                            val ok = runCatching {
+                                                bridge.downloadOnlineTrack(track, picked)
+                                                true
+                                            }.getOrDefault(false)
+                                            if (ok) done++ else failed++
+                                            kotlinx.coroutines.delay(300)
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            app.downloadVersion++
+                                            Toast.makeText(
+                                                context.applicationContext,
+                                                if (failed == 0) "已加入下载：$done 首（${DownloadPreferences.qualityLabel(picked)}）"
+                                                else "已加入 $done 首，$failed 首失败，可稍后重试",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                    submitting = false
+                                    onDismiss()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (submitting) "正在加入…" else "下载 (${chosen.size})",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PillButton(label: String, accent: Color, dark: Boolean, onClick: () -> Unit) {
+    val ink = sceneInk(dark)
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(ink.copy(alpha = 0.07f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(label, color = accent, style = MaterialTheme.typography.labelLarge)
+    }
+}

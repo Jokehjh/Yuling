@@ -31,6 +31,8 @@ class FoliaApp : Application() {
 
     internal var downloadVersion by mutableIntStateOf(0)
 
+    internal var batchDownload by mutableStateOf<BatchDownloadRequest?>(null)
+
     @Volatile
     internal var inForeground: Boolean = true
 
