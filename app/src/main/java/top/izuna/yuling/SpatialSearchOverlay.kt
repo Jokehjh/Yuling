@@ -321,10 +321,44 @@ internal fun SpatialSearchBubble(
                         modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                     )
                 } else {
+                    // 结果分层：先按歌手聚合，再落到具体歌曲，长列表不再混成一坨。
+                    val artistRows = remember(matched, trimmed) {
+                        if (trimmed.isEmpty()) emptyList()
+                        else matched.filter { it.item.singer.isNotBlank() && it.item.singer.contains(trimmed, ignoreCase = true) }
+                            .groupBy { it.item.singer }
+                            .map { (singer, hits) -> singer to hits }
+                            .take(4)
+                    }
                     LazyColumn(
                         Modifier.fillMaxWidth().heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        if (artistRows.isNotEmpty()) {
+                            item(key = "section-artist") { SearchSectionLabel("歌手 · ${artistRows.size}", colors) }
+                            items(artistRows, key = { "artist:${it.first}" }) { row ->
+                                val (singer, hits) = row
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(colors.primary.copy(alpha = 0.06f))
+                                        .clickable(role = Role.Button, onClickLabel = "跳转到该歌手第一首") {
+                                            keyboard?.hide()
+                                            onDismiss()
+                                            onJumpToIndex(hits.first().index)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(singer, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("共 ${hits.size} 首", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    ChevronRightGlyph(colors.onSurface, Modifier.size(14.dp))
+                                }
+                            }
+                            item(key = "section-track") { SearchSectionLabel("歌曲 · ${matched.size}", colors) }
+                        }
                         items(matched, key = { it.item.key }) { hit ->
                             val isPlaying = hit.item.key == playingKey
                             Row(
@@ -538,4 +572,15 @@ private fun ChevronRightGlyph(color: Color, modifier: Modifier = Modifier) {
         drawLine(color, Offset(size.width * 0.36f, size.height * 0.22f), Offset(size.width * 0.68f, size.height * 0.50f), w, StrokeCap.Round)
         drawLine(color, Offset(size.width * 0.68f, size.height * 0.50f), Offset(size.width * 0.36f, size.height * 0.78f), w, StrokeCap.Round)
     }
+}
+
+@Composable
+private fun SearchSectionLabel(text: String, colors: androidx.compose.material3.ColorScheme) {
+    Text(
+        text,
+        color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp),
+    )
 }
