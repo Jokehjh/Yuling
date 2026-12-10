@@ -3,7 +3,12 @@ package top.izuna.yuling
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
@@ -139,8 +144,13 @@ internal fun BatchDownloadSheet(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                     Spacer(Modifier.width(8.dp))
-                    PillButton("取消全选", accent, dark) {
-                        selectedIds = emptySet()
+                    SelectAllPill(
+                        label = if (chosen.isEmpty()) "全选" else "取消全选",
+                        accent = accent,
+                        dark = dark,
+                    ) {
+                        selectedIds = if (chosen.isEmpty()) downloadables.mapNotNull { it.onlineId }.toSet() else emptySet()
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -378,5 +388,62 @@ private fun PillButton(label: String, accent: Color, dark: Boolean, enabled: Boo
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(label, color = if (enabled) accent else accent.copy(alpha = 0.4f), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/**
+ * The select-all pill swaps its own label as the selection changes: empty -> 全选, non-empty -> 取消全选.
+ * The container animates its width with a bouncy spring so the label change reads as a squash-and-grow.
+ */
+@Composable
+private fun SelectAllPill(label: String, accent: Color, dark: Boolean, onClick: () -> Unit) {
+    val ink = sceneInk(dark)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow),
+        label = "selectAllScale",
+    )
+    val tint by animateFloatAsState(
+        targetValue = if (pressed) 0.16f else 0.07f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "selectAllTint",
+    )
+    Box(
+        Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.42f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+            .clip(CircleShape)
+            .background(ink.copy(alpha = tint))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.72f))
+                    .togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.72f))
+            },
+            label = "selectAllLabel",
+        ) { text ->
+            Text(
+                text,
+                color = accent,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
     }
 }
