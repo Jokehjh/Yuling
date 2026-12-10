@@ -15,6 +15,9 @@ import kotlin.math.abs
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -85,6 +88,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
         }
     }
     var showQueue by remember {mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
     val queue by produceState(emptyList<LibraryTrack>(),showQueue,playback.queueGeneration) {
         if(showQueue) value=withContext(Dispatchers.IO){runCatching {bridge.queue()}.getOrDefault(emptyList())}
     }
@@ -247,10 +251,36 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                 } else g.lyricPanel
                 Box(Modifier.at(panel)
                     .graphicsLayer {alpha=playerSmooth(.5f,.95f,p)*(if(showQueue) 1f else lyricsMode.value)}.clip(RoundedCornerShape(16.dp)).background(colors.surface.copy(alpha=.96f))) {
-                    if(showQueue) LazyColumn(Modifier.fillMaxSize().padding(horizontal=18.dp)) {
-                        itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->Text(t.title,Modifier.fillMaxWidth()
-                            .clickable(enabled=p>.8f){action {bridge.playIndex(i)}}.padding(vertical=14.dp),fontSize=15.sp,
-                            color=if(i==playback.queueIndex) colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                    if(showQueue) {
+                        val queueState=rememberLazyListState()
+                        Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)) {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Text("队列 · ${queue.size}",fontSize=19.sp,fontWeight=FontWeight.Bold,color=colors.primary)
+                                Spacer(Modifier.weight(1f))
+                                Text("定位",Modifier.clip(RoundedCornerShape(50)).background(colors.onSurface.copy(alpha=.06f))
+                                    .clickable(enabled=p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
+                                    .padding(horizontal=12.dp,vertical=5.dp),fontSize=13.sp,color=colors.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("×",Modifier.clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=5.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.7f))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            LazyColumn(Modifier.fillMaxSize(),state=queueState) {
+                                itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.10f) else Color.Transparent)
+                                        .clickable(enabled=p>.8f){action {bridge.playIndex(i)}}
+                                        .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                        Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(t.title,fontSize=15.5.sp,
+                                                color=if(i==playback.queueIndex) colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                            if(t.artist.isNotBlank()) Text(t.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        }
+                                        Text("×",Modifier.clip(CircleShape).clickable(enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=17.sp,color=colors.onSurface.copy(alpha=.6f))
+                                    }
+                                }
+                            }
+                        }
                     } else Box(Modifier.fillMaxSize().padding(24.dp),contentAlignment=Alignment.Center) {
                         Text(lyric,fontSize=22.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
                     }
