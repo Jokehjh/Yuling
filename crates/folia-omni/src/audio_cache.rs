@@ -386,14 +386,33 @@ impl Omni {
         let io_err = |source| OmniError::Io { path: path.clone(), source };
         std::fs::create_dir_all(&dir).map_err(io_err)?;
         let deadline = tokio::time::Instant::now() + DOWNLOAD_TIMEOUT;
-        let response = tokio::time::timeout_at(
-            deadline,
-            self.http.get(&source.url).header(reqwest::header::ACCEPT_ENCODING, "identity").send(),
-        )
-        .await
-        .map_err(|_| OmniError::AudioTimeout("response headers"))?
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|err| OmniError::Http(err.without_url()))?;
+        // Transient network drops used to end the track; retry the header hop twice before giving up.
+        let response = {
+            let mut attempt = 0u32;
+            loop {
+                let outcome = match tokio::time::timeout_at(
+                    deadline,
+                    self.http.get(&source.url).header(reqwest::header::ACCEPT_ENCODING, "identity").send(),
+                )
+                .await
+                {
+                    Err(_) => Err(OmniError::AudioTimeout("response headers")),
+                    Ok(Err(err)) => Err(OmniError::Http(err.without_url())),
+                    Ok(Ok(response)) => response
+                        .error_for_status()
+                        .map_err(|err| OmniError::Http(err.without_url())),
+                };
+                match outcome {
+                    Ok(response) => break response,
+                    Err(err) if attempt < 2 && tokio::time::Instant::now() < deadline => {
+                        attempt += 1;
+                        tracing::info!(attempt, song = key, "retrying audio request: {}", err);
+                        tokio::time::sleep(std::time::Duration::from_millis(300 * u64::from(attempt + 1))).await;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        };
         tracing::debug!(song = key, headers_ms = started.elapsed().as_secs_f64() * 1000.0, "playback download started");
         let partial = path.with_extension("part");
         let writer = File::create(&partial).map_err(io_err)?;

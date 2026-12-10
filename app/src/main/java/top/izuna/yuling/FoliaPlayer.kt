@@ -38,6 +38,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var refreshing=false
     private var released=false
     private val appContext = context.applicationContext
+    private var lastHistoryKey: String? = null
     private var cachedGeneration = Long.MIN_VALUE
     private var cachedIndex = -1
     private var cachedItems = emptyList<MediaItemData>()
@@ -76,6 +77,14 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
                     val changed = status != result.first || result.second != null
                     status = result.first
                     result.second?.let { tracks = it }
+                    // 播放历史：同一首连续轮询只写一次，写盘放在 IO 线程。
+                    tracks.getOrNull(result.first.queueIndex)?.let { track ->
+                        val key = if (track.onlineId.isNotBlank()) "${track.provider}|${track.onlineId}" else "local|${track.id}"
+                        if (key != lastHistoryKey) {
+                            lastHistoryKey = key
+                            scope.launch(Dispatchers.IO) { PlayHistory.add(appContext, track) }
+                        }
+                    }
                     updateArtwork(result.first)
                     onSnapshot(result.first)
                     if (changed) invalidateState()

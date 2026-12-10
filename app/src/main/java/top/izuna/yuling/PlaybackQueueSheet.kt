@@ -93,6 +93,13 @@ internal fun PlaybackQueueOverlay(
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var historyMode by remember { mutableStateOf(false) }
+    var historyStamp by remember { mutableIntStateOf(0) }
+    val history by produceState<List<PlayHistory.Entry>>(emptyList(), open, historyMode, historyStamp) {
+        if (!open || !historyMode) return@produceState
+        value = withContext(Dispatchers.IO) { PlayHistory.list(context) }
+    }
 
     val tracks by produceState<List<LibraryTrack>>(emptyList(), open, bridge, playback.queueGeneration, playback.queueLength) {
         if (!open) return@produceState
@@ -159,13 +166,49 @@ internal fun PlaybackQueueOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "播放队列 · ${tracks.size}",
+                            if (historyMode) "播放历史 · ${history.size}" else "播放队列 · ${tracks.size}",
                             color = colors.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                         )
+                        Box(
+                            Modifier.clip(CircleShape)
+                                .background(colors.onSurface.copy(alpha = 0.08f))
+                                .clickable(role = Role.Button, onClickLabel = "切换播放历史") { historyMode = !historyMode }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                if (historyMode) "队列" else "历史",
+                                color = colors.primary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (!historyMode && tracks.any { it.provider.isNotBlank() && it.onlineId.isNotBlank() }) {
+                            Box(
+                                Modifier.clip(CircleShape)
+                                    .background(colors.onSurface.copy(alpha = 0.08f))
+                                    .clickable(role = Role.Button, onClickLabel = "下载队列") {
+                                        requestQueueDownload(context, bridge, tracks)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text("下载", color = colors.primary, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (historyMode) {
+                            Box(
+                                Modifier.clip(CircleShape)
+                                    .clickable(role = Role.Button, onClickLabel = "清空播放历史") {
+                                        PlayHistory.clear(context)
+                                        historyStamp++
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                            ) {
+                                Text("清空", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                         RepeatModePill(
                             mode = playback.repeatMode,
                             onClick = onCycleRepeat,
@@ -198,7 +241,59 @@ internal fun PlaybackQueueOverlay(
                         }
                     }
 
-                    if (tracks.isEmpty()) {
+                    if (historyMode) {
+                        if (history.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("还没有播放记录", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                itemsIndexed(history, key = { _, e -> e.key + e.playedAt }) { _, entry ->
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable(role = Role.Button, onClickLabel = "播放历史曲目") {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        runCatching { bridge.playTracks(listOf(entry.toTrack()), 0) }
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                entry.title,
+                                                color = colors.onSurface,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (entry.artist.isNotBlank()) {
+                                                Text(
+                                                    entry.artist,
+                                                    color = colors.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            if (entry.provider.isBlank()) "本地" else entry.provider,
+                                            color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (tracks.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("播放队列为空", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }

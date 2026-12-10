@@ -42,6 +42,8 @@ pub struct Queue<T> {
     detached: Option<T>,
     origin: Option<Origin>,
     pub repeat: Repeat,
+    /// Where shuffle actually went, so "previous" walks back instead of picking another random item.
+    shuffle_history: Vec<usize>,
 }
 
 impl<T: PartialEq> PartialEq for Queue<T> {
@@ -56,7 +58,7 @@ impl<T: PartialEq> PartialEq for Queue<T> {
 
 impl<T> Default for Queue<T> {
     fn default() -> Self {
-        Self { items: Vec::new(), revision: 0, current: None, detached: None, origin: None, repeat: Repeat::Off }
+        Self { items: Vec::new(), revision: 0, current: None, detached: None, origin: None, repeat: Repeat::Off, shuffle_history: Vec::new() }
     }
 }
 
@@ -89,6 +91,7 @@ impl<T> Queue<T> {
         self.revision = self.revision.wrapping_add(1);
         self.items = items;
         self.origin = None;
+        self.shuffle_history.clear();
     }
 
     /// `replace`, and records `origin` as where these songs were started.
@@ -303,6 +306,7 @@ impl<T> Queue<T> {
         }
         self.revision = self.revision.wrapping_add(1);
         self.items = rest;
+        self.shuffle_history.clear();
         true
     }
 
@@ -315,6 +319,8 @@ impl<T> Queue<T> {
         if self.repeat == Repeat::Shuffle && self.items.len() > 1 {
             let current = self.current.unwrap_or(0);
             let next = random_other_index(self.items.len(), current, self.revision);
+            // Remember the jump so a later "previous" retraces it instead of rolling again.
+            self.shuffle_history.push(current);
             return self.select(next);
         }
         self.select(self.next_index()?)
@@ -324,6 +330,11 @@ impl<T> Queue<T> {
     pub fn back(&mut self) -> Option<&T> {
         if self.repeat == Repeat::Shuffle && self.items.len() > 1 {
             let current = self.current.unwrap_or(0);
+            if let Some(prev) = self.shuffle_history.pop() {
+                if prev < self.items.len() && prev != current {
+                    return self.select(prev);
+                }
+            }
             let prev = random_other_index(self.items.len(), current, self.revision.wrapping_add(1));
             return self.select(prev);
         }

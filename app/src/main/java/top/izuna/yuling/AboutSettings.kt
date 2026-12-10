@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.izuna.yuling.spatial.sceneInk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -68,7 +69,7 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 busy = true
                 status = "正在检查…"
                 scope.launch {
-                    val info = withContext(Dispatchers.IO) { YulingUpdater.check(context) }
+                    val info = withContext(Dispatchers.IO) { YulingUpdater.checkSelected(context) }
                     if (info == null) {
                         status = "检查失败：更新源不可达"; busy = false
                     } else if (!YulingUpdater.isNewer(info.version, version)) {
@@ -90,7 +91,47 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 }
                 }
             }
-            AboutInfo("更新源", YulingUpdater.SOURCE.ifBlank { "未配置（构建时用 YULING_UPDATE_SOURCE 指定）" }, ink)
+            val channel = remember { mutableStateOf(YulingUpdater.channel(context)) }
+            AboutAction("更新通道",
+                if (channel.value == YulingUpdater.CHANNEL_GITHUB) "GitHub Releases · 点按切回官网清单"
+                else "官网清单 · 点按切到 GitHub Releases",
+                ink, accent, enabled = interactive && !busy,
+            ) {
+                val next = if (channel.value == YulingUpdater.CHANNEL_GITHUB) YulingUpdater.CHANNEL_OFFICIAL else YulingUpdater.CHANNEL_GITHUB
+                YulingUpdater.setChannel(context, next)
+                channel.value = next
+                status = ""
+            }
+            AboutInfo("更新源", when (channel.value) {
+                YulingUpdater.CHANNEL_GITHUB -> "github.com/Jokehjh/Yuling/releases"
+                else -> YulingUpdater.SOURCE.ifBlank { "未配置（构建时用 YULING_UPDATE_SOURCE 指定）" }
+            }, ink)
+        }
+        WindowGroup("诊断", dark) {
+            var perfRunning by remember { mutableStateOf(PerfLog.isRunning()) }
+            var perfLive by remember { mutableStateOf(PerfLog.live()) }
+            LaunchedEffect(perfRunning) {
+                while (perfRunning) {
+                    perfLive = PerfLog.live()
+                    delay(900)
+                }
+            }
+            AboutAction("性能日志",
+                when {
+                    !perfRunning -> "开启后逐秒采样帧率、掉帧率与最长单帧，仅用于排查卡顿"
+                    perfLive.isNotBlank() -> perfLive
+                    else -> "正在采样…"
+                },
+                ink, accent, enabled = interactive,
+            ) {
+                perfRunning = PerfLog.toggle(context)
+                perfLive = PerfLog.live()
+            }
+            if (perfRunning || PerfLog.isRunning()) {
+                AboutAction("分享日志", "把机型、刷新率与帧率统计发出来，便于定位问题", ink, accent,
+                    enabled = interactive,
+                ) { PerfLog.share(context) }
+            }
         }
         WindowGroup("关于", dark) {
             AboutInfo("屿灵", "版本 $version", ink)
