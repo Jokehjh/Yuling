@@ -145,9 +145,6 @@ internal fun AccountContents(
         signed + unsigned
     }
 
-    WindowText("账户", ink, 30, FontWeight.SemiBold, lineHeight = 42, maxLines = 1, softWrap = false)
-    Spacer(Modifier.height(6.dp))
-
     // Active source summary header.
     Column(
         Modifier.fillMaxWidth()
