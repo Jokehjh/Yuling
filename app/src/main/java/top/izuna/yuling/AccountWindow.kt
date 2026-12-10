@@ -34,12 +34,12 @@ import top.izuna.yuling.bridge.*
 import top.izuna.yuling.spatial.*
 import kotlinx.coroutines.*
 
-/** The original app shows the store's own English branding, not a translated label. */
+/** Chinese brand names for the account page. */
 internal fun platformDisplayName(id: String): String = when (id.lowercase()) {
-    "kugou" -> "KuGoo Music"
-    "netease" -> "NetEase Cloud Music"
-    "qq" -> "QQ Music"
-    "bodian", "bilibili" -> "Bodian Music"
+    "kugou" -> "酷狗音乐"
+    "netease" -> "网易云音乐"
+    "qq" -> "QQ音乐"
+    "bodian", "bilibili" -> "波点音乐"
     else -> id
 }
 
