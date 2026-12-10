@@ -120,7 +120,7 @@ internal fun BatchDownloadSheet(
                     .fillMaxWidth(0.92f)
                     .fillMaxHeight(0.82f)
                     .clip(RoundedCornerShape(26.dp))
-                    .background(if (dark) Color(0xF21B1D23) else Color(0xFAFFFFFF))
+                    .background(if (dark) Color(0xFF1B1D23) else Color(0xFFFFFFFF))
                     .padding(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -154,10 +154,12 @@ internal fun DownloadQualityDialog(
             enter = fadeIn(tween(170)),
             exit = fadeOut(tween(150)),
         ) {
+            // The whole dim layer is blurred, so no hard rectangle shows through around the card.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (dark) 0.50f else 0.28f))
+                    .then(if (frost != null) Modifier.frostedBackdrop(frost, dark) else Modifier)
+                    .background(Color.Black.copy(alpha = if (dark) 0.46f else 0.22f))
                     .pointerInput(submitting) {
                         detectTapGestures { if (!submitting) onDismiss() }
                     },
@@ -170,17 +172,16 @@ internal fun DownloadQualityDialog(
             modifier = Modifier.align(Alignment.Center),
         ) {
             val shape = RoundedCornerShape(24.dp)
-            val cardSurface = if (dark) Color(0xE81A1C22) else Color(0xE9FDFDFD)
+            val cardSurface = if (dark) Color(0xF21A1C22) else Color(0xF7FDFDFD)
             val cardBorder = if (dark) Color(0x2BFFFFFF) else Color(0x16000000)
             val rowBg = if (dark) Color(0x14FFFFFF) else Color(0x0B000000)
 
-            val glassModifier = if (frost != null) Modifier.frostedBackdrop(frost, dark) else Modifier
+            // No local blurred patch here: its hard rectangle read as a seam against the sharp backdrop.
             Column(
                 Modifier
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 360.dp)
                     .fillMaxWidth()
-                    .then(glassModifier)
                     .clip(shape)
                     .background(cardSurface, shape)
                     .border(0.75.dp, cardBorder, shape)
