@@ -137,6 +137,10 @@ struct Playback {
     restored: bool,
     want_play: bool,
     recovering: bool,
+    /// End-of-track watchdog: a track that stopped moving at its tail without reporting `Ended`.
+    stall_track: i64,
+    stall_position: f64,
+    stall_polls: u32,
 }
 
 impl Playback {
@@ -180,6 +184,9 @@ impl Playback {
             restored: false,
             want_play: false,
             recovering: false,
+            stall_track: 0,
+            stall_position: 0.0,
+            stall_polls: 0,
         }
     }
 
@@ -591,8 +598,42 @@ impl Playback {
                 }
             }
         }
+        if let Some(status) = status {
+            // Watchdog for the tail of a track: if the audio clock stops moving just before the end
+            // without the output reporting `Ended`, finish the track here so playback keeps going.
+            let tail = status.state == PlayerState::Playing
+                && !self.loading
+                && !self.player.as_ref().is_some_and(Player::is_buffering)
+                && status.duration > 0.0
+                && status.position + 2.0 >= status.duration;
+            let track = self.queue.current().map_or(0, |track| track.id);
+            if tail {
+                if self.stall_track == track && (status.position - self.stall_position).abs() < 1e-3 {
+                    self.stall_polls += 1;
+                } else {
+                    self.stall_track = track;
+                    self.stall_polls = 1;
+                }
+                self.stall_position = status.position;
+                if self.stall_polls >= 6 {
+                    self.stall_polls = 0;
+                    tracing::warn!(
+                        track,
+                        position = status.position,
+                        duration = status.duration,
+                        "audio clock stalled at the track tail; finishing the track"
+                    );
+                    return self.advance(true);
+                }
+            } else {
+                self.stall_polls = 0;
+            }
+        }
         match status.map(|status| status.state) {
-            Some(PlayerState::Ended) if self.want_play => self.advance(true),
+            Some(PlayerState::Ended) => {
+                tracing::info!(want_play = self.want_play, "track reached its end; starting the next one");
+                self.advance(true)
+            }
             Some(PlayerState::Failed) => {
                 // Recover the same song/position once after a native route disconnect.
                 if self.recovering {
