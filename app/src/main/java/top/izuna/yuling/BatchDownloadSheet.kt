@@ -4,7 +4,11 @@ package top.izuna.yuling
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -146,6 +151,13 @@ internal fun BatchDownloadSheet(
                 ) {
                     items(downloadables, key = { it.onlineId + it.title }) { track ->
                         val checked = track.onlineId in selectedIds
+                        val rowInteraction = remember { MutableInteractionSource() }
+                        val rowPressed by rowInteraction.collectIsPressedAsState()
+                        val rowScale by animateFloatAsState(
+                            targetValue = if (rowPressed) 0.975f else 1f,
+                            animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                            label = "downloadRow",
+                        )
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -154,7 +166,12 @@ internal fun BatchDownloadSheet(
                                     if (checked) accent.copy(alpha = if (dark) 0.20f else 0.10f)
                                     else ink.copy(alpha = 0.045f)
                                 )
-                                .clickable(role = Role.Checkbox) {
+                                .graphicsLayer { scaleX = rowScale; scaleY = rowScale }
+                                .clickable(
+                                    interactionSource = rowInteraction,
+                                    indication = null,
+                                    role = Role.Checkbox,
+                                ) {
                                     selectedIds = if (checked) selectedIds - track.onlineId
                                     else selectedIds + track.onlineId
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -201,36 +218,70 @@ internal fun BatchDownloadSheet(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     DownloadPreferences.qualityOptions.forEach { (id, label) ->
                         val picked = quality == id
+                        val chipInteraction = remember { MutableInteractionSource() }
+                        val pressed by chipInteraction.collectIsPressedAsState()
+                        val chipScale by animateFloatAsState(
+                            targetValue = if (pressed) 0.93f else 1f,
+                            animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+                            label = "qualityChip",
+                        )
                         Box(
                             Modifier
+                                .weight(1f)
+                                .graphicsLayer { scaleX = chipScale; scaleY = chipScale }
                                 .clip(CircleShape)
                                 .background(
-                                    if (picked) accent.copy(alpha = if (dark) 0.28f else 0.14f)
-                                    else ink.copy(alpha = 0.06f)
+                                    if (picked) accent.copy(alpha = if (dark) 0.28f else 0.12f)
+                                    else ink.copy(alpha = 0.055f)
                                 )
-                                .clickable(role = Role.RadioButton) { quality = id }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .clickable(
+                                    interactionSource = chipInteraction,
+                                    indication = null,
+                                    role = Role.RadioButton,
+                                ) { quality = id }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 label,
-                                color = if (picked) accent else ink.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.labelMedium,
+                                color = if (picked) accent else ink.copy(alpha = 0.72f),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                val cancelInteraction = remember { MutableInteractionSource() }
+                val cancelPressed by cancelInteraction.collectIsPressedAsState()
+                val cancelScale by animateFloatAsState(
+                    targetValue = if (cancelPressed) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+                    label = "cancel",
+                )
+                val downloadInteraction = remember { MutableInteractionSource() }
+                val downloadPressed by downloadInteraction.collectIsPressedAsState()
+                val downloadScale by animateFloatAsState(
+                    targetValue = if (downloadPressed) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+                    label = "download",
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
                             .weight(1f)
                             .height(50.dp)
+                            .graphicsLayer { scaleX = cancelScale; scaleY = cancelScale }
                             .clip(RoundedCornerShape(25.dp))
                             .background(ink.copy(alpha = 0.06f))
-                            .clickable(enabled = !submitting) { onDismiss() },
+                            .clickable(
+                                interactionSource = cancelInteraction,
+                                indication = null,
+                                enabled = !submitting,
+                            ) { onDismiss() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("取消", color = ink, style = MaterialTheme.typography.titleMedium)
@@ -240,12 +291,17 @@ internal fun BatchDownloadSheet(
                         Modifier
                             .weight(1.25f)
                             .height(50.dp)
+                            .graphicsLayer { scaleX = downloadScale; scaleY = downloadScale }
                             .clip(RoundedCornerShape(25.dp))
                             .background(
                                 if (chosen.isEmpty() || submitting) accent.copy(alpha = 0.35f)
                                 else accent
                             )
-                            .clickable(enabled = chosen.isNotEmpty() && !submitting) {
+                            .clickable(
+                                interactionSource = downloadInteraction,
+                                indication = null,
+                                enabled = chosen.isNotEmpty() && !submitting,
+                            ) {
                                 submitting = true
                                 val target = chosen
                                 val picked = quality
@@ -293,15 +349,34 @@ internal fun BatchDownloadSheet(
 }
 
 @Composable
-private fun PillButton(label: String, accent: Color, dark: Boolean, onClick: () -> Unit) {
+private fun PillButton(label: String, accent: Color, dark: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val ink = sceneInk(dark)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+        label = "pill",
+    )
+    val tint by animateFloatAsState(
+        targetValue = if (pressed) 0.16f else 0.07f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "pillTint",
+    )
     Box(
         Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
-            .background(ink.copy(alpha = 0.07f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(ink.copy(alpha = tint))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        Text(label, color = accent, style = MaterialTheme.typography.labelLarge)
+        Text(label, color = if (enabled) accent else accent.copy(alpha = 0.4f), style = MaterialTheme.typography.labelLarge)
     }
 }
