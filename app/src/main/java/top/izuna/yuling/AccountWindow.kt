@@ -34,6 +34,15 @@ import top.izuna.yuling.bridge.*
 import top.izuna.yuling.spatial.*
 import kotlinx.coroutines.*
 
+/** The original app shows the store's own English branding, not a translated label. */
+internal fun platformDisplayName(id: String): String = when (id.lowercase()) {
+    "kugou" -> "KuGoo Music"
+    "netease" -> "NetEase Cloud Music"
+    "qq" -> "QQ Music"
+    "bodian", "bilibili" -> "Bodian Music"
+    else -> id
+}
+
 private data class AccountLogin(val provider: String, val attempt: Int, val snapshot: LoginSnapshot)
 
 @Composable
@@ -136,6 +145,9 @@ internal fun AccountContents(
         signed + unsigned
     }
 
+    WindowText("账户", ink, 30, FontWeight.SemiBold, lineHeight = 42, maxLines = 1, softWrap = false)
+    Spacer(Modifier.height(6.dp))
+
     // Active source summary header.
     Column(
         Modifier.fillMaxWidth()
@@ -169,7 +181,7 @@ internal fun AccountContents(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         currentPlatform?.let { PlatformMark(it, dark, 20.dp) }
                         WindowText(
-                            currentPlatform?.name ?: session.provider,
+                            platformDisplayName(currentPlatform?.id ?: session.provider),
                             ink.copy(alpha = .58f),
                             13,
                             lineHeight = 20,
@@ -290,7 +302,7 @@ internal fun AccountContents(
                 PlatformMark(p, dark)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     WindowText(
-                        p.name,
+                        platformDisplayName(p.id),
                         if (isCurrent) accent else ink,
                         15,
                         if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
@@ -319,7 +331,7 @@ internal fun AccountContents(
                     SourceCheckMark(accent)
                 }
                 if (isSignedIn) {
-                    AccountAction(SceneGlyph.Logout, "退出${p.name}", dark, enabled = !isLoggingOut) {
+                    AccountAction(SceneGlyph.Logout, "退出${platformDisplayName(p.id)}", dark, enabled = !isLoggingOut) {
                         logoutPending = p.id
                         error = null
                         scope.launch {
@@ -338,7 +350,7 @@ internal fun AccountContents(
                 } else {
                     AccountAction(
                         if (provider == p.id) SceneGlyph.Retry else SceneGlyph.Open,
-                        if (provider == p.id) "刷新${p.name}登录码" else "登录${p.name}",
+                        if (provider == p.id) "刷新${platformDisplayName(p.id)}登录码" else "登录${platformDisplayName(p.id)}",
                         dark,
                     ) {
                         error = null

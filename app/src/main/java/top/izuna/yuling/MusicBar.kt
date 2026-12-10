@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +90,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
     }
     var showQueue by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
+    val context=LocalContext.current
     val queue by produceState(emptyList<LibraryTrack>(),showQueue,playback.queueGeneration) {
         if(showQueue) value=withContext(Dispatchers.IO){runCatching {bridge.queue()}.getOrDefault(emptyList())}
     }
@@ -255,13 +257,12 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                         val queueState=rememberLazyListState()
                         Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                Text("队列 · ${queue.size}",fontSize=19.sp,fontWeight=FontWeight.Bold,color=colors.primary)
+                                Text("播放队列 · ${queue.size}",fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
                                 Spacer(Modifier.weight(1f))
-                                Text("定位",Modifier.clip(RoundedCornerShape(50)).background(colors.onSurface.copy(alpha=.06f))
-                                    .clickable(enabled=p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
-                                    .padding(horizontal=12.dp,vertical=5.dp),fontSize=13.sp,color=colors.primary)
-                                Spacer(Modifier.width(8.dp))
-                                Text("×",Modifier.clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=5.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.7f))
+                                QueueChip("下载",false,colors,p>.8f){ requestQueueDownload(context,bridge,queue,"播放队列") }
+                                QueueChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序播放",playback.repeatMode==RepeatMode.ONE,colors,p>.8f){ action {bridge.cycleRepeat()} }
+                                QueueChip("定位",true,colors,p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
+                                Text("×",Modifier.padding(start=4.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=6.dp),fontSize=20.sp,color=colors.onSurface.copy(alpha=.7f))
                             }
                             Spacer(Modifier.height(6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
@@ -276,7 +277,12 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                                 color=if(i==playback.queueIndex) colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
                                             if(t.artist.isNotBlank()) Text(t.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         }
-                                        Text("×",Modifier.clip(CircleShape).clickable(enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=17.sp,color=colors.onSurface.copy(alpha=.6f))
+                                        if(t.provider.isNotBlank()&&t.onlineId.isNotBlank()) {
+                                            Box(Modifier.clip(CircleShape).clickable(enabled=p>.8f){ requestOnlineTrackDownload(context,bridge,t) }.padding(horizontal=9.dp,vertical=6.dp)) {
+                                                Text("↓",fontSize=16.sp,color=colors.onSurface.copy(alpha=.55f))
+                                            }
+                                        }
+                                        Text("×",Modifier.clip(CircleShape).clickable(enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.62f))
                                     }
                                 }
                             }
@@ -301,4 +307,15 @@ private fun PlayerMarquee(text:String,size:Float,bold:Boolean,ink:Color,modifier
         if(view.textSize!=sizePx) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,sizePx)
         view.setTextColor(ink.toArgb())
     },modifier=modifier)
+}
+
+/** Rounded chip used by the landscape queue header (下载 / 循环模式 / 定位). */
+@Composable
+private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.material3.ColorScheme,enabled:Boolean,onClick:()->Unit) {
+    Text(label,
+        Modifier.padding(start=8.dp).clip(RoundedCornerShape(50))
+            .background(if(highlight) colors.primary.copy(alpha=.18f) else colors.onSurface.copy(alpha=.06f))
+            .clickable(enabled=enabled,onClick=onClick)
+            .padding(horizontal=14.dp,vertical=6.dp),
+        fontSize=13.5.sp,color=if(highlight) colors.primary else colors.onSurface.copy(alpha=.8f))
 }
