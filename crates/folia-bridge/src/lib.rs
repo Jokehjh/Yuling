@@ -526,6 +526,25 @@ impl FoliaBridge {
         self.playback.remove_queue_item(index)
     }
 
+    /// Reorder the queue without stopping the current track.
+    pub fn move_queue_item(&self, from: i32, to: i32) -> Result<(), BridgeError> {
+        self.playback.dispatch_move_queue_item(from, to)
+    }
+
+    /// Play exactly one track (no surrounding queue), matching the original app's single-track entry.
+    pub fn play_single_track(&self, track: LibraryTrack) -> Result<(), BridgeError> {
+        self.playback.play_tracks(vec![track], 0)
+    }
+
+    /// Comment APIs are not implemented here; the UI must say so instead of faking a list.
+    pub fn supports_comments(&self) -> bool {
+        false
+    }
+
+    pub fn supports_phone_login(&self) -> bool {
+        false
+    }
+
     pub fn queue(&self) -> Result<Vec<LibraryTrack>, BridgeError> {
         self.playback.queue()
     }

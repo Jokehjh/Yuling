@@ -274,6 +274,31 @@ impl Playback {
         Ok(())
     }
 
+    /// Reorders one queued item; playback keeps running and only the current index is remapped.
+    fn move_queue_item(&mut self, from: i32, to: i32) -> Result<(), BridgeError> {
+        let mut queued = self.queue.items().to_vec();
+        let a = queue_index(from, queued.len())?;
+        let b = queue_index(to, queued.len())?;
+        if a == b {
+            return Ok(());
+        }
+        let moved = queued.remove(a);
+        queued.insert(b, moved);
+        let current = self.queue.current_index();
+        let next = match current {
+            Some(cur) if cur == a => b,
+            Some(cur) if a < cur && b >= cur => cur - 1,
+            Some(cur) if a > cur && b <= cur => cur + 1,
+            Some(cur) => cur,
+            None => usize::MAX,
+        };
+        self.queue.replace(queued, next);
+        self.generation = self.generation.wrapping_add(1);
+        self.save(true);
+        self.refresh_prefetch();
+        Ok(())
+    }
+
     // Remove a single queued item without interrupting playback unless the active track is removed.
     fn remove_queue_item(&mut self, index: i32) -> Result<(), BridgeError> {
         let mut queued = self.queue.items().to_vec();
@@ -328,6 +353,7 @@ impl Playback {
             Command::CycleRepeat(reply) => reply_send(reply, Ok(self.cycle_repeat())),
             Command::EnqueueNext { tracks, reply } => reply_send(reply, self.enqueue_next(tracks)),
             Command::RemoveQueueItem { index, reply } => reply_send(reply, self.remove_queue_item(index)),
+            Command::MoveQueueItem { from, to, reply } => reply_send(reply, self.move_queue_item(from, to)),
             Command::Queue(reply) => reply_send(reply, Ok(self.queue_tracks())),
             Command::PlayTracks { tracks, start, reply } => reply_send(reply, self.play_all(tracks, start)),
             Command::SetQuality { quality, reply } => reply_send(reply, self.set_quality(quality)),
@@ -1054,6 +1080,11 @@ enum Command {
         index: i32,
         reply: Sender<Result<(), BridgeError>>,
     },
+    MoveQueueItem {
+        from: i32,
+        to: i32,
+        reply: Sender<Result<(), BridgeError>>,
+    },
     PlayAll {
         tracks: Vec<LibraryTrack>,
         start: i32,
@@ -1273,6 +1304,10 @@ impl PlaybackHost {
 
     pub(crate) fn remove_queue_item(&self, index: i32) -> Result<(), BridgeError> {
         self.roundtrip(|reply| Command::RemoveQueueItem { index, reply })
+    }
+
+    pub fn dispatch_move_queue_item(&self, from: i32, to: i32) -> Result<(), BridgeError> {
+        self.roundtrip(|reply| Command::MoveQueueItem { from, to, reply })
     }
 
     pub(crate) fn queue(&self) -> Result<Vec<LibraryTrack>, BridgeError> {
