@@ -170,15 +170,17 @@ internal fun DownloadQualityDialog(
             modifier = Modifier.align(Alignment.Center),
         ) {
             val shape = RoundedCornerShape(24.dp)
-            val cardSurface = if (dark) Color(0xEB1A1C22) else Color(0xF5FFFFFF)
+            val cardSurface = if (dark) Color(0xE81A1C22) else Color(0xE9FDFDFD)
             val cardBorder = if (dark) Color(0x2BFFFFFF) else Color(0x16000000)
             val rowBg = if (dark) Color(0x14FFFFFF) else Color(0x0B000000)
 
+            val glassModifier = if (frost != null) Modifier.frostedBackdrop(frost, dark) else Modifier
             Column(
                 Modifier
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 360.dp)
                     .fillMaxWidth()
+                    .then(glassModifier)
                     .clip(shape)
                     .background(cardSurface, shape)
                     .border(0.75.dp, cardBorder, shape)

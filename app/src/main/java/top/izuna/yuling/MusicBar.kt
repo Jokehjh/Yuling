@@ -261,7 +261,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                 Spacer(Modifier.weight(1f))
                                 QueueChip("下载",false,colors,p>.8f){ requestQueueDownload(context,bridge,queue,"播放队列") }
                                 QueueChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序播放",playback.repeatMode==RepeatMode.ONE,colors,p>.8f){ action {bridge.cycleRepeat()} }
-                                QueueChip("定位",true,colors,p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
+                                QueueChip("定位",false,colors,p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
                                 Text("×",Modifier.padding(start=4.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=6.dp),fontSize=20.sp,color=colors.onSurface.copy(alpha=.7f))
                             }
                             Spacer(Modifier.height(6.dp))
@@ -318,7 +318,7 @@ private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.mat
     val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
     Text(label,
         Modifier.padding(start=8.dp).then(pressMod).clip(RoundedCornerShape(50))
-            .background(if(highlight) colors.primary.copy(alpha=.18f) else colors.onSurface.copy(alpha=.06f))
+            .background(if(highlight) colors.primary.copy(alpha=.18f) else Color.Transparent)
             .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
             .padding(horizontal=14.dp,vertical=6.dp),
         fontSize=13.5.sp,color=if(highlight) colors.primary else colors.onSurface.copy(alpha=.8f))

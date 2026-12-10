@@ -138,12 +138,6 @@ internal fun BatchDownloadSheet(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    PillButton("反选", accent, dark) {
-                        val all = downloadables.mapNotNull { it.onlineId }.toSet()
-                        selectedIds = if (chosen.size == downloadables.size) emptySet() else all
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-                    Spacer(Modifier.width(8.dp))
                     SelectAllPill(
                         label = if (chosen.isEmpty()) "全选" else "取消全选",
                         accent = accent,
