@@ -391,20 +391,26 @@ private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.mat
 @Composable
 private fun MorphChip(label:String,colors:androidx.compose.material3.ColorScheme,enabled:Boolean,onClick:()->Unit) {
     val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(label) {
+        pop.snapTo(0.72f)
+        pop.animateTo(1f, spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow))
+    }
     Box(
         Modifier.padding(start=8.dp).then(pressMod).clip(RoundedCornerShape(50))
             .background(colors.primary.copy(alpha=.14f))
+            .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
             .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow))
             .padding(horizontal=14.dp,vertical=6.dp),
     ) {
         AnimatedContent(
             targetState = label,
             transitionSpec = {
-                (fadeIn(tween(200)) + scaleIn(
-                    spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
-                    initialScale = 0.6f,
-                )).togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f))
+                (fadeIn(tween(300)) + scaleIn(
+                    spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow),
+                    initialScale = 0.5f,
+                )).togetherWith(fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.5f))
             },
             label = "morphChip",
         ) { text ->
