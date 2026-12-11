@@ -16,36 +16,6 @@ internal object YulingUpdater {
     // Configured at build time via -PYULING_UPDATE_SOURCE=<manifest page>; empty means no channel.
     val SOURCE: String = BuildConfig.UPDATE_SOURCE.trim()
 
-    // The chain the user picked in Settings -> 关于 -> 更新通道.
-    const val CHANNEL_OFFICIAL = "official"
-    const val CHANNEL_GITHUB = "github"
-    private const val PREFS = "yuling.update"
-    private const val CHANNEL_KEY = "channel"
-    private const val SKIP_KEY = "skipped"
-    private const val GITHUB_API = "https://api.github.com/repos/Jokehjh/Yuling/releases/latest"
-
-    fun channel(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CHANNEL_KEY, CHANNEL_OFFICIAL) ?: CHANNEL_OFFICIAL
-
-    fun setChannel(context: Context, value: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(CHANNEL_KEY, value).apply()
-    }
-
-    /** A version the user asked to be left alone; cleared from Settings when they want it back. */
-    fun skipped(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SKIP_KEY, "").orEmpty()
-
-    fun skip(context: Context, version: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SKIP_KEY, version).apply()
-    }
-
-    fun unskip(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(SKIP_KEY).apply()
-    }
-
-    fun channelLabel(context: Context): String =
-        if (channel(context) == CHANNEL_GITHUB) "GitHub Releases" else "官网清单"
-
     data class Info(val version: String, val url: String, val notes: String)
 
     fun check(context: Context, source: String = SOURCE): Info? {
@@ -58,29 +28,6 @@ internal object YulingUpdater {
         val url = json.optString("url").ifBlank { return null }
         return Info(version, url, json.optString("notes"))
     }
-
-    /** GitHub Releases channel: the public release API carries the same fields we need. */
-    fun githubInfo(): Info? {
-        val text = runCatching { fetch(GITHUB_API, 24_000) }.getOrNull() ?: return null
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val version = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
-        if (version.isBlank()) return null
-        val assets = json.optJSONArray("assets") ?: return null
-        var url = ""
-        for (index in 0 until assets.length()) {
-            val asset = assets.optJSONObject(index) ?: continue
-            if (asset.optString("name").endsWith(".apk", true)) {
-                url = asset.optString("browser_download_url")
-                break
-            }
-        }
-        if (url.isBlank()) return null
-        return Info(version, url, json.optString("body"))
-    }
-
-    /** Whichever chain the user selected; falls back to the built-in manifest when GitHub is unreachable. */
-    fun checkSelected(context: Context): Info? =
-        if (channel(context) == CHANNEL_GITHUB) githubInfo() ?: check(context) else check(context)
 
     fun isNewer(candidate: String, current: String): Boolean {
         fun numbers(value: String) = value.split('-', '+').first()

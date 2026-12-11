@@ -62,7 +62,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
     val settings=engine.settings
     val prefs=settings.value
     var section by remember {mutableStateOf("sound")}
-    val sections=remember {listOf("sound" to "声音","playback" to "播放","appearance" to "外观","about" to "关于")}
+    val sections=remember {listOf("sound" to "声音","playback" to "播放","appearance" to "外观","stats" to "统计","about" to "关于")}
     var menu by remember {mutableStateOf<String?>(null)}
     LaunchedEffect(interactive) {if(!interactive) menu=null}
     BackHandler(menu!=null){menu=null}
@@ -245,6 +245,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                         menu=null
                     }
                 }
+                "stats" -> StatsSettingsSection(dark = dark, interactive = interactive)
                 else -> AboutSettingsSection(
                     dark = dark,
                     interactive = interactive,
