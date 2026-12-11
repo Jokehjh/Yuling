@@ -149,8 +149,6 @@ internal fun PlaybackQueueOverlay(
             Box(
                 Modifier.offset(r.left.dp, r.top.dp)
                     .size(r.width.coerceAtLeast(1f).dp, r.height.coerceAtLeast(1f).dp)
-                    .clip(RoundedCornerShape(radius.dp))
-                    .frostedBackdrop(frost, dark)
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Column(
@@ -163,9 +161,17 @@ internal fun PlaybackQueueOverlay(
                             scaleY = contentPose.scale
                             alpha = contentPose.alpha
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // Panel 1 of 2: the floating header strip.
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .frostedBackdrop(frost, dark)
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -178,20 +184,24 @@ internal fun PlaybackQueueOverlay(
                             colors = colors,
                             onSelect = { goHistory -> historyMode = goHistory },
                         )
-                        Spacer(Modifier.weight(1f))
-                        RepeatModePill(mode = playback.repeatMode, onClick = onCycleRepeat)
+                        Spacer(Modifier.width(10.dp))
+                        RepeatModePill(
+                            mode = playback.repeatMode,
+                            modifier = Modifier.weight(1f),
+                            onClick = onCycleRepeat,
+                        )
                         if (!historyMode) {
                             if (tracks.any { it.provider.isNotBlank() && it.onlineId.isNotBlank() }) {
-                                SheetPill("下载", colors) { requestQueueDownload(context, bridge, tracks) }
+                                SheetPill("下载", colors, modifier = Modifier.weight(1f)) { requestQueueDownload(context, bridge, tracks) }
                             }
                         } else {
-                            SheetPill("清空", colors) {
+                            SheetPill("清空", colors, modifier = Modifier.weight(1f)) {
                                 PlayHistory.clear(context)
                                 historyStamp++
                             }
                         }
                         if (playback.queueIndex in tracks.indices) {
-                            SheetPill("定位", colors, primary = true) {
+                            SheetPill("定位", colors, primary = true, modifier = Modifier.weight(1f)) {
                                 scope.launch {
                                     listState.animateScrollToItem((playback.queueIndex - 1).coerceAtLeast(0))
                                 }
@@ -206,7 +216,16 @@ internal fun PlaybackQueueOverlay(
                             CloseGlyph(colors.onSurfaceVariant, Modifier.size(14.dp))
                         }
                     }
+                    }
 
+                    // Panel 2 of 2: the scrolling list.
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .frostedBackdrop(frost, dark)
+                            .pointerInput(Unit) { detectTapGestures { } },
+                    ) {
                     if (historyMode) {
                         if (history.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -214,7 +233,7 @@ internal fun PlaybackQueueOverlay(
                             }
                         } else {
                             LazyColumn(
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize().padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 itemsIndexed(history, key = { _, e -> e.key + e.playedAt }) { _, entry ->
@@ -266,7 +285,7 @@ internal fun PlaybackQueueOverlay(
                     } else {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize().padding(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             itemsIndexed(tracks, key = { idx, t -> "${t.provider}:${t.onlineId}:${t.id}:$idx" }) { index, track ->
@@ -342,6 +361,7 @@ internal fun PlaybackQueueOverlay(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -437,10 +457,11 @@ private fun SheetPill(
     label: String,
     colors: androidx.compose.material3.ColorScheme,
     primary: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Box(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(50))
             .background(if (primary) colors.primary.copy(alpha = 0.15f) else colors.onSurface.copy(alpha = 0.06f))
             .springPress().clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
