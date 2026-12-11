@@ -8,6 +8,16 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.tween
@@ -254,18 +264,70 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                 Box(Modifier.at(panel)
                     .graphicsLayer {alpha=playerSmooth(.5f,.95f,p)*(if(showQueue) 1f else lyricsMode.value)}.clip(RoundedCornerShape(16.dp)).background(colors.surface.copy(alpha=.96f))) {
                     if(showQueue) {
+                        var historyMode by remember { mutableStateOf(false) }
                         val queueState=rememberLazyListState()
+                        val history by produceState(emptyList<PlayHistory.Entry>(), historyMode) {
+                            value = if (historyMode) {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching { PlayHistory.list(context) }.getOrDefault(emptyList())
+                                }
+                            } else emptyList()
+                        }
                         Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                Text("播放队列 · ${queue.size}",fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
+                                Text(if(historyMode) "播放历史 · ${history.size}" else "播放队列 · ${queue.size}",
+                                    fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
                                 Spacer(Modifier.weight(1f))
-                                QueueChip("下载",false,colors,p>.8f){ requestQueueDownload(context,bridge,queue,"播放队列") }
+                                // 历史 / 队列: one chip that morphs its own label with a spring squash.
+                                MorphChip(if(historyMode) "队列" else "历史",colors,p>.8f) {
+                                    historyMode = !historyMode
+                                }
+                                // 下载 <-> 清空: the clear action splits out of the history chip and takes the download slot.
+                                AnimatedContent(
+                                    targetState = historyMode,
+                                    transitionSpec = {
+                                        (fadeIn(tween(220)) + scaleIn(
+                                            spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+                                            initialScale = 0.55f,
+                                        ) + slideInHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+                                        ) { -it / 3 })
+                                            .togetherWith(fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.6f))
+                                    },
+                                    label = "queueSlot",
+                                ) { inHistory ->
+                                    if (inHistory) {
+                                        QueueChip("清空",true,colors,p>.8f) {
+                                            PlayHistory.clear(context)
+                                            historyMode = false
+                                        }
+                                    } else {
+                                        QueueChip("下载",false,colors,p>.8f) {
+                                            requestQueueDownload(context,bridge,queue,"播放队列")
+                                        }
+                                    }
+                                }
                                 QueueChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序播放",playback.repeatMode==RepeatMode.ONE,colors,p>.8f){ action {bridge.cycleRepeat()} }
                                 QueueChip("定位",false,colors,p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
                                 Text("×",Modifier.padding(start=4.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=6.dp),fontSize=20.sp,color=colors.onSurface.copy(alpha=.7f))
                             }
                             Spacer(Modifier.height(6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
+                                if (historyMode) {
+                                    itemsIndexed(history,key={i,e->"h$i:${e.key}"}) {i,e->
+                                        val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
+                                        Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(14.dp))
+                                            .background(Color.Transparent)
+                                            .clickable(interactionSource = rowSource, indication = null, enabled=p>.8f){ action { bridge.playSingleTrack(e.toTrack()) } }
+                                            .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                            Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(e.title,fontSize=15.5.sp,color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                                if(e.artist.isNotBlank()) Text(e.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                } else {
                                 itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->
                                     val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
                                     Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(14.dp))
@@ -287,6 +349,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                         val (delMod, delSource) = rememberPressModifier(pressedScale = 0.85f)
                                         Text("×",Modifier.then(delMod).clip(CircleShape).clickable(interactionSource = delSource, indication = null, enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.62f))
                                     }
+                                }
                                 }
                             }
                         }
@@ -322,4 +385,30 @@ private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.mat
             .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
             .padding(horizontal=14.dp,vertical=6.dp),
         fontSize=13.5.sp,color=if(highlight) colors.primary else colors.onSurface.copy(alpha=.8f))
+}
+
+/** Chip whose label morphs in place with a squash-and-stretch spring. */
+@Composable
+private fun MorphChip(label:String,colors:androidx.compose.material3.ColorScheme,enabled:Boolean,onClick:()->Unit) {
+    val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
+    Box(
+        Modifier.padding(start=8.dp).then(pressMod).clip(RoundedCornerShape(50))
+            .background(colors.primary.copy(alpha=.14f))
+            .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
+            .padding(horizontal=14.dp,vertical=6.dp),
+    ) {
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(
+                    spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+                    initialScale = 0.6f,
+                )).togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f))
+            },
+            label = "morphChip",
+        ) { text ->
+            Text(text,fontSize=13.5.sp,color=colors.primary,maxLines=1)
+        }
+    }
 }
