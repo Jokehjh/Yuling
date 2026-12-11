@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -39,10 +41,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import top.izuna.yuling.bridge.FoliaBridge
 import top.izuna.yuling.bridge.LibraryTrack
@@ -163,81 +169,41 @@ internal fun PlaybackQueueOverlay(
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            if (historyMode) "播放历史 · ${history.size}" else "播放队列 · ${tracks.size}",
-                            color = colors.onSurface,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
+                        QueueSegmented(
+                            historyMode = historyMode,
+                            queueCount = tracks.size,
+                            historyCount = history.size,
+                            colors = colors,
+                            onSelect = { goHistory -> historyMode = goHistory },
                         )
-                        Box(
-                            Modifier.clip(CircleShape)
-                                .background(colors.onSurface.copy(alpha = 0.08f))
-                                .springPress().clickable(role = Role.Button, onClickLabel = "切换播放历史") { historyMode = !historyMode }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                if (historyMode) "队列" else "历史",
-                                color = colors.primary,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                        if (!historyMode && tracks.any { it.provider.isNotBlank() && it.onlineId.isNotBlank() }) {
-                            Box(
-                                Modifier.clip(CircleShape)
-                                    .background(colors.onSurface.copy(alpha = 0.08f))
-                                    .springPress().clickable(role = Role.Button, onClickLabel = "下载队列") {
-                                        requestQueueDownload(context, bridge, tracks)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            ) {
-                                Text("下载", color = colors.primary, style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.weight(1f))
+                        RepeatModePill(mode = playback.repeatMode, onClick = onCycleRepeat)
+                        if (!historyMode) {
+                            if (tracks.any { it.provider.isNotBlank() && it.onlineId.isNotBlank() }) {
+                                SheetPill("下载", colors) { requestQueueDownload(context, bridge, tracks) }
+                            }
+                        } else {
+                            SheetPill("清空", colors) {
+                                PlayHistory.clear(context)
+                                historyStamp++
                             }
                         }
-                        if (historyMode) {
-                            Box(
-                                Modifier.clip(CircleShape)
-                                    .springPress().clickable(role = Role.Button, onClickLabel = "清空播放历史") {
-                                        PlayHistory.clear(context)
-                                        historyStamp++
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                            ) {
-                                Text("清空", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        RepeatModePill(
-                            mode = playback.repeatMode,
-                            onClick = onCycleRepeat,
-                        )
                         if (playback.queueIndex in tracks.indices) {
-                            Box(
-                                Modifier.clip(CircleShape)
-                                    .background(colors.onSurface.copy(alpha = 0.08f))
-                                    .springPress().clickable(role = Role.Button, onClickLabel = "定位当前") {
-                                        scope.launch {
-                                            listState.animateScrollToItem((playback.queueIndex - 1).coerceAtLeast(0))
-                                        }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    "定位",
-                                    color = colors.primary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
+                            SheetPill("定位", colors, primary = true) {
+                                scope.launch {
+                                    listState.animateScrollToItem((playback.queueIndex - 1).coerceAtLeast(0))
+                                }
                             }
                         }
                         Box(
-                            Modifier.size(28.dp)
+                            Modifier.size(34.dp)
                                 .clip(CircleShape)
                                 .springPress().clickable(role = Role.Button, onClickLabel = "关闭队列", onClick = onDismiss),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CloseGlyph(colors.onSurfaceVariant, Modifier.size(12.dp))
+                            CloseGlyph(colors.onSurfaceVariant, Modifier.size(14.dp))
                         }
                     }
 
@@ -254,7 +220,7 @@ internal fun PlaybackQueueOverlay(
                                 itemsIndexed(history, key = { _, e -> e.key + e.playedAt }) { _, entry ->
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(18.dp))
                                             .springPress().clickable(role = Role.Button, onClickLabel = "播放历史曲目") {
                                                 scope.launch {
                                                     withContext(Dispatchers.IO) {
@@ -262,15 +228,15 @@ internal fun PlaybackQueueOverlay(
                                                     }
                                                 }
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 13.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 entry.title,
-                                                color = colors.onSurface,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.onSurface.copy(alpha = 0.95f),
+                                                style = MaterialTheme.typography.bodyLarge,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -278,7 +244,7 @@ internal fun PlaybackQueueOverlay(
                                                 Text(
                                                     entry.artist,
                                                     color = colors.onSurfaceVariant,
-                                                    style = MaterialTheme.typography.bodySmall,
+                                                    style = MaterialTheme.typography.bodyMedium,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -307,29 +273,29 @@ internal fun PlaybackQueueOverlay(
                                 val current = index == playback.queueIndex
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (current) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (current) colors.primary.copy(alpha = 0.13f) else Color.Transparent)
                                         .clickable { onPlayIndex(index) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
                                         if (current) {
-                                            Box(Modifier.size(8.dp).clip(CircleShape).background(colors.primary))
+                                            Box(Modifier.size(9.dp).clip(CircleShape).background(colors.primary))
                                         } else {
                                             Text(
                                                 "${index + 1}",
-                                                color = colors.onSurfaceVariant.copy(alpha = 0.7f),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant.copy(alpha = 0.62f),
+                                                style = MaterialTheme.typography.labelMedium,
                                             )
                                         }
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             track.title,
-                                            color = if (current) colors.primary else colors.onSurface,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (current) colors.primary else colors.onSurface.copy(alpha = 0.95f),
+                                            style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -338,7 +304,7 @@ internal fun PlaybackQueueOverlay(
                                             Text(
                                                 track.artist,
                                                 color = colors.onSurfaceVariant,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -347,14 +313,14 @@ internal fun PlaybackQueueOverlay(
                                     if (track.provider.isNotBlank() && track.onlineId.isNotBlank()) {
                                         val ctx = androidx.compose.ui.platform.LocalContext.current
                                         Box(
-                                            Modifier.size(28.dp)
+                                            Modifier.size(34.dp)
                                                 .clip(CircleShape)
                                                 .springPress().clickable(role = Role.Button, onClickLabel = "下载") {
                                                     requestOnlineTrackDownload(ctx, bridge, track)
                                                 },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            androidx.compose.foundation.Canvas(Modifier.size(13.dp)) {
+                                            androidx.compose.foundation.Canvas(Modifier.size(15.dp)) {
                                                 val ink = colors.onSurfaceVariant.copy(alpha = 0.78f)
                                                 val stroke = 1.6.dp.toPx()
                                                 val cx = size.width * 0.5f
@@ -366,12 +332,12 @@ internal fun PlaybackQueueOverlay(
                                         }
                                     }
                                     Box(
-                                        Modifier.size(28.dp)
+                                        Modifier.size(34.dp)
                                             .clip(CircleShape)
                                             .springPress().clickable(role = Role.Button, onClickLabel = "移除") { onRemoveIndex(index) },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        CloseGlyph(colors.onSurfaceVariant.copy(alpha = 0.75f), Modifier.size(11.dp))
+                                        CloseGlyph(colors.onSurfaceVariant.copy(alpha = 0.8f), Modifier.size(13.dp))
                                     }
                                 }
                             }
@@ -382,6 +348,113 @@ internal fun PlaybackQueueOverlay(
             }
         }
     }
+
+/** Left capsule of the queue header: 队列 · N and 历史 share one pill, highlight springs across. */
+@Composable
+private fun QueueSegmented(
+    historyMode: Boolean,
+    queueCount: Int,
+    historyCount: Int,
+    colors: androidx.compose.material3.ColorScheme,
+    onSelect: (Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    var rawX by remember { mutableStateOf(listOf(0f, 0f)) }
+    var rawW by remember { mutableStateOf(listOf(0, 0)) }
+    var rowX by remember { mutableStateOf<Float?>(null) }
+    val cells by remember {
+        derivedStateOf {
+            val base = rowX
+            if (base == null) listOf(0 to 0, 0 to 0)
+            else listOf(
+                (rawX[0] - base).roundToInt() to rawW[0],
+                (rawX[1] - base).roundToInt() to rawW[1],
+            )
+        }
+    }
+    val slideX = remember { Animatable(0f) }
+    val slideW = remember { Animatable(0f) }
+    val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.95f)
+    LaunchedEffect(historyMode, cells) {
+        val (left, width) = cells[if (historyMode) 1 else 0]
+        if (width == 0) return@LaunchedEffect
+        kotlinx.coroutines.coroutineScope {
+            launch { slideX.animateTo(left.toFloat(), spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessLow)) }
+            launch { slideW.animateTo(width.toFloat(), spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessLow)) }
+        }
+    }
+    Box(
+        Modifier
+            .then(pressMod)
+            .clip(RoundedCornerShape(50))
+            .background(colors.onSurface.copy(alpha = 0.05f))
+            .clickable(interactionSource = pressSource, indication = null) { onSelect(!historyMode) }
+            .padding(3.dp),
+    ) {
+        Box(
+            Modifier
+                .offset { IntOffset(slideX.value.toInt(), 0) }
+                .width(with(density) { slideW.value.toDp() })
+                .height(40.dp)
+                .clip(RoundedCornerShape(50))
+                .background(colors.primary.copy(alpha = 0.15f)),
+        )
+        Row(
+            Modifier.onGloballyPositioned { rowX = it.positionInRoot().x },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (historyMode) "队列" else "队列 · $queueCount",
+                fontSize = 16.sp,
+                color = if (!historyMode) colors.primary else colors.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .onGloballyPositioned { c ->
+                        val x = c.positionInRoot().x
+                        if (rawX[0] != x) rawX = listOf(x, rawX[1])
+                        if (rawW[0] != c.size.width) rawW = listOf(c.size.width, rawW[1])
+                    }
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            Text(
+                if (historyMode) "历史 · $historyCount" else "历史",
+                fontSize = 16.sp,
+                color = if (historyMode) colors.primary else colors.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .onGloballyPositioned { c ->
+                        val x = c.positionInRoot().x
+                        if (rawX[1] != x) rawX = listOf(rawX[0], x)
+                        if (rawW[1] != c.size.width) rawW = listOf(rawW[0], c.size.width)
+                    }
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** Rounded action used by the queue header (下载 / 清空 / 定位). */
+@Composable
+private fun SheetPill(
+    label: String,
+    colors: androidx.compose.material3.ColorScheme,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (primary) colors.primary.copy(alpha = 0.15f) else colors.onSurface.copy(alpha = 0.06f))
+            .springPress().clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (primary) colors.primary else colors.onSurface.copy(alpha = 0.86f),
+            fontSize = 16.sp,
+            maxLines = 1,
+        )
+    }
+}
 
 // Animated pill for cycling Off / All / One / Shuffle playback modes with zero-latency optimistic UI.
 @Composable
@@ -439,7 +512,7 @@ internal fun RepeatModePill(
                 }
                 onClick()
             }
-            .padding(horizontal = 11.dp, vertical = 5.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -465,7 +538,7 @@ internal fun RepeatModePill(
             Text(
                 label,
                 color = textColor,
-                style = MaterialTheme.typography.labelSmall,
+                fontSize = 16.sp,
                 fontWeight = if (target != RepeatMode.OFF) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
