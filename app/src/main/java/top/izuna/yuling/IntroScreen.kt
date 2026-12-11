@@ -37,16 +37,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -59,7 +63,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -77,25 +82,28 @@ internal fun IntroScreen(onDone: () -> Unit) {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
     // the launcher artwork already arrives with its white rim stripped; just trim the transparent ring.
-    val iconBitmap = remember {
-        runCatching {
-            val src = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
-            val w = src.width
-            val h = src.height
-            var l = w; var t = h; var r = -1; var b = -1
-            val pixels = IntArray(w * h)
-            src.getPixels(pixels, 0, w, 0, 0, w, h)
-            for (y in 0 until h) for (x in 0 until w) {
-                if (pixels[y * w + x] ushr 24 > 20) {
-                    if (x < l) l = x
-                    if (x > r) r = x
-                    if (y < t) t = y
-                    if (y > b) b = y
+    // decoded + trimmed off the main thread so the first frame never stutters.
+    val iconBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching {
+                val src = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
+                val w = src.width
+                val h = src.height
+                var l = w; var t = h; var r = -1; var b = -1
+                val pixels = IntArray(w * h)
+                src.getPixels(pixels, 0, w, 0, 0, w, h)
+                for (y in 0 until h) for (x in 0 until w) {
+                    if (pixels[y * w + x] ushr 24 > 20) {
+                        if (x < l) l = x
+                        if (x > r) r = x
+                        if (y < t) t = y
+                        if (y > b) b = y
+                    }
                 }
-            }
-            if (r <= l || b <= t) src.asImageBitmap()
-            else android.graphics.Bitmap.createBitmap(src, l, t, r - l + 1, b - t + 1).asImageBitmap()
-        }.getOrNull()
+                if (r <= l || b <= t) src.asImageBitmap()
+                else android.graphics.Bitmap.createBitmap(src, l, t, r - l + 1, b - t + 1).asImageBitmap()
+            }.getOrNull()
+        }
     }
 
     // 1 => off the left edge, 0 => centre. Keyframes make it swing past the centre and settle back.
@@ -162,37 +170,69 @@ internal fun IntroScreen(onDone: () -> Unit) {
                     )
                 ),
         ) {
-            // off-screen layer so the dissolve can punch real holes instead of painting a colour on top.
+            // Dissolve: a ragged ring of grains expands from the centre. One clipped rect paints the
+            // already-gone middle, then a few hundred small circles carry the ragged front — no
+            // offscreen layer, no per-pixel clears, so this stays cheap on mid-range phones.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
-                        val progress = wipe.value
-                        if (progress <= 0f) return@drawWithContent
-                        val cell = size.width / 26f
-                        val cols = ceil(size.width / cell).toInt() + 1
-                        val rows = ceil(size.height / cell).toInt() + 1
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
+                        val p = wipe.value
+                        if (p <= 0f) return@drawWithContent
+                        val w = size.width
+                        val h = size.height
+                        val cx = w / 2f
+                        val cy = h / 2f
                         val far = hypot(cx, cy)
-                        for (j in 0 until rows) for (i in 0 until cols) {
-                            val x = i * cell + cell / 2f
-                            val y = j * cell + cell / 2f
-                            val dist = hypot(x - cx, y - cy) / far
-                            val seed = ((i * 73856093) xor (j * 19349663)).let { if (it < 0) -it else it } % 997
-                            val jitter = seed / 997f
-                            val t = (progress * 1.45f - dist * 0.62f - jitter * 0.22f).coerceIn(0f, 1f)
-                            if (t <= 0f) continue
+                        val tint = androidx.compose.ui.graphics.lerp(plainBg, colors.primary, 0.10f)
+                        val brush = Brush.verticalGradient(listOf(plainBg, tint, plainBg), startY = 0f, endY = h)
+                        val band = w * 0.14f
+                        val r = far * p
+                        val inner = (r - band).coerceAtLeast(0f)
+                        if (inner > 0f) {
+                            // soft disc: opaque in the middle, fading out at its rim so the middle of the
+                            // page ghosts away instead of being cut by a hard edge.
                             drawCircle(
-                                color = Color.Black,
-                                radius = cell * (0.55f + 0.35f * jitter) * min(1f, t * 2.6f),
-                                center = Offset(x + (jitter - 0.5f) * cell * 0.35f, y - t * cell * 0.6f),
-                                alpha = 0.55f + 0.45f * jitter,
-                                blendMode = BlendMode.Clear,
+                                brush = Brush.radialGradient(
+                                    listOf(plainBg, plainBg, plainBg.copy(alpha = 0f)),
+                                    center = Offset(cx, cy),
+                                    radius = inner,
+                                ),
+                                radius = inner,
+                                center = Offset(cx, cy),
                             )
                         }
+                        fun rnd(seed: Int): Float {
+                            var x = (seed * 1103515245 + 12345) and 0x7fffffff
+                            x = x xor (x ushr 16)
+                            return (x % 9973) / 9973f
+                        }
+                        val cells = w / 20f
+                        for (ring in 0 until 4) {
+                            val rr = r - band * (ring + 1) / 4f
+                            if (rr <= 0f) continue
+                            val n = ((6.2832f * rr / cells).toInt() + 10)
+                            for (k in 0 until n) {
+                                val a = (k + 0.4f * rnd(k * 31 + ring * 977)) / n * 6.2832f
+                                val rad = rr - rnd(k * 57 + ring * 13) * band * 0.30f
+                                val gx = cx + kotlin.math.cos(a) * rad
+                                val gy = cy + kotlin.math.sin(a) * rad
+                                if (gx < -cells || gx > w + cells || gy < -cells || gy > h + cells) continue
+                                val r0 = rnd(k * 211 + ring * 53)
+                                if (r0 < 0.16f) continue
+                                val gy01 = gy / h
+                                val col = if (gy01 < 0.5f) androidx.compose.ui.graphics.lerp(plainBg, tint, (gy01 * 2f).coerceIn(0f, 1f))
+                                else androidx.compose.ui.graphics.lerp(tint, plainBg, ((gy01 - 0.5f) * 2f).coerceIn(0f, 1f))
+                                drawCircle(
+                                    color = col,
+                                    radius = cells * (0.55f + 0.55f * rnd(k * 101 + ring * 7)),
+                                    center = Offset(gx, gy),
+                                    alpha = 0.62f + 0.38f * r0,
+                                )
+                            }
+                        }
+                        if (p >= 0.98f) drawRect(brush)
                     },
             ) {
                 Column(
@@ -212,19 +252,29 @@ internal fun IntroScreen(onDone: () -> Unit) {
                                     scaleX = settle.value
                                     scaleY = settle.value
                                     rotationZ = slide.value * -16f
-                                    shadowElevation = 22.dp.toPx()
-                                    shape = RoundedCornerShape(34.dp)
-                                    clip = true
                                 }
                                 .size(118.dp),
-                            contentAlignment = Alignment.Center,
                         ) {
-                            iconBitmap?.let {
-                                Image(
-                                    bitmap = it,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                            // flat shadow plate: far cheaper than an animated shadowElevation.
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .offset(y = 7.dp)
+                                    .clip(RoundedCornerShape(38.dp))
+                                    .background(Color.Black.copy(alpha = 0.10f)),
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(34.dp)),
+                            ) {
+                                iconBitmap?.let {
+                                    Image(
+                                        bitmap = it,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(30.dp))
