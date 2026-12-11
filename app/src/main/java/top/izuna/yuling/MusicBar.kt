@@ -265,7 +265,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                     PlayerRect(24f,top,(g.card.width-48).coerceAtLeast(0f),(g.title.y-top-24).coerceAtLeast(0f))
                 } else g.lyricPanel
                 Box(Modifier.at(panel)
-                    .graphicsLayer {alpha=playerSmooth(.5f,.95f,p)*(if(showQueue) 1f else lyricsMode.value)}.clip(RoundedCornerShape(16.dp)).background(colors.surface.copy(alpha=.96f))) {
+                    .graphicsLayer {alpha=playerSmooth(.5f,.95f,p)*(if(showQueue) 1f else lyricsMode.value)}.clip(RoundedCornerShape(if(g.wide) 26.dp else 16.dp)).background(colors.surface.copy(alpha=.96f))) {
                     if(showQueue) {
                         var historyMode by remember { mutableStateOf(false) }
                         val queueState=rememberLazyListState()
@@ -276,7 +276,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                 }
                             } else emptyList()
                         }
-                        Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)) {
+                        Column(Modifier.fillMaxSize().padding(horizontal= if(g.wide) 22.dp else 16.dp, vertical= if(g.wide) 14.dp else 10.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                 // left: 队列 · N / 历史 in one capsule, the highlight slides between them
                                 QueueSegments(
@@ -284,11 +284,12 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                     queueCount = queue.size,
                                     historyCount = history.size,
                                     colors = colors,
+                                    wide = g.wide,
                                     enabled = p>.8f,
                                     onSelect = { goHistory -> historyMode = goHistory },
                                 )
                                 Spacer(Modifier.weight(1f))
-                                PlainChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序", colors, p>.8f){ action {bridge.cycleRepeat()} }
+                                PlainChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序", colors, p>.8f, wide = g.wide){ action {bridge.cycleRepeat()} }
                                 // 下载 <-> 清空: clear grows out of the download slot when history takes over.
                                 AnimatedContent(
                                     targetState = historyMode,
@@ -306,60 +307,60 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                     label = "queueSlot",
                                 ) { inHistory ->
                                     if (inHistory) {
-                                        PlainChip("清空", colors, p>.8f, highlight = true) {
+                                        PlainChip("清空", colors, p>.8f, highlight = true, wide = g.wide) {
                                             PlayHistory.clear(context)
                                             historyMode = false
                                         }
                                     } else {
-                                        PlainChip("下载", colors, p>.8f) {
+                                        PlainChip("下载", colors, p>.8f, wide = g.wide) {
                                             requestQueueDownload(context,bridge,queue,"播放队列")
                                         }
                                     }
                                 }
-                                PlainChip("定位", colors, p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
-                                Text("×",Modifier.padding(start=2.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=9.dp,vertical=6.dp),fontSize=19.sp,color=colors.onSurface.copy(alpha=.72f))
+                                PlainChip("定位", colors, p>.8f, wide = g.wide){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
+                                Text("×",Modifier.padding(start=2.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=9.dp,vertical=6.dp),fontSize= if(g.wide) 21.sp else 19.sp,color=colors.onSurface.copy(alpha=.8f))
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(if(g.wide) 10.dp else 6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
                                 if (historyMode) {
                                     itemsIndexed(history,key={i,e->"h$i:${e.key}"}) {i,e->
                                         val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
-                                        Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(14.dp))
+                                        Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(if(g.wide) 20.dp else 14.dp))
                                             .background(Color.Transparent)
                                             .clickable(interactionSource = rowSource, indication = null, enabled=p>.8f){ action { bridge.playSingleTrack(e.toTrack()) } }
-                                            .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                            Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                            .padding(horizontal= if(g.wide) 16.dp else 10.dp, vertical= if(g.wide) 16.dp else 10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                            Text("${i+1}",fontSize= if(g.wide) 15.sp else 13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(if(g.wide) 44.dp else 34.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(e.title,fontSize=15.5.sp,color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                                if(e.artist.isNotBlank()) Text(e.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                                Text(e.title,fontSize= if(g.wide) 19.sp else 15.5.sp,color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                                if(e.artist.isNotBlank()) Text(e.artist,fontSize= if(g.wide) 15.sp else 12.5.sp,color=colors.onSurface.copy(alpha=.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
                                 } else {
                                 itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->
                                     val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
-                                    Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(14.dp))
-                                        .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.10f) else Color.Transparent)
+                                    Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(if(g.wide) 20.dp else 14.dp))
+                                        .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.12f) else Color.Transparent)
                                         .clickable(interactionSource = rowSource, indication = null, enabled=p>.8f){action {bridge.playIndex(i)}}
-                                        .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                        .padding(horizontal= if(g.wide) 16.dp else 10.dp, vertical= if(g.wide) 16.dp else 10.dp),verticalAlignment=Alignment.CenterVertically) {
                                         if(i==playback.queueIndex) {
-                                            Box(Modifier.width(34.dp)) { Box(Modifier.size(7.dp).offset(y = 1.dp).background(colors.primary, CircleShape)) }
+                                            Box(Modifier.width(if(g.wide) 44.dp else 34.dp)) { Box(Modifier.size(if(g.wide) 10.dp else 7.dp).offset(y = 1.dp).background(colors.primary, CircleShape)) }
                                         } else {
-                                            Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                            Text("${i+1}",fontSize= if(g.wide) 15.sp else 13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(if(g.wide) 44.dp else 34.dp))
                                         }
                                         Column(Modifier.weight(1f)) {
-                                            Text(t.title,fontSize=15.5.sp,
-                                                color=if(i==playback.queueIndex) colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                            if(t.artist.isNotBlank()) Text(t.artist,fontSize=12.5.sp,color=colors.onSurface.copy(alpha=.55f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                            Text(t.title,fontSize= if(g.wide) 19.sp else 16.sp,
+                                                color=if(i==playback.queueIndex) colors.primary else colors.onSurface.copy(alpha=0.95f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                            if(t.artist.isNotBlank()) Text(t.artist,fontSize= if(g.wide) 15.sp else 12.5.sp,color=colors.onSurface.copy(alpha=.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
                                         }
                                         if(t.provider.isNotBlank()&&t.onlineId.isNotBlank()) {
                                             val (dlMod, dlSource) = rememberPressModifier(pressedScale = 0.85f)
                                             Box(Modifier.then(dlMod).clip(CircleShape).clickable(interactionSource = dlSource, indication = null, enabled=p>.8f){ requestOnlineTrackDownload(context,bridge,t) }.padding(horizontal=9.dp,vertical=6.dp)) {
-                                                Text("↓",fontSize=16.sp,color=colors.onSurface.copy(alpha=.55f))
+                                                Text("↓",fontSize= if(g.wide) 19.sp else 16.sp,color=colors.onSurface.copy(alpha=.6f))
                                             }
                                         }
                                         val (delMod, delSource) = rememberPressModifier(pressedScale = 0.85f)
-                                        Text("×",Modifier.then(delMod).clip(CircleShape).clickable(interactionSource = delSource, indication = null, enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize=18.sp,color=colors.onSurface.copy(alpha=.62f))
+                                        Text("×",Modifier.then(delMod).clip(CircleShape).clickable(interactionSource = delSource, indication = null, enabled=p>.8f){action {bridge.removeQueueItem(i)}}.padding(horizontal=8.dp,vertical=4.dp),fontSize= if(g.wide) 21.sp else 18.sp,color=colors.onSurface.copy(alpha=.7f))
                                     }
                                 }
                                 }
@@ -394,6 +395,7 @@ private fun QueueSegments(
     queueCount: Int,
     historyCount: Int,
     colors: androidx.compose.material3.ColorScheme,
+    wide: Boolean = false,
     enabled: Boolean,
     onSelect: (Boolean) -> Unit,
 ) {
@@ -428,34 +430,34 @@ private fun QueueSegments(
             Modifier
                 .offset { androidx.compose.ui.unit.IntOffset(slideX.value.toInt(), 0) }
                 .width(with(density) { slideW.value.toDp() })
-                .height(32.dp)
+                .height(if (wide) 40.dp else 32.dp)
                 .clip(RoundedCornerShape(50))
-                .background(colors.primary.copy(alpha = 0.16f)),
+                .background(colors.primary.copy(alpha = 0.15f)),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (historyMode) "队列" else "队列 · $queueCount",
-                fontSize = 14.sp,
-                color = if (!historyMode) colors.primary else colors.onSurface.copy(alpha = 0.6f),
+                fontSize = if (wide) 16.sp else 14.sp,
+                color = if (!historyMode) colors.primary else colors.onSurface.copy(alpha = 0.72f),
                 modifier = Modifier
                     .onGloballyPositioned { c ->
                         val px = (c.positionInRoot().x - containerX - padPx).toInt()
                         val wpx = c.size.width
                         if (cells[0].first != px || cells[0].second != wpx) cells = listOf(px to wpx, cells[1])
                     }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = if (wide) 20.dp else 16.dp, vertical = if (wide) 8.dp else 6.dp),
             )
             Text(
                 if (historyMode) "历史 · $historyCount" else "历史",
-                fontSize = 14.sp,
-                color = if (historyMode) colors.primary else colors.onSurface.copy(alpha = 0.6f),
+                fontSize = if (wide) 16.sp else 14.sp,
+                color = if (historyMode) colors.primary else colors.onSurface.copy(alpha = 0.72f),
                 modifier = Modifier
                     .onGloballyPositioned { c ->
                         val px = (c.positionInRoot().x - containerX - padPx).toInt()
                         val wpx = c.size.width
                         if (cells[1].first != px || cells[1].second != wpx) cells = listOf(cells[0], px to wpx)
                     }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = if (wide) 20.dp else 16.dp, vertical = if (wide) 8.dp else 6.dp),
             )
         }
     }
@@ -468,19 +470,21 @@ private fun PlainChip(
     colors: androidx.compose.material3.ColorScheme,
     enabled: Boolean,
     highlight: Boolean = false,
+    wide: Boolean = false,
     onClick: () -> Unit,
 ) {
     val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
     Text(
         label,
         Modifier
-            .padding(start = 4.dp)
+            .padding(start = if (wide) 8.dp else 6.dp)
             .then(pressMod)
             .clip(RoundedCornerShape(50))
+            .background(if (highlight) colors.primary.copy(alpha = 0.15f) else colors.onSurface.copy(alpha = 0.06f))
             .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        fontSize = 14.sp,
-        color = if (highlight) colors.primary else colors.onSurface.copy(alpha = 0.78f),
+            .padding(horizontal = if (wide) 18.dp else 14.dp, vertical = if (wide) 10.dp else 7.dp),
+        fontSize = if (wide) 16.sp else 14.sp,
+        color = if (highlight) colors.primary else colors.onSurface.copy(alpha = 0.86f),
     )
 }
 
