@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -286,13 +287,15 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                 AnimatedContent(
                                     targetState = historyMode,
                                     transitionSpec = {
-                                        (fadeIn(tween(220)) + scaleIn(
-                                            spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
-                                            initialScale = 0.55f,
-                                        ) + slideInHorizontally(
-                                            animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
-                                        ) { -it / 3 })
-                                            .togetherWith(fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.6f))
+                                        val softScale = spring<Float>(dampingRatio = 0.5f, stiffness = Spring.StiffnessVeryLow)
+                                        val softOffset = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.55f, stiffness = Spring.StiffnessVeryLow)
+                                        if (targetState) {
+                                            (slideInHorizontally(softOffset) { -it } + scaleIn(softScale, initialScale = 0.22f) + fadeIn(tween(320)))
+                                                .togetherWith(fadeOut(tween(320)) + scaleOut(tween(500), targetScale = 0.35f))
+                                        } else {
+                                            (fadeIn(tween(420)) + scaleIn(softScale, initialScale = 0.65f))
+                                                .togetherWith(fadeOut(tween(260)) + slideOutHorizontally(tween(380)) { -it } + scaleOut(tween(380), targetScale = 0.35f))
+                                        }
                                     },
                                     label = "queueSlot",
                                 ) { inHistory ->
@@ -391,26 +394,29 @@ private fun QueueChip(label:String,highlight:Boolean,colors:androidx.compose.mat
 @Composable
 private fun MorphChip(label:String,colors:androidx.compose.material3.ColorScheme,enabled:Boolean,onClick:()->Unit) {
     val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
-    val pop = remember { Animatable(1f) }
+    val sx = remember { Animatable(1f) }
+    val sy = remember { Animatable(1f) }
     LaunchedEffect(label) {
-        pop.snapTo(0.72f)
-        pop.animateTo(1f, spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow))
+        sx.snapTo(0.62f); sy.snapTo(1.22f)
+        kotlinx.coroutines.coroutineScope {
+            launch { sx.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessVeryLow)) }
+            launch { sy.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessVeryLow)) }
+        }
     }
     Box(
         Modifier.padding(start=8.dp).then(pressMod).clip(RoundedCornerShape(50))
             .background(colors.primary.copy(alpha=.14f))
-            .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+            .graphicsLayer { scaleX = sx.value; scaleY = sy.value }
             .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow))
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessVeryLow))
             .padding(horizontal=14.dp,vertical=6.dp),
     ) {
         AnimatedContent(
             targetState = label,
             transitionSpec = {
-                (fadeIn(tween(300)) + scaleIn(
-                    spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessLow),
-                    initialScale = 0.5f,
-                )).togetherWith(fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.5f))
+                val soft = spring<Float>(dampingRatio = 0.45f, stiffness = Spring.StiffnessVeryLow)
+                (fadeIn(tween(360)) + scaleIn(soft, initialScale = 0.35f))
+                    .togetherWith(fadeOut(tween(240)) + scaleOut(tween(360), targetScale = 0.35f))
             },
             label = "morphChip",
         ) { text ->
