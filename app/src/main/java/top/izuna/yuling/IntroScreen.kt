@@ -112,6 +112,7 @@ internal fun IntroScreen(onDone: () -> Unit) {
     val unfold = remember { Animatable(0f) }
     var leaving by remember { mutableStateOf(false) }
     val wipe = remember { Animatable(0f) }
+    val btnFade = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
         coroutineScope {
@@ -146,7 +147,10 @@ internal fun IntroScreen(onDone: () -> Unit) {
     }
     LaunchedEffect(leaving) {
         if (leaving) {
-            wipe.animateTo(1f, tween(1600, easing = FastOutSlowInEasing))
+            // the button (and its footnote) go first, then the water hits.
+            btnFade.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
+            delay(120)
+            wipe.animateTo(1f, tween(1500, easing = FastOutSlowInEasing))
             onDone()
         }
     }
@@ -186,72 +190,55 @@ internal fun IntroScreen(onDone: () -> Unit) {
                         val cx = w / 2f
                         val cy = h / 2f
                         val far = hypot(cx, cy)
-                        val tint = androidx.compose.ui.graphics.lerp(plainBg, colors.primary, 0.10f)
-                        val midTint = tint
-                        val brush = Brush.verticalGradient(listOf(plainBg, tint, plainBg), startY = 0f, endY = h)
-                        val discR = far * (p - 0.06f).coerceAtLeast(0f)
-                        if (discR > 0f) {
-                            // soft water table: opaque at the centre, feathering out at the rim.
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    listOf(midTint, midTint, midTint.copy(alpha = 0f)),
-                                    center = Offset(cx, cy),
-                                    radius = discR,
-                                ),
-                                radius = discR,
-                                center = Offset(cx, cy),
-                            )
-                        }
                         fun rnd(seed: Int): Float {
                             var x = (seed * 1103515245 + 12345) and 0x7fffffff
                             x = x xor (x ushr 16)
                             return (x % 9973) / 9973f
                         }
-                        val cells = w / 26f
-                        // three trailing ripples riding behind the front, each one wobbling like a wave crest.
+                        val cells = w / 30f
+                        // Transparent charging-style ripples: three soft rings pushed out of the centre,
+                        // each layered from wide-and-faint to thin-and-brighter, with dust riding the crest.
                         for (i in 0 until 3) {
-                            val rp = (p * 1.10f - 0.02f - i * 0.055f)
-                            if (rp <= 0.02f || rp >= 1.02f) continue
+                            val rp = p * 1.45f - i * 0.16f
+                            if (rp <= 0.03f) continue
                             val rr = far * rp
-                            val fade = ((1.02f - rp) / 1.02f).coerceIn(0f, 1f)
-                            val amp = cells * (0.55f + 0.35f * fade)
-                            val path = Path()
-                            val seg = 96
-                            for (k in 0..seg) {
-                                val a = k.toFloat() / seg * 6.2832f
-                                val wob = 1f + 0.014f * kotlin.math.sin(a * 9f + i * 2.1f + p * 6f)
-                                val px = cx + kotlin.math.cos(a) * rr * wob
-                                val py = cy + kotlin.math.sin(a) * rr * wob
-                                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                            }
-                            drawPath(
-                                path = path,
-                                color = midTint.copy(alpha = 0.34f * fade + 0.08f),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * (1.4f + 0.8f * fade)),
+                            val fade = (1.0f - rp * 0.85f).coerceIn(0f, 1f)
+                            drawCircle(
+                                color = colors.primary.copy(alpha = 0.055f * fade),
+                                radius = rr,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 5.0f),
                             )
-                            // granular crest: speckles scattered on the ripple itself.
-                            val n = ((6.2832f * rr / (cells * 1.5f)).toInt() + 12)
+                            drawCircle(
+                                color = colors.primary.copy(alpha = 0.09f * fade),
+                                radius = rr,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 2.4f),
+                            )
+                            drawCircle(
+                                color = colors.primary.copy(alpha = 0.16f * fade),
+                                radius = rr,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 0.9f),
+                            )
+                            val n = ((6.2832f * rr / (cells * 1.3f)).toInt() + 18)
                             for (k in 0 until n) {
-                                val a = (k + 0.5f * rnd(k * 37 + i * 631)) / n * 6.2832f
-                                val rad = rr - rnd(k * 71 + i * 17) * cells * 0.8f
+                                val a = (k + 0.7f * rnd(k * 41 + i * 733)) / n * 6.2832f
+                                val rad = rr + (rnd(k * 89 + i * 23) - 0.35f) * cells * 3.2f
                                 val gx = cx + kotlin.math.cos(a) * rad
                                 val gy = cy + kotlin.math.sin(a) * rad
-                                if (gx < -cells || gx > w + cells || gy < -cells || gy > h + cells) continue
-                                if (rnd(k * 211 + i * 53) < 0.18f) continue
+                                if (gx < 0f || gx > w || gy < 0f || gy > h) continue
+                                if (rnd(k * 307 + i * 61) < 0.35f) continue
                                 drawCircle(
-                                    color = midTint,
-                                    radius = cells * (0.35f + 0.4f * rnd(k * 101 + i * 7)),
+                                    color = colors.primary.copy(alpha = (0.10f + 0.16f * rnd(k * 13 + i * 5)) * fade),
+                                    radius = cells * (0.18f + 0.42f * rnd(k * 101 + i * 7)),
                                     center = Offset(gx, gy),
-                                    alpha = 0.55f * fade,
                                 )
                             }
                         }
-                        if (p >= 0.98f) drawRect(brush)
                     },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer { alpha = (1f - wipe.value * 1.3f).coerceIn(0f, 1f) }
                         .safeDrawingPadding()
                         .padding(horizontal = 32.dp, vertical = 36.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -337,9 +324,10 @@ internal fun IntroScreen(onDone: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    alpha = fa
-                                    scaleX = pressScale
-                                    scaleY = pressScale
+                                    alpha = fa * btnFade.value
+                                    val shrink = 0.92f + 0.08f * btnFade.value
+                                    scaleX = pressScale * shrink
+                                    scaleY = pressScale * shrink
                                     translationY = (1f - fa) * 26.dp.toPx()
                                 }
                                 .background(colors.primary, RoundedCornerShape(50))
@@ -358,7 +346,7 @@ internal fun IntroScreen(onDone: () -> Unit) {
                             "没有网络，岛上也有歌。",
                             color = colors.onSurfaceVariant,
                             fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = reveal(0.80f) },
+                            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = reveal(0.80f) * btnFade.value },
                             textAlign = TextAlign.Center,
                         )
                     }
