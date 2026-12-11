@@ -108,7 +108,7 @@ internal fun IntroScreen(onDone: () -> Unit) {
 
     // 1 => off the left edge, 0 => centre. Keyframes make it swing past the centre and settle back.
     val slide = remember { Animatable(1f) }
-    val settle = remember { Animatable(0.82f) }
+    val settle = remember { Animatable(0.24f) }
     val unfold = remember { Animatable(0f) }
     var leaving by remember { mutableStateOf(false) }
     val wipe = remember { Animatable(0f) }
@@ -127,14 +127,15 @@ internal fun IntroScreen(onDone: () -> Unit) {
                 })
             }
             launch {
-                delay(1250)
+                // grows from a speck on the way in, and keeps overshooting after it lands
                 settle.animateTo(1f, keyframes {
-                    durationMillis = 1500
-                    0.82f at 0
-                    1.12f at 420
-                    0.93f at 820
-                    1.035f at 1130
-                    1f at 1500
+                    durationMillis = 2200
+                    0.24f at 0
+                    0.62f at 620
+                    1.18f at 1180
+                    0.93f at 1560
+                    1.06f at 1860
+                    1f at 2200
                 })
             }
             launch {
@@ -186,20 +187,18 @@ internal fun IntroScreen(onDone: () -> Unit) {
                         val cy = h / 2f
                         val far = hypot(cx, cy)
                         val tint = androidx.compose.ui.graphics.lerp(plainBg, colors.primary, 0.10f)
+                        val midTint = tint
                         val brush = Brush.verticalGradient(listOf(plainBg, tint, plainBg), startY = 0f, endY = h)
-                        val band = w * 0.14f
-                        val r = far * p
-                        val inner = (r - band).coerceAtLeast(0f)
-                        if (inner > 0f) {
-                            // soft disc: opaque in the middle, fading out at its rim so the middle of the
-                            // page ghosts away instead of being cut by a hard edge.
+                        val discR = far * (p - 0.06f).coerceAtLeast(0f)
+                        if (discR > 0f) {
+                            // soft water table: opaque at the centre, feathering out at the rim.
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    listOf(plainBg, plainBg, plainBg.copy(alpha = 0f)),
+                                    listOf(midTint, midTint, midTint.copy(alpha = 0f)),
                                     center = Offset(cx, cy),
-                                    radius = inner,
+                                    radius = discR,
                                 ),
-                                radius = inner,
+                                radius = discR,
                                 center = Offset(cx, cy),
                             )
                         }
@@ -208,27 +207,42 @@ internal fun IntroScreen(onDone: () -> Unit) {
                             x = x xor (x ushr 16)
                             return (x % 9973) / 9973f
                         }
-                        val cells = w / 20f
-                        for (ring in 0 until 4) {
-                            val rr = r - band * (ring + 1) / 4f
-                            if (rr <= 0f) continue
-                            val n = ((6.2832f * rr / cells).toInt() + 10)
+                        val cells = w / 26f
+                        // three trailing ripples riding behind the front, each one wobbling like a wave crest.
+                        for (i in 0 until 3) {
+                            val rp = (p * 1.10f - 0.02f - i * 0.055f)
+                            if (rp <= 0.02f || rp >= 1.02f) continue
+                            val rr = far * rp
+                            val fade = ((1.02f - rp) / 1.02f).coerceIn(0f, 1f)
+                            val amp = cells * (0.55f + 0.35f * fade)
+                            val path = Path()
+                            val seg = 96
+                            for (k in 0..seg) {
+                                val a = k.toFloat() / seg * 6.2832f
+                                val wob = 1f + 0.014f * kotlin.math.sin(a * 9f + i * 2.1f + p * 6f)
+                                val px = cx + kotlin.math.cos(a) * rr * wob
+                                val py = cy + kotlin.math.sin(a) * rr * wob
+                                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                            }
+                            drawPath(
+                                path = path,
+                                color = midTint.copy(alpha = 0.34f * fade + 0.08f),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * (1.4f + 0.8f * fade)),
+                            )
+                            // granular crest: speckles scattered on the ripple itself.
+                            val n = ((6.2832f * rr / (cells * 1.5f)).toInt() + 12)
                             for (k in 0 until n) {
-                                val a = (k + 0.4f * rnd(k * 31 + ring * 977)) / n * 6.2832f
-                                val rad = rr - rnd(k * 57 + ring * 13) * band * 0.30f
+                                val a = (k + 0.5f * rnd(k * 37 + i * 631)) / n * 6.2832f
+                                val rad = rr - rnd(k * 71 + i * 17) * cells * 0.8f
                                 val gx = cx + kotlin.math.cos(a) * rad
                                 val gy = cy + kotlin.math.sin(a) * rad
                                 if (gx < -cells || gx > w + cells || gy < -cells || gy > h + cells) continue
-                                val r0 = rnd(k * 211 + ring * 53)
-                                if (r0 < 0.16f) continue
-                                val gy01 = gy / h
-                                val col = if (gy01 < 0.5f) androidx.compose.ui.graphics.lerp(plainBg, tint, (gy01 * 2f).coerceIn(0f, 1f))
-                                else androidx.compose.ui.graphics.lerp(tint, plainBg, ((gy01 - 0.5f) * 2f).coerceIn(0f, 1f))
+                                if (rnd(k * 211 + i * 53) < 0.18f) continue
                                 drawCircle(
-                                    color = col,
-                                    radius = cells * (0.55f + 0.55f * rnd(k * 101 + ring * 7)),
+                                    color = midTint,
+                                    radius = cells * (0.35f + 0.4f * rnd(k * 101 + i * 7)),
                                     center = Offset(gx, gy),
-                                    alpha = 0.62f + 0.38f * r0,
+                                    alpha = 0.55f * fade,
                                 )
                             }
                         }
