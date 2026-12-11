@@ -72,7 +72,7 @@ fun LibraryPage(
                 if (shell.tracks.isEmpty() && shell.scan.phase != ScanPhase.RUNNING) {
                     item { Text(bridge.t("localMusic.noLocalMusic")) }
                 }
-                itemsIndexed(shell.tracks, key = { _, track -> track.id }) { index, track ->
+                itemsIndexed(shell.tracks, key = { _, track -> track.id }, contentType = { _, _ -> "library" }) { index, track ->
                     Column(modifier = Modifier.fillMaxWidth().clickable { onPlay(index) }.padding(vertical = 8.dp)) {
                         Text(track.title, style = MaterialTheme.typography.titleMedium)
                         Text(track.artist.ifBlank { bridge.t("player.unknownArtist") }, style = MaterialTheme.typography.bodyMedium)

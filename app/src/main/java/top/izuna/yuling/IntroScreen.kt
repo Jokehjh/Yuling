@@ -218,14 +218,14 @@ internal fun IntroScreen(onDone: () -> Unit) {
                                 radius = rr,
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 0.9f),
                             )
-                            val n = ((6.2832f * rr / (cells * 1.3f)).toInt() + 18)
+                            val n = ((6.2832f * rr / (cells * 1.9f)).toInt() + 14).coerceAtMost(420)
                             for (k in 0 until n) {
                                 val a = (k + 0.7f * rnd(k * 41 + i * 733)) / n * 6.2832f
                                 val rad = rr + (rnd(k * 89 + i * 23) - 0.35f) * cells * 3.2f
                                 val gx = cx + kotlin.math.cos(a) * rad
                                 val gy = cy + kotlin.math.sin(a) * rad
                                 if (gx < 0f || gx > w || gy < 0f || gy > h) continue
-                                if (rnd(k * 307 + i * 61) < 0.35f) continue
+                                if (rnd(k * 307 + i * 61) < 0.4f) continue
                                 drawCircle(
                                     color = colors.primary.copy(alpha = (0.10f + 0.16f * rnd(k * 13 + i * 5)) * fade),
                                     radius = cells * (0.18f + 0.42f * rnd(k * 101 + i * 7)),

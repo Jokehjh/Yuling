@@ -251,7 +251,7 @@ internal fun PlaybackQueueOverlay(
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                itemsIndexed(history, key = { _, e -> e.key + e.playedAt }) { _, entry ->
+                                itemsIndexed(history, key = { _, e -> e.key + e.playedAt }, contentType = { _, _ -> "history" }) { _, entry ->
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
@@ -303,7 +303,7 @@ internal fun PlaybackQueueOverlay(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            itemsIndexed(tracks, key = { idx, t -> "${t.provider}:${t.onlineId}:${t.id}:$idx" }) { index, track ->
+                            itemsIndexed(tracks, key = { idx, t -> "${t.provider}:${t.onlineId}:${t.id}:$idx" }, contentType = { _, _ -> "track" }) { index, track ->
                                 val current = index == playback.queueIndex
                                 Row(
                                     Modifier.fillMaxWidth()

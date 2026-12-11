@@ -323,7 +323,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                             Spacer(Modifier.height(if(g.wide) 10.dp else 6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
                                 if (historyMode) {
-                                    itemsIndexed(history,key={i,e->"h$i:${e.key}"}) {i,e->
+                                    itemsIndexed(history,key={i,e->"h$i:${e.key}"},contentType={_,_->"history"}) {i,e->
                                         val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
                                         Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(if(g.wide) 20.dp else 14.dp))
                                             .background(Color.Transparent)
@@ -337,7 +337,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                         }
                                     }
                                 } else {
-                                itemsIndexed(queue,key={i,t->"$i:${t.id}"}) {i,t->
+                                itemsIndexed(queue,key={i,t->"$i:${t.id}"},contentType={_,_->"queue"}) {i,t->
                                     val (rowMod, rowSource) = rememberPressModifier(pressedScale = 0.975f)
                                     Row(Modifier.fillMaxWidth().then(rowMod).clip(RoundedCornerShape(if(g.wide) 20.dp else 14.dp))
                                         .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.12f) else Color.Transparent)

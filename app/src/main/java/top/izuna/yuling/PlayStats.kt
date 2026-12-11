@@ -69,8 +69,21 @@ object PlayStats {
         )
     }
 
+    /** Seconds collected since the last flush; writing one preference row per tick caused jank. */
+    private var pending = 0.0
+    private const val FLUSH_SECONDS = 5.0
+
+    @Synchronized
     fun addSeconds(context: Context, seconds: Double) {
         if (seconds <= 0.0) return
+        pending += seconds
+        if (pending < FLUSH_SECONDS) return
+        flush(context, pending)
+        pending = 0.0
+    }
+
+    @Synchronized
+    private fun flush(context: Context, seconds: Double) {
         val store = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val edit = store.edit()
         val day = day()
@@ -101,7 +114,9 @@ object PlayStats {
             .apply()
     }
 
+    @Synchronized
     fun clear(context: Context) {
+        pending = 0.0
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 

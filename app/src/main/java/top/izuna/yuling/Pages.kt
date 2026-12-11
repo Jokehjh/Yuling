@@ -152,7 +152,7 @@ fun SearchPage(bridge: FoliaBridge, onBack: () -> Unit, onPlay: (List<LibraryTra
                 Text(snapshot.error, color = MaterialTheme.colorScheme.error)
             }
             LazyColumn(modifier = Modifier.weight(1f)) {
-                itemsIndexed(snapshot.tracks, key = { _, track -> track.id }) { index, track ->
+                itemsIndexed(snapshot.tracks, key = { _, track -> track.id }, contentType = { _, _ -> "queue" }) { index, track ->
                     Column(modifier = Modifier.fillMaxWidth().clickable { onPlay(snapshot.tracks, index) }.padding(vertical = 8.dp)) {
                         Text(track.title)
                         Text(track.artist.ifBlank { bridge.t("player.unknownArtist") }, style = MaterialTheme.typography.bodySmall)
@@ -189,7 +189,7 @@ fun CollectionPage(bridge: FoliaBridge, collectionKey: String, onBack: () -> Uni
                 Text(page.error, color = MaterialTheme.colorScheme.error)
             }
             LazyColumn {
-                itemsIndexed(page.tracks, key = { _, track -> track.id }) { index, track ->
+                itemsIndexed(page.tracks, key = { _, track -> track.id }, contentType = { _, _ -> "page" }) { index, track ->
                     Row(modifier = Modifier.fillMaxWidth().clickable { onPlay(page.tracks, index) }.padding(vertical = 10.dp)) {
                         Text("${index + 1}", modifier = Modifier.padding(end = 12.dp))
                         Column {

@@ -465,7 +465,7 @@ internal fun SpatialSearchBubble(
                             Modifier.fillMaxWidth().heightIn(max = 320.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            itemsIndexed(onlineSnapshot.tracks, key = { idx, t -> "${t.provider}:${t.onlineId}:${t.id}:$idx" }) { index, track ->
+                            itemsIndexed(onlineSnapshot.tracks, key = { idx, t -> "${t.provider}:${t.onlineId}:${t.id}:$idx" }, contentType = { _, _ -> "online" }) { index, track ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
