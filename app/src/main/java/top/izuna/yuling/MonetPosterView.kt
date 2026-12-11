@@ -49,6 +49,8 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     private val railTarget = DoubleArray(5)
     private val railClip = android.graphics.Rect()
     private var railInitialized = false
+    // A lyric tap or a progress jump must snap the rail once, never ease it for seconds.
+    private var seekSnapPending = false
     private var railAnimating = false
     private var railFrameTime = 0L
     private val railClock get() = android.view.Choreographer.getInstance()
@@ -134,7 +136,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             ticker = it
             it.visibility = View.INVISIBLE
             it.applyDarkMode(dark)
-            it.setOnLyricSeekListener { ms -> poster.seek(ms) }
+            it.setOnLyricSeekListener { ms -> seekSnapPending = true; poster.seek(ms) }
             it.setOnBlankTapListener { poster.onBackgroundTap() }
             addView(it, LayoutParams(0, 0))
         }
@@ -219,12 +221,18 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         }
         val nextPlaying = snapshot.state == TransportState.PLAYING && !snapshot.loading
         val nextPosition = (snapshot.positionSeconds * 1000).roundToLong()
+        // A seek arrives as a discontinuous clock: force the rail to land on it instead of
+        // letting the ticker ease the drift away over the next seconds (that easing is the
+        // 2-3 s wobble seen after tapping a lyric line).
+        val jumped = position > 0 && (nextPosition - position > 150 || position - nextPosition > 80)
+        val snap = seekSnapPending || jumped
+        if (snap) seekSnapPending = false
         val clockChanged = position != nextPosition || nextPlaying != playing || active != visible
         active = visible
         playing = nextPlaying
         position = nextPosition
         publish()
-        if (style == "monet" && clockChanged && rowsReady && active) ticker?.setPlaybackState(position, playing)
+        if (style == "monet" && clockChanged && rowsReady && active) ticker?.setPlaybackState(position, playing, snap)
         poster.update(song, night, playing, style, options, nebbia, visible, viewport)
     }
 

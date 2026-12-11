@@ -115,9 +115,9 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private static final int KARAOKE_GLYPH_LIFT_TRAILING_SOURCE_WINDOW = 3;
    private static final float ROW_RENDER_ALPHA_EPSILON = 0.003F;
    private static final float ROW_RENDER_VIEWPORT_EXTRA_ROWS = 3.0F;
-   private static final long PLAYBACK_VISUAL_SYNC_SNAP_MS = 420L;
-   private static final long PLAYBACK_VISUAL_SYNC_MAX_STEP_MS = 12L;
-   private static final float PLAYBACK_VISUAL_SYNC_CORRECTION_RATIO = 0.18F;
+   private static final long PLAYBACK_VISUAL_SYNC_SNAP_MS = 120L;
+   private static final long PLAYBACK_VISUAL_SYNC_MAX_STEP_MS = 24L;
+   private static final float PLAYBACK_VISUAL_SYNC_CORRECTION_RATIO = 0.5F;
    private static final long KARAOKE_POSITION_BACKSTEP_TOLERANCE_MS = 420L;
    private static final long TIMED_LYRICS_IDLE_WAKE_MS = 1000L;
    // Same visual anchor as the old 270ms advance on the original lyrics curve.
