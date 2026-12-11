@@ -6,7 +6,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -276,43 +278,46 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                         }
                         Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                Text(if(historyMode) "播放历史 · ${history.size}" else "播放队列 · ${queue.size}",
-                                    fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
+                                // left: 队列 · N / 历史 in one capsule, the highlight slides between them
+                                QueueSegments(
+                                    historyMode = historyMode,
+                                    queueCount = queue.size,
+                                    historyCount = history.size,
+                                    colors = colors,
+                                    enabled = p>.8f,
+                                    onSelect = { goHistory -> historyMode = goHistory },
+                                )
                                 Spacer(Modifier.weight(1f))
-                                // 历史 / 队列: one chip that morphs its own label with a spring squash.
-                                MorphChip(if(historyMode) "队列" else "历史",colors,p>.8f) {
-                                    historyMode = !historyMode
-                                }
-                                // 下载 <-> 清空: the clear action splits out of the history chip and takes the download slot.
+                                PlainChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序", colors, p>.8f){ action {bridge.cycleRepeat()} }
+                                // 下载 <-> 清空: clear grows out of the download slot when history takes over.
                                 AnimatedContent(
                                     targetState = historyMode,
                                     transitionSpec = {
-                                        val softScale = spring<Float>(dampingRatio = 0.5f, stiffness = Spring.StiffnessVeryLow)
-                                        val softOffset = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.55f, stiffness = Spring.StiffnessVeryLow)
+                                        val softScale = spring<Float>(dampingRatio = 0.45f, stiffness = Spring.StiffnessVeryLow)
+                                        val softOffset = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.5f, stiffness = Spring.StiffnessVeryLow)
                                         if (targetState) {
-                                            (slideInHorizontally(softOffset) { -it } + scaleIn(softScale, initialScale = 0.22f) + fadeIn(tween(320)))
-                                                .togetherWith(fadeOut(tween(320)) + scaleOut(tween(500), targetScale = 0.35f))
+                                            (slideInHorizontally(softOffset) { -it } + scaleIn(softScale, initialScale = 0.3f) + fadeIn(tween(300)))
+                                                .togetherWith(fadeOut(tween(280)) + scaleOut(tween(460), targetScale = 0.4f))
                                         } else {
-                                            (fadeIn(tween(420)) + scaleIn(softScale, initialScale = 0.65f))
-                                                .togetherWith(fadeOut(tween(260)) + slideOutHorizontally(tween(380)) { -it } + scaleOut(tween(380), targetScale = 0.35f))
+                                            (fadeIn(tween(400)) + scaleIn(softScale, initialScale = 0.6f))
+                                                .togetherWith(fadeOut(tween(240)) + slideOutHorizontally(tween(360)) { -it } + scaleOut(tween(360), targetScale = 0.4f))
                                         }
                                     },
                                     label = "queueSlot",
                                 ) { inHistory ->
                                     if (inHistory) {
-                                        QueueChip("清空",true,colors,p>.8f) {
+                                        PlainChip("清空", colors, p>.8f, highlight = true) {
                                             PlayHistory.clear(context)
                                             historyMode = false
                                         }
                                     } else {
-                                        QueueChip("下载",false,colors,p>.8f) {
+                                        PlainChip("下载", colors, p>.8f) {
                                             requestQueueDownload(context,bridge,queue,"播放队列")
                                         }
                                     }
                                 }
-                                QueueChip(if(playback.repeatMode==RepeatMode.ONE) "单曲循环" else "顺序播放",playback.repeatMode==RepeatMode.ONE,colors,p>.8f){ action {bridge.cycleRepeat()} }
-                                QueueChip("定位",false,colors,p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
-                                Text("×",Modifier.padding(start=4.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=10.dp,vertical=6.dp),fontSize=20.sp,color=colors.onSurface.copy(alpha=.7f))
+                                PlainChip("定位", colors, p>.8f){ scope.launch { playback.queueIndex.takeIf{it>=0}?.let{ queueState.animateScrollToItem(it) } } }
+                                Text("×",Modifier.padding(start=2.dp).clip(RoundedCornerShape(50)).clickable{showQueue=false}.padding(horizontal=9.dp,vertical=6.dp),fontSize=19.sp,color=colors.onSurface.copy(alpha=.72f))
                             }
                             Spacer(Modifier.height(6.dp))
                             LazyColumn(Modifier.fillMaxSize(),state=queueState) {
@@ -337,7 +342,11 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
                                         .background(if(i==playback.queueIndex) colors.primary.copy(alpha=.10f) else Color.Transparent)
                                         .clickable(interactionSource = rowSource, indication = null, enabled=p>.8f){action {bridge.playIndex(i)}}
                                         .padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                        Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                        if(i==playback.queueIndex) {
+                                            Box(Modifier.width(34.dp)) { Box(Modifier.size(7.dp).offset(y = 1.dp).background(colors.primary, CircleShape)) }
+                                        } else {
+                                            Text("${i+1}",fontSize=13.sp,color=colors.onSurface.copy(alpha=.45f),modifier=Modifier.width(34.dp))
+                                        }
                                         Column(Modifier.weight(1f)) {
                                             Text(t.title,fontSize=15.5.sp,
                                                 color=if(i==playback.queueIndex) colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -376,6 +385,103 @@ private fun PlayerMarquee(text:String,size:Float,bold:Boolean,ink:Color,modifier
         if(view.textSize!=sizePx) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,sizePx)
         view.setTextColor(ink.toArgb())
     },modifier=modifier)
+}
+
+/** Left capsule: 队列 · N and 历史 share one pill, the highlight springs between the two. */
+@Composable
+private fun QueueSegments(
+    historyMode: Boolean,
+    queueCount: Int,
+    historyCount: Int,
+    colors: androidx.compose.material3.ColorScheme,
+    enabled: Boolean,
+    onSelect: (Boolean) -> Unit,
+) {
+    val target = if (historyMode) 1 else 0
+    var cells by remember { mutableStateOf(listOf(0 to 0, 0 to 0)) }
+    var containerX by remember { mutableStateOf(0f) }
+    val slideX = remember { Animatable(0f) }
+    val slideW = remember { Animatable(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.95f)
+    LaunchedEffect(target, cells) {
+        val (left, width) = cells[target]
+        if (width == 0) return@LaunchedEffect
+        kotlinx.coroutines.coroutineScope {
+            launch { slideX.animateTo(left.toFloat(), spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessLow)) }
+            launch { slideW.animateTo(width.toFloat(), spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessLow)) }
+        }
+    }
+    val padPx = with(density) { 3.dp.toPx() }
+    Box(
+        Modifier
+            .onGloballyPositioned { containerX = it.positionInRoot().x }
+            .then(pressMod)
+            .clip(RoundedCornerShape(50))
+            .background(colors.onSurface.copy(alpha = 0.05f))
+            .clickable(interactionSource = pressSource, indication = null, enabled = enabled) {
+                onSelect(!historyMode)
+            }
+            .padding(3.dp),
+    ) {
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(slideX.value.toInt(), 0) }
+                .width(with(density) { slideW.value.toDp() })
+                .height(32.dp)
+                .clip(RoundedCornerShape(50))
+                .background(colors.primary.copy(alpha = 0.16f)),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (historyMode) "队列" else "队列 · $queueCount",
+                fontSize = 14.sp,
+                color = if (!historyMode) colors.primary else colors.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .onGloballyPositioned { c ->
+                        val px = (c.positionInRoot().x - containerX - padPx).toInt()
+                        val wpx = c.size.width
+                        if (cells[0].first != px || cells[0].second != wpx) cells = listOf(px to wpx, cells[1])
+                    }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            Text(
+                if (historyMode) "历史 · $historyCount" else "历史",
+                fontSize = 14.sp,
+                color = if (historyMode) colors.primary else colors.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .onGloballyPositioned { c ->
+                        val px = (c.positionInRoot().x - containerX - padPx).toInt()
+                        val wpx = c.size.width
+                        if (cells[1].first != px || cells[1].second != wpx) cells = listOf(cells[0], px to wpx)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** Plain text action used by the landscape queue header (顺序 / 下载 / 定位). */
+@Composable
+private fun PlainChip(
+    label: String,
+    colors: androidx.compose.material3.ColorScheme,
+    enabled: Boolean,
+    highlight: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val (pressMod, pressSource) = rememberPressModifier(pressedScale = 0.9f)
+    Text(
+        label,
+        Modifier
+            .padding(start = 4.dp)
+            .then(pressMod)
+            .clip(RoundedCornerShape(50))
+            .clickable(interactionSource = pressSource, indication = null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        fontSize = 14.sp,
+        color = if (highlight) colors.primary else colors.onSurface.copy(alpha = 0.78f),
+    )
 }
 
 /** Rounded chip used by the landscape queue header (下载 / 循环模式 / 定位). */
