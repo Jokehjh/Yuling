@@ -141,6 +141,10 @@ struct Playback {
     stall_track: i64,
     stall_position: f64,
     stall_polls: u32,
+    /// A download that failed while the screen was off retries the same track instead of burning
+    /// the queue, so a locked phone that loses its network does not skip to the end and stop.
+    retry_at: Option<std::time::Instant>,
+    retry_attempt: u8,
 }
 
 impl Playback {
@@ -187,6 +191,8 @@ impl Playback {
             stall_track: 0,
             stall_position: 0.0,
             stall_polls: 0,
+            retry_at: None,
+            retry_attempt: 0,
         }
     }
 
@@ -436,6 +442,8 @@ impl Playback {
 
     fn pause(&mut self) -> Result<(), BridgeError> {
         self.want_play = false;
+        self.retry_at = None;
+        self.retry_attempt = 0;
         if let Some(player) = self.player.as_ref() {
             player.pause();
             tracing::info!("playback paused");
@@ -587,6 +595,20 @@ impl Playback {
 
     fn pump(&mut self) -> Result<(), BridgeError> {
         self.commit_audio_cache();
+        // A failed download waits here and retries the same track. `loading` stays set so the
+        // session keeps reporting buffering (and keeps its wake lock) instead of ending.
+        if let Some(at) = self.retry_at {
+            if std::time::Instant::now() < at {
+                return Ok(());
+            }
+            self.retry_at = None;
+            let Some(track) = self.queue.current().cloned() else {
+                self.loading = false;
+                return self.fail();
+            };
+            tracing::info!(title = %track.title, attempt = self.retry_attempt, "retrying the audio download");
+            return self.request_audio(&track);
+        }
         let status = self.player.as_ref().map(Player::status);
         if let Some(status) = status {
             if !self.loading
@@ -698,6 +720,23 @@ impl Playback {
         }
     }
 
+    /// Schedules another attempt at the current track. A locked phone loses its network for a
+    /// moment; skipping a track for that would walk the whole queue and stop at the end.
+    fn begin_retry(&mut self) -> bool {
+        const ATTEMPTS: u8 = 3;
+        if !self.want_play || self.retry_attempt >= ATTEMPTS || self.queue.current().is_none() {
+            self.retry_attempt = 0;
+            self.retry_at = None;
+            return false;
+        }
+        self.retry_attempt += 1;
+        let wait = std::time::Duration::from_secs(2 * u64::from(self.retry_attempt));
+        self.retry_at = Some(std::time::Instant::now() + wait);
+        self.loading = true;
+        tracing::warn!(attempt = self.retry_attempt, wait = wait.as_secs(), "download failed; retrying this track");
+        true
+    }
+
     fn fail(&mut self) -> Result<(), BridgeError> {
         self.failures += 1;
         let len = self.queue.items().len();
@@ -726,6 +765,8 @@ impl Playback {
         self.failures = 0;
         self.want_play = false;
         self.loading = false;
+        self.retry_at = None;
+        self.retry_attempt = 0;
         self.recovering = false;
         self.restored = true;
         if let Some(player) = self.player.take() {
@@ -755,6 +796,8 @@ impl Playback {
         self.lyrics = None;
         self.lyrics_loading = false;
         self.lyrics_failed = false;
+        self.retry_at = None;
+        self.retry_attempt = 0;
         self.loading = true;
         if let Some(player) = self.player.as_ref() {
             player.stop();
@@ -847,6 +890,9 @@ impl Playback {
             }
             Err(AudioFailure::Other(error)) => {
                 tracing::warn!(error, "audio download failed");
+                if self.begin_retry() {
+                    return;
+                }
                 self.loading = false;
                 if let Err(play_error) = self.fail() {
                     tracing::error!(error = %play_error, "cannot skip a failed download");

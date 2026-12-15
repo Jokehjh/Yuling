@@ -15,8 +15,12 @@ import top.izuna.yuling.bridge.MonetTickerLine
 import top.izuna.yuling.bridge.NebbiaOptions
 import top.izuna.yuling.bridge.PlaybackSnapshot
 import top.izuna.yuling.bridge.TransportState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+/** How far the reported clock may stray from ordinary playback before it counts as a seek. */
+private const val SEEK_DRIFT_MS = 700L
 
 /** Both children share the poster's pixel coordinate system. The ticker owns only the lyric rail. */
 internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLayout(context) {
@@ -38,6 +42,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     private var active = false
     private var playing = false
     private var position = 0L
+    private var clockStampUptime = 0L
     private var rowGeneration = 0L
     private var rowsReady = false
     private var rowsFailed = false
@@ -220,19 +225,30 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             ticker?.applyDarkMode(night)
         }
         val nextPlaying = snapshot.state == TransportState.PLAYING && !snapshot.loading
+        // The lyric clock keeps interpolating while the output only buffers, so a starved stream
+        // no longer freezes the lines between polls.
+        val lyricPlaying = snapshot.state == TransportState.PLAYING
         val nextPosition = (snapshot.positionSeconds * 1000).roundToLong()
-        // A seek arrives as a discontinuous clock: force the rail to land on it instead of
-        // letting the ticker ease the drift away over the next seconds (that easing is the
-        // 2-3 s wobble seen after tapping a lyric line).
-        val jumped = position > 0 && (nextPosition - position > 150 || position - nextPosition > 80)
+        // Two consecutive polls are ~250 ms apart, so ordinary playback always moves the clock by
+        // about that much: comparing raw deltas treated *every* poll as a seek and re-snapped the
+        // rail four times a second, which killed the scroll animator and left the lines stuck.
+        // Project the last reading forward by the elapsed wall time instead, and only a real seek
+        // (a tap on a line, a jump) breaks that expectation.
+        val nowUptime = android.os.SystemClock.uptimeMillis()
+        val projected = if (clockStampUptime == 0L) nextPosition else position + (nowUptime - clockStampUptime)
+        val jumped = clockStampUptime != 0L && abs(nextPosition - projected) > SEEK_DRIFT_MS
         val snap = seekSnapPending || jumped
         if (snap) seekSnapPending = false
-        val clockChanged = position != nextPosition || nextPlaying != playing || active != visible
+        clockStampUptime = nowUptime
+        val clockChanged = position != nextPosition || lyricPlaying != playing || active != visible
         active = visible
         playing = nextPlaying
         position = nextPosition
         publish()
-        if (style == "monet" && clockChanged && rowsReady && active) ticker?.setPlaybackState(position, playing, snap)
+        if (style == "monet" && clockChanged && rowsReady && active) {
+            if (snap) ticker?.snapToPosition(position, lyricPlaying)
+            else ticker?.setPlaybackState(position, lyricPlaying)
+        }
         poster.update(song, night, playing, style, options, nebbia, visible, viewport)
     }
 
@@ -284,6 +300,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         rowsReady = false
         rowsFailed = false
         tickerShown = false
+        clockStampUptime = 0L
         poster.setTickerReady(false)
         ticker?.let { view ->
             view.animate().cancel()

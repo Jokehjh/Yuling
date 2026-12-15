@@ -64,12 +64,13 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val source = identity.takeIf { show }
     // A palette update is not a new lyric request. Keep the prepared page visible
     // while the existing renderer/ticker repaint their colors in place.
-    var status by remember(source) { mutableIntStateOf(0) }
-    val viewport = LocalLyricsViewport.current
     val context = LocalContext.current
     val settings = remember(context) { MonetPreferences(context) }
     val isNebbia = settings.style == "nebbia"
     val isCandy = settings.style == "candy"
+    // 糖果派对的画布是常驻的：换歌时别把「加载中」整屏糊回去，等引擎自己报状态。
+    var status by remember(if (isCandy) Unit else source) { mutableIntStateOf(0) }
+    val viewport = LocalLyricsViewport.current
     // 卡片里的歌词仍是原生渲染：一页一个 WebView 就够了，小卡片不值得再起一个。
     val candyStage = isCandy && selected
     val effectiveDark = isNebbia || (dark && !candyStage)
@@ -79,7 +80,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
         dark -> Color(0xFF09090B)
         else -> Color(0xFFF9F7F3)
     }
-    var failure by remember(source) { mutableStateOf<String?>(null) }
+    var failure by remember(if (isCandy) Unit else source) { mutableStateOf<String?>(null) }
     LaunchedEffect(isNebbia) {
         if (isNebbia && nebbiaStrokesInstalled.compareAndSet(false, true)) {
             withContext(Dispatchers.IO) {
@@ -148,7 +149,12 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                     options = settings.candy,
                     active = rendering && source != null,
                     modifier = Modifier.fillMaxSize(),
-                    onStatus = { result -> status = result; onStatus(result) },
+                    onStatus = { result ->
+                        // 换歌后重新画起来就把上一次的错误提示撤掉。
+                        if (result == 1) failure = null
+                        status = result
+                        onStatus(result)
+                    },
                     onFailure = { message -> failure = message },
                 )
             } else {

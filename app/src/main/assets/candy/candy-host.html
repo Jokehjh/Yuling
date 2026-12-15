@@ -58,6 +58,10 @@ let active = false;
 let scale = 0.85;
 let drawn = 0;
 let readyReported = false;
+let held = false;
+let holdMs = 0;
+let holdEnergy = 0.2;
+let warmed = false;
 let raf = 0;
 let lastDrawAt = 0;
 let lastWidth = 0;
@@ -119,19 +123,39 @@ function startEngine() {
     engine.setFont('"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif');
   } catch (_) { /* the engine keeps its built-in stack */ }
   resize();
+  warmUp();
   const canvas = stage.querySelector('canvas');
   if (canvas) { canvas.style.width = '100%'; canvas.style.height = '100%'; canvas.style.display = 'block'; }
+}
+
+/** 预编译着色器：第一次 draw 最贵，别把它留到歌词出现的那一刻。 */
+function warmUp() {
+  if (warmed || !engine) return;
+  warmed = true;
+  const dummy = {
+    trackKey: 'warmup', title: '', artist: '', album: '', coverUrl: '',
+    durationMs: 4000, lyricOffsetMs: 0,
+    lines: [{
+      timeMs: 0, durationMs: 2000, text: '预热', translation: null,
+      words: [{ text: '预热', startMs: 0, endMs: 1000, spaceBefore: false }],
+    }],
+  };
+  try {
+    engine.draw(dummy, 800, options, 0.2, false, null);
+    engine.clear();
+  } catch (_) { /* 预热失败不影响真实首帧 */ }
 }
 
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || !song || !engine || engineFailed) return;
-  // 暂停时只留环境漂浮，不必按满帧重绘。
-  const cap = playing ? FPS_CAP : IDLE_FPS;
+  // 暂停或等新歌歌词时只留环境漂浮，不必按满帧重绘。
+  const cap = (!held && playing) ? FPS_CAP : IDLE_FPS;
   if (now - lastDrawAt < 1000 / cap - 0.6) return;
   lastDrawAt = now;
   try {
-    engine.draw(song, nowMs(), options, energy(), false, null);
+    // held 时连呼吸节律一起冻住，等新歌词的这段时间画面完全静止。
+    engine.draw(song, held ? holdMs : nowMs(), options, held ? holdEnergy : energy(), false, null);
   } catch (error) { fail(error); return; }
   drawn += 1;
   if (!readyReported && drawn >= 2) {
@@ -185,19 +209,27 @@ function setSong(data) {
   const next = toEngineSong(data);
   drawn = 0;
   readyReported = false;
+  held = false;
   if (!next) {
     song = null;
     show('');
+    try { if (engine) engine.clear(); } catch (_) { /* nothing to clear */ }
     tellStatus(2);
     return;
   }
   if (song && song.trackKey !== next.trackKey) show('');
   song = next;
+  lastDrawAt = 0;
   anchorPos = Math.max(0, Number(data.pos) || 0);
   anchorAt = performance.now();
   startEngine();
-  if (engine) {
-    try { engine.clear(); } catch (_) { /* a fresh scene is drawn next frame anyway */ }
+  // 立刻画一帧：从「冻住的上一帧」直接跳到新歌，不用等下一次 rAF 节流。
+  if (engine && active) {
+    try {
+      engine.draw(song, anchorPos, options, energy(), false, null);
+      drawn += 1;
+      lastDrawAt = performance.now();
+    } catch (_) { /* 下一帧会再试一次 */ }
   }
 }
 
@@ -239,6 +271,10 @@ window.CandyHost = {
         playing = !!data.playing;
         break;
       case 'opt': setOptions(data); break;
+      case 'hold':
+        // 切歌时先冻住当前帧，等新歌歌词到了再走，避免空窗和旧歌串味。
+        if (song) { holdMs = nowMs(); holdEnergy = energy(); held = true; }
+        break;
       case 'active':
         active = !!data.on;
         if (!active) { anchorPos = nowMs(); anchorAt = performance.now(); }

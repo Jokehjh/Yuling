@@ -47,6 +47,7 @@ internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val
         scope.launch {
         var token=0L;var device=0;var nextAttempt=0L;var attempts=0;var lastVerify=0L
         var previous: Triple<Boolean,Float,Pair<Float,Float>>?=null
+        var previousGain=Float.NaN
         while(isActive) {
             try {
                 syncSystemMute()
@@ -62,6 +63,8 @@ internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val
                 val route=devices.firstOrNull {it.id==output.device}
                 speaker=route?.type==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 val volume=manager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()/manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val gainDb=settings.value.gainDb
+                if(gainDb!=previousGain){bridge.setOutputGain(gainDb);previousGain=gainDb}
                 val knobs=Triple(settings.value.enabled&&speaker&&Build.VERSION.SDK_INT>=28,settings.strength(volume),settings.cutoffs())
                 if(knobs!=previous){bridge.setBassProcessing(knobs.first,knobs.second,knobs.third.first,knobs.third.second);previous=knobs}
                 when {

@@ -4,6 +4,7 @@ package top.izuna.yuling
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -37,6 +38,10 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var tracks=emptyList<LibraryTrack>()
     private var refreshing=false
     private var released=false
+    // A finished track must hand off to the next one even while the phone is locked and this
+    // session may be the only thing still polling the queue.
+    private var endedSince=0L
+    private var repairing=false
     private val appContext = context.applicationContext
     private var lastHistoryKey: String? = null
     private var statKey: String? = null
@@ -103,12 +108,46 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
                         }
                         statPosition = result.first.positionSeconds
                     }
+                    repairFinishedTrack(result.first)
                     updateArtwork(result.first)
                     onSnapshot(result.first)
                     if (changed) invalidateState()
                 }
             } catch(e: Exception) {if(e is CancellationException) throw e;Log.e(TAG,"refresh failed",e)}
             finally {refreshing=false}
+        }
+    }
+
+    /**
+     * Guarantees that the end of a track advances the queue. The Rust owner starts the next track
+     * by itself; if a locked phone still leaves the session sitting at ENDED with a track after
+     * it, nudge it once so playback never dies at a track boundary.
+     */
+    private fun repairFinishedTrack(snapshot: PlaybackSnapshot) {
+        if (repairing) return
+        if (snapshot.state != TransportState.ENDED || snapshot.loading || !snapshot.hasNext) {
+            endedSince = 0L
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (endedSince == 0L) {
+            endedSince = now
+            return
+        }
+        if (now - endedSince < 1_200L) return
+        endedSince = 0L
+        repairing = true
+        Log.i(TAG, "queue did not advance at the end of a track; handing off")
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { calls.withLock { bridge.next(); bridge.play() } }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "finished track handoff failed", e)
+            } finally {
+                repairing = false
+            }
+            refresh()
         }
     }
 

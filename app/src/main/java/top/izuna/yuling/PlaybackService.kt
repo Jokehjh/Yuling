@@ -38,6 +38,10 @@ class PlaybackService : MediaSessionService() {
     private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as android.os.PowerManager }
     private val wakeLock by lazy { powerManager
         .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"Folia:Playback").apply {setReferenceCounted(false)} }
+    private var ongoingPlayback = false
+    private val releaseWakeLock = Runnable {
+        if (!ongoingPlayback && wakeLock.isHeld) wakeLock.release()
+    }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val lowPower = when (intent.action) {
@@ -74,8 +78,16 @@ class PlaybackService : MediaSessionService() {
         created.onSnapshot = { snapshot ->
             val ongoing = snapshot.state == top.izuna.yuling.bridge.TransportState.PLAYING ||
                 (snapshot.loading && snapshot.state != top.izuna.yuling.bridge.TransportState.PAUSED)
-            if (ongoing && !wakeLock.isHeld) wakeLock.acquire()
-            if (!ongoing && wakeLock.isHeld) wakeLock.release()
+            ongoingPlayback = ongoing
+            if (ongoing) {
+                // A track handoff briefly reports nothing playing; keep the CPU awake through it,
+                // otherwise the phone can suspend before the next track is fetched and loaded.
+                main.removeCallbacks(releaseWakeLock)
+                if (!wakeLock.isHeld) wakeLock.acquire()
+            } else {
+                main.removeCallbacks(releaseWakeLock)
+                main.postDelayed(releaseWakeLock, WAKE_LOCK_HANDOFF_MS)
+            }
             overlay.onSnapshot(snapshot)
         }
         player = created
@@ -133,6 +145,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        main.removeCallbacks(releaseWakeLock)
         if(wakeLock.isHeld) wakeLock.release()
         refresh = null
         AudioFocus.onChanged = null
@@ -156,6 +169,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "FoliaPlayback"
+        private const val WAKE_LOCK_HANDOFF_MS = 8_000L
         private val main = Handler(Looper.getMainLooper())
         private var refresh: (() -> Unit)? = null
 

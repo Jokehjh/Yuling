@@ -5,15 +5,23 @@ import androidx.compose.runtime.*
 import kotlin.math.ln
 import kotlin.math.pow
 
-internal data class BassPreferences(val enabled: Boolean=false,val smart: Boolean=false,val strength: Float=20f)
+internal data class BassPreferences(val enabled: Boolean=false,val smart: Boolean=false,val strength: Float=20f,val gainDb: Float=3f)
 internal class BassSettings(context: Context) {
     private val prefs=context.getSharedPreferences("salam-bass",0)
     val pad=context.resources.configuration.smallestScreenWidthDp>=600 && !context.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle")
-    var value by mutableStateOf(BassPreferences(prefs.getBoolean("enabled",false),prefs.getBoolean("smart",false),prefs.getFloat("strength",20f).coerceIn(0f,30f)))
+    var value by mutableStateOf(
+        BassPreferences(
+            prefs.getBoolean("enabled",false),
+            prefs.getBoolean("smart",false),
+            prefs.getFloat("strength",20f).coerceIn(0f,30f),
+            prefs.getFloat("gain_db",3f).coerceIn(-6f,9f),
+        )
+    )
         private set
     fun update(next: BassPreferences) {
-        value=next.copy(strength=next.strength.coerceIn(0f,30f))
-        prefs.edit().putBoolean("enabled",value.enabled).putBoolean("smart",value.smart).putFloat("strength",value.strength).remove("quality").apply()
+        value=next.copy(strength=next.strength.coerceIn(0f,30f),gainDb=next.gainDb.coerceIn(-6f,9f))
+        prefs.edit().putBoolean("enabled",value.enabled).putBoolean("smart",value.smart)
+            .putFloat("strength",value.strength).putFloat("gain_db",value.gainDb).remove("quality").apply()
     }
     fun cutoffs(): Pair<Float,Float> {
         // Fixed 50% speaker adaptation; legacy saved quality is intentionally not read.

@@ -2511,6 +2511,34 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       }
    }
 
+   /**
+    * A seek (a tapped lyric line, a progress jump): land on the new line at once. The clock is
+    * reset, the scroll animator is cancelled and every row's lag chain is cleared, so no spring
+    * keeps riding the jump for the next seconds.
+    */
+   public void snapToPosition(long positionMs, boolean playing) {
+      long now = SystemClock.uptimeMillis();
+      this.reportedPlaybackPositionMs = Math.max(0L, positionMs - this.lyricsDelayMs);
+      this.reportedPlaybackSpeed = 1.0F;
+      this.playbackRunning = playing;
+      this.reportedUptimeMs = now;
+      this.positionDiscontinuity();
+      this.scheduleTimedLyricsFrameLoopIfNeeded();
+   }
+
+   /** Forces the rows and the track onto the freshly reported position without animating. */
+   private void positionDiscontinuity() {
+      this.clearTimedVisualProgressState();
+      this.stopTrackAnimator();
+      this.clearRowLagAnimations();
+      if (this.rowBuildActive) return;
+      if (this.tickerEnabled) {
+         this.resolveAndApplyActiveSource(true);
+      } else {
+         this.trackContainer.setTranslationY(this.resolveTrackTranslationY(this.resolveSettledSourceIndex()));
+      }
+   }
+
    public boolean hasTranslationContent() {
       return this.hasTranslationContent;
    }

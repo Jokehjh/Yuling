@@ -129,7 +129,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     if let Ok(chunk) = c.consumer.read_chunk(available) {
         let (a, b) = chunk.as_slices();
-        let gain = if paired { bass::HEADROOM } else { 1. };
+        let headroom = if paired { bass::HEADROOM } else { 1. };
+        let gain = headroom * bass::output_gain();
         for (dst, src) in out[..available].iter_mut().zip(a.iter().chain(b)) {
             *dst = if src.is_finite() { *src * gain } else { 0. };
         }
@@ -148,7 +149,7 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         let v = volume * c.ramp;
         frame[0] *= v;
         frame[1] *= v;
-        mono[len] = (frame[0] + frame[1]) * 0.5 / if paired { bass::HEADROOM } else { 1. };
+        mono[len] = (frame[0] + frame[1]) * 0.5 / (if paired { bass::HEADROOM } else { 1. }) / bass::output_gain();
         len += 1;
         if len == 256 {
             push_samples(&mut c.tap, &mono);

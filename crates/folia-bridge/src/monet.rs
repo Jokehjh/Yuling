@@ -539,6 +539,11 @@ impl FoliaBridge {
         })
     }
 
+    /// 当前歌词属于哪一首曲子。糖心派对靠它判断切歌后读到的是不是新歌的词。
+    pub fn current_lyrics_track_id(&self) -> Option<i64> {
+        self.playback.monet_input().map(|input| input.track.id)
+    }
+
     pub fn current_lyrics_lines(&self) -> Vec<MonetTickerLine> {
         let Some(input) = self.playback.monet_input() else { return Vec::new() };
         let Some(lyrics) = input.lyrics.as_ref() else { return Vec::new() };

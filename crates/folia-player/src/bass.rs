@@ -11,6 +11,15 @@ pub static READY: AtomicU64 = AtomicU64::new(0);
 pub static ERROR: AtomicI32 = AtomicI32::new(0);
 pub static SYSTEM_MUTED: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Make-up gain in dB, applied to the PCM before the headroom attenuation so DP restores it too.
+static OUTPUT_GAIN: AtomicU64 = AtomicU64::new(1f32.to_bits() as u64);
+pub fn set_output_gain(db: f32) {
+    let db = if db.is_finite() { db.clamp(-6., 9.) } else { 0. };
+    OUTPUT_GAIN.store(10f32.powf(db / 20.).to_bits() as u64, Ordering::Relaxed);
+}
+pub fn output_gain() -> f32 {
+    f32::from_bits(OUTPUT_GAIN.load(Ordering::Relaxed) as u32)
+}
 pub fn set_system_muted(muted: bool) {
     SYSTEM_MUTED.store(muted, Ordering::Release);
 }

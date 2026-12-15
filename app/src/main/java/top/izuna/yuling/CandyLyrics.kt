@@ -66,8 +66,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var pageReady = false
     private var released = false
     private var pendingSong: String? = null
-    private var sentOptions: CandyOptions? = null
-    private var sentActive: Boolean? = null
     private var lastOptions: CandyOptions? = null
     private var lastActive: Boolean? = null
     private var songOwner: ArtworkOwner? = null
@@ -77,13 +75,20 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var clockStampUptime = 0L
     private var clockPosition = 0L
     private var pingAttempts = 0
+    private var renderedOnce = false
+    private val lyricCache = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MonetTickerLine>>?) = size > 6
+    }
 
     /** 页面把状态与错误回抛给 Compose，界面文案仍由原生的那套提示负责。 */
     private val nativeBridge = CandyJsBridge(
         status = { code ->
-            if (!released && code != lastStatus) {
-                lastStatus = code
-                onStatus(code)
+            if (!released) {
+                if (code == 1) renderedOnce = true
+                if (code != lastStatus) {
+                    lastStatus = code
+                    onStatus(code)
+                }
             }
         },
         failure = { message ->
@@ -98,8 +103,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 pendingSong?.let(::push)
                 lastOptions?.let { push(optionsJson(it)) }
                 lastActive?.let { push(if (it) ACTIVE_ON else ACTIVE_OFF) }
-                sentOptions = lastOptions
-                sentActive = lastActive
             }
         },
     )
@@ -137,6 +140,13 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         web.addJavascriptInterface(nativeBridge, "CandyNative")
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         web.loadUrl(PAGE_URL)
+        // 页面迟迟不握手（WebView 坏了、资源没读到）也要给个结论，不能一直转圈。
+        main.postDelayed({
+            if (!released && !pageReady) {
+                onFailure("页面未就绪")
+                if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
+            }
+        }, PAGE_READY_TIMEOUT_MS)
     }
 
     private fun pingPage() {
@@ -183,31 +193,30 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     fun update(owner: ArtworkOwner?, snapshot: PlaybackSnapshot, options: CandyOptions, active: Boolean) {
         if (released) return
         if (owner != songOwner) {
+            val previous = songOwner
             songOwner = owner
             songJob?.cancel()
             pendingSong = null
             clockStampUptime = 0L
-            if (owner == null) {
-                onStatus(2)
-            } else {
-                loadLines(owner, snapshot)
-            }
+            // 先冻住上一帧：新歌词没到之前不空窗、也不让旧歌继续往前走。
+            if (previous != null && owner != null && renderedOnce && pageReady) push(HOLD)
+            if (owner == null) onStatus(2) else loadLines(owner, snapshot)
         }
         if (options != lastOptions) {
             lastOptions = options
-            if (pageReady) { sentOptions = options; push(optionsJson(options)) }
+            if (pageReady) push(optionsJson(options))
         }
         if (active != lastActive) {
             lastActive = active
-            if (pageReady) { sentActive = active; push(if (active) ACTIVE_ON else ACTIVE_OFF) }
-            if (active && pendingSong == null && owner != null && !pageReady) pingPage()
+            if (pageReady) push(if (active) ACTIVE_ON else ACTIVE_OFF)
+            if (active) lastClockAt = 0L
         }
-        if (active) pushClock(snapshot, options, force = false)
+        if (active) pushClock(snapshot)
     }
 
-    private fun pushClock(snapshot: PlaybackSnapshot, options: CandyOptions, force: Boolean) {
+    private fun pushClock(snapshot: PlaybackSnapshot) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (!force && now - lastClockAt < CLOCK_PUSH_MS) return
+        if (now - lastClockAt < CLOCK_PUSH_MS) return
         lastClockAt = now
         val raw = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
         val playing = snapshot.state == TransportState.PLAYING
@@ -238,32 +247,65 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         put("scale", options.renderScale.toDouble())
     }.toString()
 
-    /** 词级时间来自当前曲目的歌词；歌词是异步落的，所以先请一次再轮询。 */
+    /**
+     * 词级时间来自当前曲目的歌词，而歌词是异步落的：先请一次，再按 [POLL_DELAYS] 轮询。
+     * 轮询只认「歌词确实属于这首曲子」（曲目 id 对上），否则切歌瞬间会读到上一首的词。
+     */
     private fun loadLines(owner: ArtworkOwner, snapshot: PlaybackSnapshot) {
-        onStatus(0)
+        val key = cacheKey(owner)
+        val cached = synchronized(lyricCache) { lyricCache[key] }
+        if (cached != null) {
+            publishSong(owner, snapshot, cached)
+            return
+        }
+        if (!renderedOnce) onStatus(0)
         songJob = scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { if (owner.song.isNotBlank()) bridge.selectMonet(owner.id, owner.provider, owner.song) }
             }
             var lines: List<MonetTickerLine> = emptyList()
-            for (attempt in 0 until LINE_POLLS) {
-                lines = withContext(Dispatchers.IO) {
-                    runCatching { bridge.currentLyricsLines() }.getOrDefault(emptyList())
+            for (delayMs in POLL_DELAYS) {
+                val ready = withContext(Dispatchers.IO) {
+                    val id = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                    // id 对不上 = 歌词还停在上一首，读它是错的
+                    if (id == null || id != owner.id) null
+                    else runCatching { bridge.currentLyricsLines() }.getOrDefault(emptyList())
                 }
-                if (lines.any { it.text.isNotBlank() && it.wordTimes.isNotEmpty() }) break
-                delay(LINE_POLL_MS)
+                if (!ready.isNullOrEmpty()) { lines = ready; break }
+                delay(delayMs)
             }
             if (released || songOwner != owner) return@launch
-            val pos = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
-            val payload = songJson(owner, snapshot, lines, pos.coerceAtLeast(0L))
-            if (payload == null) {
-                pendingSong = null
-                onStatus(2)
-            } else {
-                pendingSong = payload
-                push(payload)
-            }
+            if (lines.isNotEmpty()) synchronized(lyricCache) { lyricCache[key] = lines }
+            publishSong(owner, snapshot, lines)
         }
+    }
+
+    private fun cacheKey(owner: ArtworkOwner) =
+        "${songKey(owner)}|${owner.localFile}"
+
+    private fun songKey(owner: ArtworkOwner) = "${owner.id}|${owner.provider}|${owner.song}"
+
+    private fun publishSong(owner: ArtworkOwner, snapshot: PlaybackSnapshot, lines: List<MonetTickerLine>) {
+        val pos = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
+        val key = songKey(owner)
+        val payload = songJson(owner, snapshot, lines, pos.coerceAtLeast(0L))
+        if (payload == null) {
+            pendingSong = null
+            // 明确让引擎清场，别让上一首的词继续挂在屏幕上。
+            push(JSONObject().apply {
+                put("k", "song")
+                put("key", key)
+                put("title", snapshot.title)
+                put("artist", snapshot.artist)
+                put("dur", 0L)
+                put("pos", pos)
+                put("lines", JSONArray())
+            }.toString())
+            onStatus(2)
+            return
+        }
+        pendingSong = payload
+        push(payload)
     }
 
     private fun songJson(
@@ -276,7 +318,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val payload = JSONArray()
         for (line in lines) {
             val text = line.text
-            if (text.isBlank() || line.wordTimes.isEmpty()) continue
+            if (text.isBlank()) continue
             val codePoints = text.codePoints().toArray()
             if (codePoints.isEmpty()) continue
             val startMs = line.startMs
@@ -318,7 +360,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         if (payload.length() == 0) return null
         val duration = snapshot.durationSeconds
         root.put("k", "song")
-        root.put("key", "${owner.id}|${owner.provider}|${owner.song}")
+        root.put("key", songKey(owner))
         root.put("title", snapshot.title)
         root.put("artist", snapshot.artist)
         root.put("dur", if (duration.isFinite() && duration > 0) (duration * 1000).roundToLong() else 0L)
@@ -344,14 +386,17 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     }
 
     private companion object {
+        val HOLD = "{\"k\":\"hold\"}"
         const val ACTIVE_ON = "{\"k\":\"active\",\"on\":true}"
         const val ACTIVE_OFF = "{\"k\":\"active\",\"on\":false}"
+        const val PAGE_READY_TIMEOUT_MS = 10_000L
         const val ASSET_HOST = "candy.local"
         const val PAGE_URL = "https://candy.local/candy-host.html"
         const val CLOCK_PUSH_MS = 160L
         const val SEEK_DRIFT_MS = 700L
-        const val LINE_POLL_MS = 400L
-        const val LINE_POLLS = 15
+        val POLL_DELAYS = longArrayOf(
+            90L, 90L, 110L, 130L, 150L, 180L, 200L, 240L, 280L, 320L, 380L, 450L, 520L, 620L, 750L,
+        )
     }
 }
 

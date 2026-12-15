@@ -621,6 +621,9 @@ impl FoliaBridge {
     pub fn set_bass_processing(&self, enabled: bool, strength: f32, quiet: f32, noisy: f32) {
         folia_player::bass::configure(enabled, strength, quiet, noisy);
     }
+    pub fn set_output_gain(&self, db: f32) {
+        folia_player::bass::set_output_gain(db);
+    }
     pub fn set_system_muted(&self, muted: bool) {
         folia_player::bass::set_system_muted(muted);
     }
