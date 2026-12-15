@@ -80,13 +80,21 @@ internal object LyricsStyleStore {
             val saved = context.applicationContext
                 .getSharedPreferences("monet_lyrics", Context.MODE_PRIVATE)
                 .getString("lyricsStyle", "monet")
-            style = if (saved == "nebbia") "nebbia" else "monet"
+            style = when (saved) {
+                "nebbia" -> "nebbia"
+                "candy" -> "candy"
+                else -> "monet"
+            }
         }
         return style
     }
 
     fun set(context: Context, next: String) {
-        val normalized = if (next == "nebbia") "nebbia" else "monet"
+        val normalized = when (next) {
+            "nebbia" -> "nebbia"
+            "candy" -> "candy"
+            else -> "monet"
+        }
         loaded = true
         if (style == normalized) return
         style = normalized
@@ -103,6 +111,9 @@ internal class MonetPreferences(context: Context) {
     val defaults = MonetOptions(fontScale = 1.2f, keywordColoring = true, showDescription = true,
         squarePortrait = true, showHanger = true, showSpectrum = true, lineSpectrum = false,
         useCustom = false, portraitPath = "", portraitOffset = 0f)
+    val candyDefaults = CandyOptions()
+    var candy by mutableStateOf(readCandy())
+        private set
     val nebbiaDefaults = NebbiaOptions(fontScale = 1.0f, strokeWidth = 0.09f, writeSpeed = 1.0f,
         mist = 0.75f, refog = 4.0f, busSpeed = 1.0f, neon = 1.0f, rainHit = 1.0f, fingerWipe = false)
     val style: String get() = LyricsStyleStore.ensureLoaded(appContext)
@@ -134,6 +145,27 @@ internal class MonetPreferences(context: Context) {
 
     fun updateStyle(next: String) {
         LyricsStyleStore.set(appContext, next)
+    }
+
+    private fun readCandy(): CandyOptions = candyDefaults.copy(
+        flightSpeed = store.getFloat("candyFlightSpeed", candyDefaults.flightSpeed),
+        depth = store.getFloat("candyDepth", candyDefaults.depth),
+        spring = store.getFloat("candySpring", candyDefaults.spring),
+        beat = store.getFloat("candyBeat", candyDefaults.beat),
+        transparent = store.getBoolean("candyTransparent", candyDefaults.transparent),
+        renderScale = store.getFloat("candyScale", candyDefaults.renderScale))
+
+    fun updateCandy(next: CandyOptions) {
+        if (next == candy) return
+        candy = next
+        store.edit()
+            .putFloat("candyFlightSpeed", next.flightSpeed)
+            .putFloat("candyDepth", next.depth)
+            .putFloat("candySpring", next.spring)
+            .putFloat("candyBeat", next.beat)
+            .putBoolean("candyTransparent", next.transparent)
+            .putFloat("candyScale", next.renderScale)
+            .apply()
     }
 
     fun updateNebbia(next: NebbiaOptions) {
@@ -281,12 +313,13 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
             onClick = { open = !open }) {
             // A glass bubble has no Material Surface to supply its content colour.
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                val isNebbia = settings.style == "nebbia"
+                val style = settings.style
+                val isNebbia = style == "nebbia"
+                val isCandy = style == "candy"
                 val nebbia = settings.nebbia
+                val candy = settings.candy
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LyricsStylePicker(isNebbia = isNebbia) {
-                        settings.updateStyle(if (it) "nebbia" else "monet")
-                    }
+                    LyricsStylePicker(style) { settings.updateStyle(it) }
                     val app = FoliaApp.from(LocalContext.current)
                     LyricsCardGroup("桌面歌词") {
                         MonetSwitch("桌面悬浮歌词", app.displaySettings.floatingLyricsEnabled) { enabled ->
@@ -343,6 +376,42 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         LyricsFooterActions(
                             resetEnabled = true,
                             onReset = { settings.updateNebbia(settings.nebbiaDefaults) },
+                            onDone = { open = false },
+                        )
+                    } else if (isCandy) {
+                        LyricsCardGroup("糖果派对") {
+                            LyricsSlider("穿梭速度", "${(candy.flightSpeed * 100).roundToInt()}%",
+                                candy.flightSpeed, 0.55f..1.2f) {
+                                settings.updateCandy(candy.copy(flightSpeed = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("纵深距离", "${(candy.depth * 100).roundToInt()}%",
+                                candy.depth, 0.55f..1.65f) {
+                                settings.updateCandy(candy.copy(depth = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("文字弹性", "${(candy.spring * 100).roundToInt()}%",
+                                candy.spring, 0f..1.5f) {
+                                settings.updateCandy(candy.copy(spring = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("唱词律动", "${(candy.beat * 100).roundToInt()}%",
+                                candy.beat, 0f..1.5f) {
+                                settings.updateCandy(candy.copy(beat = (it * 20).roundToInt() / 20f))
+                            }
+                        }
+                        LyricsCardGroup("画面") {
+                            MonetSwitch("透明背景", candy.transparent) {
+                                settings.updateCandy(candy.copy(transparent = it))
+                            }
+                            LyricsDivider()
+                            LyricsSegmentedRow("渲染精度", "省电", "清晰", candy.renderScale > 0.8f) {
+                                settings.updateCandy(candy.copy(renderScale = if (it) 0.95f else 0.7f))
+                            }
+                        }
+                        LyricsFooterActions(
+                            resetEnabled = true,
+                            onReset = { settings.updateCandy(settings.candyDefaults) },
                             onDone = { open = false },
                         )
                     } else {
@@ -425,26 +494,34 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
 }
 
 @Composable
-private fun LyricsStylePicker(isNebbia: Boolean, onSelectNebbia: (Boolean) -> Unit) {
+private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("歌词样式", fontSize = 13.sp, fontWeight = FontWeight.Medium,
             color = LocalContentColor.current.copy(alpha = 0.72f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StylePreviewCard(
                 title = "莫奈",
                 subtitle = "Monet",
-                selected = !isNebbia,
-                nebbia = false,
+                selected = style == "monet",
+                variant = "monet",
                 modifier = Modifier.weight(1f),
-                onClick = { onSelectNebbia(false) },
+                onClick = { onSelect("monet") },
             )
             StylePreviewCard(
                 title = "雾笺",
                 subtitle = "Nebbia",
-                selected = isNebbia,
-                nebbia = true,
+                selected = style == "nebbia",
+                variant = "nebbia",
                 modifier = Modifier.weight(1f),
-                onClick = { onSelectNebbia(true) },
+                onClick = { onSelect("nebbia") },
+            )
+            StylePreviewCard(
+                title = "糖果派对",
+                subtitle = "Candy",
+                selected = style == "candy",
+                variant = "candy",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect("candy") },
             )
         }
     }
@@ -455,10 +532,12 @@ private fun StylePreviewCard(
     title: String,
     subtitle: String,
     selected: Boolean,
-    nebbia: Boolean,
+    variant: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val nebbia = variant == "nebbia"
+    val candy = variant == "candy"
     val accent = MaterialTheme.colorScheme.primary
     val borderColor by animateColorAsState(
         if (selected) accent else LocalContentColor.current.copy(alpha = 0.14f),
@@ -470,13 +549,13 @@ private fun StylePreviewCard(
         label = "styleScale",
     )
     val shape = RoundedCornerShape(16.dp)
-    val bgBrush = if (nebbia) {
-        Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
-    } else {
-        Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
+    val bgBrush = when {
+        nebbia -> Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
+        candy -> Brush.linearGradient(listOf(Color(0xFFFDE7F3), Color(0xFFE9E4FF), Color(0xFFDFF6F3)))
+        else -> Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
     }
-    val textPrimary = if (nebbia) Color(0xFFF4F6FA) else Color(0xFF1C1917)
-    val textSecondary = if (nebbia) Color(0xFFA8B5CC) else Color(0xFF78716C)
+    val textPrimary = if (nebbia) Color(0xFFF4F6FA) else if (candy) Color(0xFF3B2B3F) else Color(0xFF1C1917)
+    val textSecondary = if (nebbia) Color(0xFFA8B5CC) else if (candy) Color(0xFF8A6E93) else Color(0xFF78716C)
     Box(
         modifier = modifier
             .height(66.dp)
@@ -508,6 +587,23 @@ private fun StylePreviewCard(
                     radius = size.height * 0.55f,
                     center = Offset(size.width * 0.72f, size.height * 0.78f),
                 )
+            } else if (candy) {
+                // Sugar pearls and a soft candy sheen on pastel glass.
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0x66FFFFFF), Color.Transparent),
+                        center = Offset(size.width * 0.30f, size.height * 0.26f),
+                        radius = size.height * 0.62f,
+                    ),
+                    radius = size.height * 0.62f,
+                    center = Offset(size.width * 0.30f, size.height * 0.26f),
+                )
+                drawCircle(Color(0x99FFFFFF), radius = size.height * 0.13f,
+                    center = Offset(size.width * 0.82f, size.height * 0.32f))
+                drawCircle(Color(0x55FF9EC7), radius = size.height * 0.09f,
+                    center = Offset(size.width * 0.72f, size.height * 0.72f))
+                drawCircle(Color(0x5566D9F2), radius = size.height * 0.07f,
+                    center = Offset(size.width * 0.90f, size.height * 0.66f))
             } else {
                 // Subtle editorial layout lines on warm paper.
                 drawRoundRect(
@@ -519,7 +615,8 @@ private fun StylePreviewCard(
             }
         }
         Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(subtitle, fontSize = 11.sp, color = textSecondary)
         }
         if (selected) {

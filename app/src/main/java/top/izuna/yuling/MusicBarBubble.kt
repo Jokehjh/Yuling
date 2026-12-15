@@ -103,7 +103,8 @@ internal fun MusicBarBubble(
     val viewport = LocalLyricsViewport.current
     val navigation = LocalCornerNavigation.current
     val lyricsStyle = LyricsStyleStore.ensureLoaded(LocalContext.current)
-    val fused = viewport.landscape && navigation?.lyricsRequested == true && lyricsStyle != "nebbia"
+    val fused = viewport.landscape && navigation?.lyricsRequested == true &&
+        lyricsStyle != "nebbia" && lyricsStyle != "candy"
     val flight = remember { DockFlight(dockLeft) }
     val motion = remember { CornerMotion(bottomOrigin = true, initiallyOpen = expanded, flight = flight) }
     val frame = remember { mutableIntStateOf(0) }
@@ -217,7 +218,8 @@ internal fun MusicBarBubble(
     LaunchedEffect(interaction, seekHeld, pressed) {
         if (interaction > 0 || seekHeld || pressed) navigation?.bumpNebbiaInteraction()
     }
-    val hideForLyricsMenu = viewport.landscape && lyricsStyle == "nebbia" && navigation?.lyricsMenuOpen == true
+    val hideForLyricsMenu = viewport.landscape &&
+        (lyricsStyle == "nebbia" || lyricsStyle == "candy") && navigation?.lyricsMenuOpen == true
     val hideForImmersive = !fused && navigation?.nebbiaChromeHidden == true &&
         navigation.lyricsRequested && !seekHeld && !queueOpen && !pressed
     val hideBar = hideForLyricsMenu || hideForImmersive

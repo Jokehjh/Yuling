@@ -69,8 +69,17 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val context = LocalContext.current
     val settings = remember(context) { MonetPreferences(context) }
     val isNebbia = settings.style == "nebbia"
-    val effectiveDark = dark || isNebbia
-    val ground = if (isNebbia) Color(0xFF0A0D14) else if (dark) Color(0xFF09090B) else Color(0xFFF9F7F3)
+    val isCandy = settings.style == "candy"
+    // 卡片里的歌词仍是原生渲染：一页一个 WebView 就够了，小卡片不值得再起一个。
+    val candyStage = isCandy && selected
+    val effectiveDark = isNebbia || (dark && !candyStage)
+    val ground = when {
+        candyStage -> Color(0xFF0D0A18)
+        isNebbia -> Color(0xFF0A0D14)
+        dark -> Color(0xFF09090B)
+        else -> Color(0xFFF9F7F3)
+    }
+    var failure by remember(source) { mutableStateOf<String?>(null) }
     LaunchedEffect(isNebbia) {
         if (isNebbia && nebbiaStrokesInstalled.compareAndSet(false, true)) {
             withContext(Dispatchers.IO) {
@@ -101,7 +110,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val autoHideEnabled = displaySettings.lyricsAutoHideEnabled
     val autoHideSeconds = displaySettings.lyricsAutoHideSeconds
     val playing = playback.state == TransportState.PLAYING && !playback.loading
-    val supportsImmersive = isNebbia || !viewport.landscape
+    val supportsImmersive = isNebbia || candyStage || !viewport.landscape
     // Auto-hide chrome in Nebbia (all orientations) and portrait Monet; landscape Monet keeps its cover card.
     LaunchedEffect(
         supportsImmersive, autoHideEnabled, autoHideSeconds, controlsVisible, rendering, playing,
@@ -129,36 +138,50 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val frost = rememberFrostBackdrop()
     Box(Modifier.fillMaxSize().background(ground)) {
         // The settings surface stays outside its source throughout expansion and reversal.
-        Box(Modifier.fillMaxSize().frostSource(frost)) {
-            AndroidView(factory = { MonetPosterView(it, bridge).also { view -> posterView = view } }, modifier = Modifier.fillMaxSize(),
-                onRelease = { if (posterView === it) posterView = null; it.release() }, update = {
-                    it.poster.onFramePresented = frost::sourceFramePresented
-                    it.poster.onPortraitOffset = { x -> settings.update(settings.value.copy(portraitOffset = x)) }
-                    it.poster.onBackgroundTap = {
-                        if (supportsImmersive && controlsVisible) {
-                            navigation?.let { nav ->
-                                if (nav.nebbiaChromeHidden) {
-                                    nav.nebbiaChromeHidden = false
-                                    nav.bumpNebbiaInteraction()
-                                } else if (tapToHideEnabled) {
-                                    nav.nebbiaChromeHidden = true
-                                    nav.bumpNebbiaInteraction()
+        // The candy scene is a WebView, which cannot be recorded into the frost layer, so its
+        // glass panels fall back to the tinted surface instead of blurring a blank source.
+        Box(if (candyStage) Modifier.fillMaxSize() else Modifier.fillMaxSize().frostSource(frost)) {
+            if (candyStage) {
+                CandyLyrics(
+                    bridge = bridge,
+                    playback = playback,
+                    options = settings.candy,
+                    active = rendering && source != null,
+                    modifier = Modifier.fillMaxSize(),
+                    onStatus = { result -> status = result; onStatus(result) },
+                    onFailure = { message -> failure = message },
+                )
+            } else {
+                AndroidView(factory = { MonetPosterView(it, bridge).also { view -> posterView = view } }, modifier = Modifier.fillMaxSize(),
+                    onRelease = { if (posterView === it) posterView = null; it.release() }, update = {
+                        it.poster.onFramePresented = frost::sourceFramePresented
+                        it.poster.onPortraitOffset = { x -> settings.update(settings.value.copy(portraitOffset = x)) }
+                        it.poster.onBackgroundTap = {
+                            if (supportsImmersive && controlsVisible) {
+                                navigation?.let { nav ->
+                                    if (nav.nebbiaChromeHidden) {
+                                        nav.nebbiaChromeHidden = false
+                                        nav.bumpNebbiaInteraction()
+                                    } else if (tapToHideEnabled) {
+                                        nav.nebbiaChromeHidden = true
+                                        nav.bumpNebbiaInteraction()
+                                    }
                                 }
                             }
                         }
-                    }
-                    it.report = { result -> status = result; onStatus(result) }
-                    it.update(source, playback, dark, settings.style, settings.value, settings.nebbia, rendering, viewport)
-                })
-            // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden.
-            if (controlsVisible && isNebbia && (tapToHideEnabled || chromeHidden)) {
-                Box(Modifier.fillMaxSize().pointerInput(navigation, isNebbia, tapToHideEnabled) {
+                        it.report = { result -> status = result; onStatus(result) }
+                        it.update(source, playback, dark, settings.style, settings.value, settings.nebbia, rendering, viewport)
+                    })
+            }
+            // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden. The candy scene has nothing to scroll, so it toggles the chrome from a full-size catcher.
+            if (controlsVisible && (isNebbia || candyStage) && (tapToHideEnabled || chromeHidden)) {
+                Box(Modifier.fillMaxSize().pointerInput(navigation, isNebbia, candyStage, tapToHideEnabled) {
                     detectTapGestures {
                         navigation?.let { nav ->
                             if (nav.nebbiaChromeHidden) {
                                 nav.nebbiaChromeHidden = false
                                 nav.bumpNebbiaInteraction()
-                            } else if (isNebbia && tapToHideEnabled) {
+                            } else if ((isNebbia || candyStage) && tapToHideEnabled) {
                                 nav.nebbiaChromeHidden = true
                                 nav.bumpNebbiaInteraction()
                             }
@@ -167,16 +190,17 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                 })
             }
             if (source == null || status != 1) {
-                val background = if (source != null && status == 2) Color.Transparent else ground
+                val background = if (!candyStage && source != null && status == 2) Color.Transparent else ground
                 Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(when {
                             source == null -> bridge.t("ui.noTrack")
+                            failure != null -> "糖果派对渲染失败：$failure"
                             status == 2 -> bridge.t("ui.noLyricsAvailable")
                             status == 3 -> bridge.t("playlist.loadFailed").replace("{{error}}", bridge.t("ui.visualizer"))
                             status == 5 -> bridge.t("playlist.loadFailed").replace("{{error}}", bridge.t("localMusic.lyrics"))
                             else -> bridge.t("home.loading")
-                        }, color = if (effectiveDark) Color(0xFFB8B8BD) else Color(0xFF625C56), fontSize = 15.sp)
+                        }, color = if (effectiveDark) Color(0xFFB8B8BD) else Color(0xFF8C7F92), fontSize = 15.sp)
                         if (source != null && (status == 3 || status == 5)) {
                             TextButton(onClick = { posterView?.retryLyrics() }) { Text(bridge.t("search.retry")) }
                         }

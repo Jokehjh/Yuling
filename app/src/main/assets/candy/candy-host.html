@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>糖果派对</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden;
+    background: #0d0a18;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  #stage canvas { width: 100% !important; height: 100% !important; display: block; }
+  #msg {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 28px; box-sizing: border-box; text-align: center; color: #b9b2d6;
+    font: 15px/1.6 system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    opacity: 0; transition: opacity .28s ease; pointer-events: none;
+  }
+  #msg.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="msg"></div>
+<script type="module">
+import { createCandyEngine } from './engine.mjs';
+import { DEFAULTS, optionsOf } from './settings.mjs';
+
+const native = window.CandyNative || null;
+const tell = (fn, arg) => {
+  try { if (native && typeof native[fn] === 'function') native[fn](arg == null ? '' : String(arg)); }
+  catch (_) { /* the host may be gone while the page tears down */ }
+};
+/** 状态位必须以数字过桥：@JavascriptInterface 的 int 参数不吃字符串。 */
+const tellStatus = (code) => {
+  try { if (native && typeof native.onStatus === 'function') native.onStatus(code | 0); }
+  catch (_) { /* ignored */ }
+};
+
+const stage = document.getElementById('stage');
+const msgEl = document.getElementById('msg');
+const show = (text) => { msgEl.textContent = text || ''; msgEl.classList.toggle('show', !!text); };
+
+let engine = null;
+let engineFailed = false;
+let song = null;
+let values = { ...DEFAULTS };
+let options = optionsOf(values).options;
+let transparent = false;
+let playing = false;
+let anchorPos = 0;
+let anchorAt = performance.now();
+let active = false;
+let scale = 0.85;
+let drawn = 0;
+let readyReported = false;
+let raf = 0;
+let lastDrawAt = 0;
+let lastWidth = 0;
+let lastHeight = 0;
+const FPS_CAP = 60;
+const IDLE_FPS = 24;
+
+const nowMs = () => anchorPos + (playing ? performance.now() - anchorAt : 0);
+
+function paintBackground() {
+  const color = transparent ? 'transparent' : '#0d0a18';
+  document.documentElement.style.background = color;
+  document.body.style.background = color;
+}
+
+function frameSize() {
+  const w = Math.round((stage.clientWidth || window.innerWidth) * scale);
+  const h = Math.round((stage.clientHeight || window.innerHeight) * scale);
+  return [Math.max(2, w), Math.max(2, h)];
+}
+
+function resize() {
+  if (!engine) return;
+  const [w, h] = frameSize();
+  if (w === lastWidth && h === lastHeight) return;
+  lastWidth = w; lastHeight = h;
+  try { engine.resize(w, h); } catch (error) { fail(error); }
+}
+
+function fail(error) {
+  const text = error && error.message ? error.message : String(error || 'unknown');
+  if (!engineFailed) {
+    engineFailed = true;
+    tell('onError', text);
+  }
+  show('糖果派对渲染失败：' + text.slice(0, 120));
+  if (raf) { cancelAnimationFrame(raf); raf = 0; }
+}
+
+function startEngine() {
+  if (engine || engineFailed) return;
+  const probe = document.createElement('canvas');
+  if (!probe.getContext('webgl2') && !probe.getContext('webgl')) {
+    engineFailed = true;
+    tell('onError', 'webgl unavailable');
+    show('这台设备的系统 WebView 没有开启 WebGL，糖果派对无法渲染。');
+    return;
+  }
+  lastWidth = 0; lastHeight = 0;
+  try {
+    engine = createCandyEngine(stage, { onContextLost: () => fail('webgl context lost') });
+  } catch (error) {
+    engineFailed = true;
+    tell('onError', error && error.message ? error.message : String(error));
+    show('糖果派对引擎启动失败。');
+    return;
+  }
+  try {
+    engine.setFont('"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif');
+  } catch (_) { /* the engine keeps its built-in stack */ }
+  resize();
+  const canvas = stage.querySelector('canvas');
+  if (canvas) { canvas.style.width = '100%'; canvas.style.height = '100%'; canvas.style.display = 'block'; }
+}
+
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  if (!active || !song || !engine || engineFailed) return;
+  // 暂停时只留环境漂浮，不必按满帧重绘。
+  const cap = playing ? FPS_CAP : IDLE_FPS;
+  if (now - lastDrawAt < 1000 / cap - 0.6) return;
+  lastDrawAt = now;
+  try {
+    engine.draw(song, nowMs(), options, energy(), false, null);
+  } catch (error) { fail(error); return; }
+  drawn += 1;
+  if (!readyReported && drawn >= 2) {
+    readyReported = true;
+    show('');
+    tellStatus(1);
+  }
+}
+
+/** 唱词律动只吃一个 0..1 的能量值：静止时留一点呼吸，播放时给足幅度。 */
+function energy() {
+  return playing ? 0.34 + 0.06 * Math.sin(performance.now() / 900) : 0.2;
+}
+
+function toEngineSong(data) {
+  const source = Array.isArray(data.lines) ? data.lines : [];
+  const lines = [];
+  for (const line of source) {
+    if (!line || typeof line.s !== 'string' || !Array.isArray(line.w) || line.w.length === 0) continue;
+    const start = Number(line.t) || 0;
+    const end = Math.max(start + 200, Number(line.e) || start + 2000);
+    lines.push({
+      timeMs: start,
+      durationMs: end - start,
+      text: line.s,
+      translation: line.tr || null,
+      words: line.w.map((word) => ({
+        text: String(word.s || ''),
+        startMs: Number(word.a) || start,
+        endMs: Math.max((Number(word.a) || start) + 60, Number(word.b) || end),
+        spaceBefore: false,
+      })).filter((word) => word.text),
+    });
+  }
+  if (!lines.length) return null;
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  const duration = Number(data.dur) > 0 ? Number(data.dur) : lines[lines.length - 1].timeMs + 4000;
+  return {
+    trackKey: String(data.key || 'candy'),
+    title: String(data.title || ''),
+    artist: String(data.artist || ''),
+    album: '',
+    coverUrl: '',
+    durationMs: duration,
+    lyricOffsetMs: 0,
+    lines,
+  };
+}
+
+function setSong(data) {
+  const next = toEngineSong(data);
+  drawn = 0;
+  readyReported = false;
+  if (!next) {
+    song = null;
+    show('');
+    tellStatus(2);
+    return;
+  }
+  if (song && song.trackKey !== next.trackKey) show('');
+  song = next;
+  anchorPos = Math.max(0, Number(data.pos) || 0);
+  anchorAt = performance.now();
+  startEngine();
+  if (engine) {
+    try { engine.clear(); } catch (_) { /* a fresh scene is drawn next frame anyway */ }
+  }
+}
+
+function setOptions(data) {
+  if (typeof data.flightSpeed === 'number') values.flightSpeed = clamp(data.flightSpeed, 0.55, 1.2);
+  if (typeof data.depth === 'number') values.depth = clamp(data.depth, 0.55, 1.65);
+  if (typeof data.spring === 'number') values.spring = clamp(data.spring, 0, 1.5);
+  if (typeof data.beat === 'number') values.beat = clamp(data.beat, 0, 1.5);
+  if (typeof data.transparent === 'boolean' && data.transparent !== transparent) {
+    transparent = data.transparent;
+    paintBackground();
+  }
+  if (typeof data.scale === 'number') {
+    const next = clamp(data.scale, 0.5, 1);
+    if (next !== scale) {
+      scale = next;
+      lastWidth = 0; lastHeight = 0;
+      resize();
+    }
+  }
+  values.transparentBackground = transparent;
+  options = optionsOf(values).options;
+}
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+window.CandyHost = {
+  apply(payload) {
+    let data = payload;
+    if (typeof payload === 'string') {
+      try { data = JSON.parse(payload); } catch (_) { return; }
+    }
+    if (!data || typeof data !== 'object') return;
+    switch (data.k) {
+      case 'song': setSong(data); break;
+      case 'clock':
+        anchorPos = Math.max(0, Number(data.pos) || 0);
+        anchorAt = performance.now();
+        playing = !!data.playing;
+        break;
+      case 'opt': setOptions(data); break;
+      case 'active':
+        active = !!data.on;
+        if (!active) { anchorPos = nowMs(); anchorAt = performance.now(); }
+        else resize();
+        break;
+      default: break;
+    }
+  },
+  // 页面与资源就绪时由 Kotlin 主动调用一次，回复当前状态。
+  ping() { tell('onPing', String(Boolean(engine))); },
+};
+
+// WebView 的布局晚于页面加载：首帧可能量到 0，尺寸一变就得重新 resize。
+if (window.ResizeObserver) new ResizeObserver(() => resize()).observe(stage);
+window.addEventListener('resize', () => resize());
+window.addEventListener('orientationchange', () => resize());
+
+paintBackground();
+startEngine();
+raf = requestAnimationFrame(frame);
+tellStatus(0);
+
+window.addEventListener('error', (event) => {
+  const message = event && event.message ? event.message : 'script error';
+  tell('onError', message);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event && event.reason;
+  tell('onError', reason && reason.message ? reason.message : String(reason || 'rejection'));
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { active = false; anchorPos = nowMs(); anchorAt = performance.now(); }
+});
+</script>
+</body>
+</html>
