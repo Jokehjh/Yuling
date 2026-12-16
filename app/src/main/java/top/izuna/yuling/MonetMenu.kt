@@ -672,7 +672,7 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StylePreviewCard(
                 title = "镜廊",
-                subtitle = "Diorama",
+                subtitle = "3D 词屏",
                 selected = style == "jinglang",
                 variant = "jinglang",
                 modifier = Modifier.weight(1f),

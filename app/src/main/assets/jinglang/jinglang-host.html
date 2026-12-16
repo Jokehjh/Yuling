@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jinglang</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #05060d; overflow: hidden; }
+  /* 夜空底：不是纯黑，配合场景的雾色，远处有层次。 */
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 32%, #14203a 0%, #0c1220 52%, #05070e 100%); }
   #stage { position: fixed; inset: 0; touch-action: none; }
 
   /* 镜廊组件沿用上游的 Tailwind 类名；这里补上它真正用到的一小撮，等价于原版样式表。 */
@@ -41,11 +43,16 @@
   #tip { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
          color: #c8cbe0; font: 14px/1.6 "Noto Sans CJK SC", system-ui, sans-serif; pointer-events: none; }
   #tip:empty { display: none; }
+  #hint { position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 30vh;
+          color: #9aa4c0; font: 13px/1.6 "Noto Sans CJK SC", system-ui, sans-serif;
+          letter-spacing: .08em; pointer-events: none; transition: opacity .35s ease; }
+  #hint.gone { opacity: 0; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
 <div id="tip"></div>
+<div id="hint">镜廊 · 正在准备</div>
 <script type="module">
   const tip = document.getElementById('tip');
   window.__errors = [];

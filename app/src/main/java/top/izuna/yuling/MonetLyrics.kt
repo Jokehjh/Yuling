@@ -77,6 +77,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val candyStage = (isCandy || isHanabi || isJinglang) && selected
     val effectiveDark = isNebbia || (dark && !candyStage)
     val ground = when {
+        isJinglang && selected -> Color(0xFF0C1220)
         candyStage -> Color(0xFF0D0A18)
         isNebbia -> Color(0xFF0A0D14)
         dark -> Color(0xFF09090B)
