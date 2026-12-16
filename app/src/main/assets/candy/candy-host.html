@@ -55,7 +55,7 @@ let playing = false;
 let anchorPos = 0;
 let anchorAt = performance.now();
 let active = false;
-let scale = 0.85;
+let scale = 1;
 let drawn = 0;
 let readyReported = false;
 let held = false;
@@ -174,7 +174,7 @@ function energy() {
   const fresh = audio.live && performance.now() - audio.at < 500;
   if (!fresh) return 0.34 + 0.06 * Math.sin(performance.now() / 900);
   const target = clamp(0.2 + audio.power * 0.92 + audio.bass * 0.18, 0.16, 1);
-  audio.smooth += (target - audio.smooth) * 0.24;
+  if (!held) audio.smooth += (target - audio.smooth) * 0.24;
   return audio.smooth;
 }
 
@@ -236,6 +236,8 @@ function setSong(data) {
     return;
   }
   if (song && song.trackKey !== next.trackKey) show('');
+  audio.smooth = 0.2;
+  audio.at = 0;
   song = next;
   forcePaint = true;
   lastDrawnMs = -1;
@@ -263,7 +265,7 @@ function setOptions(data) {
     paintBackground();
   }
   if (typeof data.scale === 'number') {
-    const next = clamp(data.scale, 0.5, 1);
+    const next = clamp(data.scale, 0.5, 2);
     if (next !== scale) {
       scale = next;
       lastWidth = 0; lastHeight = 0;

@@ -28,6 +28,8 @@
   const probe = document.createElement('canvas');
   if (!probe.getContext('webgl2') && !probe.getContext('webgl')) {
     tip.textContent = '这台设备的系统 WebView 没有开启 WebGL，花火无法渲染。';
+    window.HanabiNative.onError('这个 WebView 没有 WebGL');
+    window.HanabiNative.onStatus(3);
   } else {
     import('./hanabi.mjs').catch((e) => fail((e && e.message) || e));
   }
