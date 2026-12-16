@@ -229,7 +229,13 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (active) lastClockAt = 0L
             if (active) startAudio() else stopAudio()
         }
-        playerPlaying = snapshot.state == TransportState.PLAYING
+        val playingNow = snapshot.state == TransportState.PLAYING
+        // 播放/暂停切换必须立刻推：等下一次快照（最多 250ms）画面会先跑掉一段再冻住，
+        // 恢复时又要多冻一截才动起来 —— 用户看到的「卡一下」就是这个。
+        if (playingNow != playerPlaying) {
+            playerPlaying = playingNow
+            lastClockAt = 0L
+        }
         if (active) pushClock(snapshot)
     }
 
@@ -243,6 +249,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             var wasPlaying = false
             while (true) {
                 // 暂停时不取频谱：FFT + 跨 JNI 每秒 20 次全是白费，画面也冻着。
+                if (!pageReady) { delay(200); continue }
                 if (!playerPlaying) {
                     if (wasPlaying) {
                         wasPlaying = false
@@ -467,17 +474,22 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val endMs = max(startMs + 300L, line.endMs)
         var cursor = 0
         for (index in line.wordTimes.indices) {
-            val wordEnd = line.wordEnds.getOrNull(index) ?: continue
-            if (wordEnd <= cursor || wordEnd > codePoints.size) {
-                cursor = wordEnd.coerceIn(0, codePoints.size)
-                continue
-            }
+            val raw = line.wordEnds.getOrNull(index) ?: continue
+            // 快歌 / 词级时间戳重复时 wordEnds 会不递增甚至越界，老逻辑直接跳过 → 整词字符丢失。
+            // 保证每词至少吃掉 1 个字符、且不越过行尾。
+            val wordEnd = max(raw, cursor + 1).coerceAtMost(codePoints.size)
+            if (wordEnd <= cursor) continue
             val word = String(codePoints, cursor, wordEnd - cursor)
             cursor = wordEnd
             if (word.isBlank()) continue
             val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
             val next = line.wordTimes.getOrNull(index + 1) ?: endMs
             words += Word(word, wordStart, max(wordStart + 60L, next.coerceAtMost(endMs)))
+        }
+        // 兜底：词级时间只覆盖前半句时，把剩余字符补成一个词。
+        if (cursor < codePoints.size) {
+            val tail = String(codePoints, cursor, codePoints.size - cursor)
+            words += Word(tail, startMs.coerceAtMost(endMs), endMs)
         }
         if (words.isEmpty()) {
             val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)

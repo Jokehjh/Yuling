@@ -221,7 +221,13 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             if (active) lastClockAt = 0L
             if (active) startAudio() else stopAudio()
         }
-        playerPlaying = snapshot.state == TransportState.PLAYING
+        val playingNow = snapshot.state == TransportState.PLAYING
+        // 播放/暂停切换必须立刻推：等下一次快照（最多 250ms）画面会先跑掉一段再冻住，
+        // 恢复时又要多冻一截才动起来 —— 用户看到的「卡一下」就是这个。
+        if (playingNow != playerPlaying) {
+            playerPlaying = playingNow
+            lastClockAt = 0L
+        }
         if (active) pushClock(snapshot)
     }
 
@@ -235,6 +241,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             var wasPlaying = false
             while (true) {
                 // 暂停时不取频谱：FFT + 跨 JNI 每秒 20 次全是白费，画面也冻着。
+                if (!pageReady) { delay(200); continue }
                 if (!playerPlaying) {
                     if (wasPlaying) {
                         wasPlaying = false
@@ -390,12 +397,14 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         val startMs = line.startMs
         val endMs = max(startMs + 300L, line.endMs)
         var cursor = 0
+        var lastA = startMs
         for (index in line.wordTimes.indices) {
-            val wordEnd = line.wordEnds.getOrNull(index) ?: continue
-            if (wordEnd <= cursor || wordEnd > codePoints.size) {
-                cursor = wordEnd.coerceIn(0, codePoints.size)
-                continue
-            }
+            val raw = line.wordEnds.getOrNull(index) ?: continue
+            // 快歌 / 词级时间戳重复时 wordEnds 会出现「不递增」甚至越界，
+            // 老逻辑直接 continue → 整词字符被吞掉，看起来就是「字没写完」。
+            // 这里保证每个词至少前进 1 个字符，并且绝不越过行尾。
+            val wordEnd = max(raw, cursor + 1).coerceAtMost(codePoints.size)
+            if (wordEnd <= cursor) continue
             val word = String(codePoints, cursor, wordEnd - cursor)
             cursor = wordEnd
             if (word.isBlank()) continue
@@ -405,6 +414,16 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
                 put("s", word)
                 put("a", wordStart)
                 put("b", max(wordStart + 60L, next.coerceAtMost(endMs)))
+            })
+            lastA = wordStart
+        }
+        // 兜底：词级时间只覆盖了前半句时，把剩下的字符补成一个词，避免整句尾巴消失。
+        if (cursor < codePoints.size) {
+            val tail = String(codePoints, cursor, codePoints.size - cursor)
+            out.put(JSONObject().apply {
+                put("s", tail)
+                put("a", lastA.coerceAtMost(endMs))
+                put("b", endMs)
             })
         }
         if (out.length() == 0) {

@@ -76,6 +76,8 @@ function paintBackground() {
   document.body.style.background = color;
 }
 
+// 画布尺寸沿用原版：引擎内部按设备像素布局（不是 CSS 像素），
+// 乘 devicePixelRatio 会让排版整体放大、歌词竖排，所以这里保持 1:1。
 function frameSize() {
   const w = Math.round((stage.clientWidth || window.innerWidth) * scale);
   const h = Math.round((stage.clientHeight || window.innerHeight) * scale);
@@ -174,7 +176,9 @@ function energy() {
   const fresh = audio.live && performance.now() - audio.at < 500;
   if (!fresh) return 0.34 + 0.06 * Math.sin(performance.now() / 900);
   const target = clamp(0.2 + audio.power * 0.92 + audio.bass * 0.18, 0.16, 1);
-  if (!held) audio.smooth += (target - audio.smooth) * 0.24;
+  // 刚恢复播放时先慢一点追，避免能量阶跃把律动顶一下
+  const warming = audio.resumeAt && performance.now() - audio.resumeAt < 320;
+  if (!held) audio.smooth += (target - audio.smooth) * (warming ? 0.1 : 0.24);
   return audio.smooth;
 }
 
@@ -267,6 +271,8 @@ function setOptions(data) {
   if (typeof data.scale === 'number') {
     const next = clamp(data.scale, 0.5, 2);
     if (next !== scale) {
+      forcePaint = true;
+      lastDrawnMs = -1;
       scale = next;
       lastWidth = 0; lastHeight = 0;
       resize();
@@ -280,7 +286,7 @@ function setOptions(data) {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 // 真实频谱（Rust FFT，20Hz 推送）：能量值直接吃它，不再假装呼吸。
-const audio = { power: 0, bass: 0, treble: 0, live: false, at: 0, smooth: 0.2 };
+const audio = { power: 0, bass: 0, treble: 0, live: false, at: 0, smooth: 0.2, resumeAt: 0 };
 
 window.CandyHost = {
   apply(payload) {
@@ -291,11 +297,32 @@ window.CandyHost = {
     if (!data || typeof data !== 'object') return;
     switch (data.k) {
       case 'song': setSong(data); break;
-      case 'clock':
-        anchorPos = Math.max(0, Number(data.pos) || 0);
+      case 'clock': {
+        // 暂停/恢复要「接得上」：位置一律单调，小回退当抖动丢掉，只有明确 seek 才跳。
+        const nextPos = Math.max(0, Number(data.pos) || 0);
+        const nextPlaying = !!data.playing;
+        const cur = nowMs();
+        const wasPlaying = playing;
+        let target = nextPos;
+        if (nextPlaying && wasPlaying) {
+          target = nextPos > cur + 700 ? nextPos : Math.max(cur, nextPos);
+        } else if (nextPlaying && !wasPlaying) {
+          // 恢复：从冻住的那一帧继续，别退回推送里的旧位置
+          target = Math.max(nextPos, cur);
+          audio.resumeAt = performance.now();
+          forcePaint = true;
+          lastDrawnMs = -1;
+        } else if (!nextPlaying) {
+          // 暂停：停在画面已经走到的地方，最多接受 400ms 的前推
+          target = Math.max(cur, Math.min(nextPos, cur + 400));
+          forcePaint = true;
+          lastDrawnMs = -1;
+        }
+        playing = nextPlaying;
+        anchorPos = target;
         anchorAt = performance.now();
-        playing = !!data.playing;
         break;
+      }
       case 'opt': setOptions(data); break;
       case 'audio': setAudio(data); break;
       case 'hold':
@@ -305,7 +332,13 @@ window.CandyHost = {
       case 'active':
         active = !!data.on;
         if (!active) { anchorPos = nowMs(); anchorAt = performance.now(); }
-        else resize();
+        else {
+          // 回前台时锚点必须重置：否则第一帧会用「后台待了多久」的 elapsed 直接跳到后面，
+          // 等 Kotlin 的 clock 再把它拉回来，就是那一下明显的抖动。
+          anchorAt = performance.now();
+          forcePaint = true; lastDrawnMs = -1;
+          resize();
+        }
         break;
       default: break;
     }
