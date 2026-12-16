@@ -1,0 +1,450 @@
+package top.izuna.yuling
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import top.izuna.yuling.bridge.FoliaBridge
+import top.izuna.yuling.bridge.MonetTickerLine
+import top.izuna.yuling.bridge.PlaybackSnapshot
+import top.izuna.yuling.bridge.TransportState
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import kotlin.math.max
+import kotlin.math.roundToLong
+
+/** 「烟花」的可调项，键名对应花火（Hanabi）自己的 tuning。 */
+internal data class HanabiOptions(
+    val blockOpacity: Float = 0.92f,
+    val spark: Float = 1f,
+    val ornament: Float = 1f,
+    val textMotion: Float = 1f,
+    val riseSpeed: Float = 1f,
+    val spin: Float = 1f,
+    val glow: Float = 1f,
+    val bloom: Float = 1f,
+    val chorus: Float = 1f,
+    val sky: Float = 0.9f,
+    val collage: Float = 0f,
+    val launches: Boolean = true,
+    val overlayFrame: Boolean = true,
+    val textOnly: Boolean = false,
+    val renderScale: Float = 1f,
+)
+
+/**
+ * 花火的 WebView 宿主：歌词、时钟、参数都从这里推下去，页面只认 `HanabiHost.apply`。
+ * 渲染在页面里的 Pixi 运行时完成，每帧不跨 JNI。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridge) : FrameLayout(context) {
+
+    var onStatus: (Int) -> Unit = {}
+    var onFailure: (String) -> Unit = {}
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private val web = WebView(context)
+    private var pageReady = false
+    private var released = false
+    private var pendingSong: String? = null
+    private var lastOptions: HanabiOptions? = null
+    private var lastActive: Boolean? = null
+    private var lastClockPayload: String? = null
+    private var songOwner: ArtworkOwner? = null
+    private var songJob: Job? = null
+    private var lastClockAt = 0L
+    private var lastStatus = -1
+    private var clockStampUptime = 0L
+    private var clockPosition = 0L
+    private var pingAttempts = 0
+    private var renderedOnce = false
+
+    private val nativeBridge = HanabiJsBridge(
+        status = { code ->
+            if (!released && code != lastStatus) {
+                if (code == 1) renderedOnce = true
+                lastStatus = code
+                onStatus(code)
+            }
+        },
+        failure = { message ->
+            if (!released) {
+                onFailure(message)
+                if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
+            }
+        },
+        pageReady = {
+            if (!released && !pageReady) {
+                pageReady = true
+                pendingSong?.let(::push)
+                lastOptions?.let { push(optionsJson(it)) }
+                lastActive?.let { push(if (it) ACTIVE_ON else ACTIVE_OFF) }
+                lastClockPayload?.let(::push)
+            }
+        },
+    )
+
+    init {
+        setBackgroundColor(Color.TRANSPARENT)
+        web.setBackgroundColor(Color.TRANSPARENT)
+        web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.isVerticalScrollBarEnabled = false
+        web.isHorizontalScrollBarEnabled = false
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            textZoom = 100
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? = assetResponse(request)
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                pingAttempts = 0
+                pingPage()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (released) return true
+                pageReady = false
+                renderedOnce = false
+                runCatching { view.loadUrl(PAGE_URL) }
+                return true
+            }
+        }
+        web.addJavascriptInterface(nativeBridge, "HanabiNative")
+        addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        web.loadUrl(PAGE_URL)
+        main.postDelayed({
+            if (!released && !pageReady) {
+                onFailure("页面未就绪")
+                if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
+            }
+        }, PAGE_READY_TIMEOUT_MS)
+    }
+
+    private fun pingPage() {
+        if (released || pageReady) return
+        if (pingAttempts++ > 80) return
+        web.evaluateJavascript("window.HanabiHost&&window.HanabiHost.ping?window.HanabiHost.ping():0", null)
+        main.postDelayed({ pingPage() }, 120)
+    }
+
+    private fun assetResponse(request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url ?: return null
+        if (!url.host.equals(ASSET_HOST, ignoreCase = true)) return null
+        val path = url.path.orEmpty().trimStart('/')
+        if (path.isEmpty() || path.contains("..")) return null
+        return try {
+            val bytes = context.assets.open("hanabi/$path").use { it.readBytes() }
+            WebResourceResponse(mimeOf(path), "UTF-8", 200, "OK",
+                mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
+        } catch (error: IOException) {
+            WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
+    }
+
+    private fun mimeOf(path: String): String = when {
+        path.endsWith(".html") -> "text/html"
+        path.endsWith(".mjs") || path.endsWith(".js") -> "text/javascript"
+        path.endsWith(".json") -> "application/json"
+        path.endsWith(".css") -> "text/css"
+        else -> "application/octet-stream"
+    }
+
+    private fun push(payload: String) {
+        if (released || !pageReady) return
+        web.evaluateJavascript("window.HanabiHost&&window.HanabiHost.apply(${JSONObject.quote(payload)})", null)
+    }
+
+    fun update(owner: ArtworkOwner?, snapshot: PlaybackSnapshot, options: HanabiOptions, active: Boolean) {
+        if (released) return
+        if (owner != songOwner) {
+            val previous = songOwner
+            songOwner = owner
+            songJob?.cancel()
+            pendingSong = null
+            clockStampUptime = 0L
+            if (previous != null && owner != null && renderedOnce && pageReady) push(HOLD)
+            if (owner == null) onStatus(2) else loadLines(owner, snapshot)
+        }
+        if (options != lastOptions) {
+            lastOptions = options
+            if (pageReady) push(optionsJson(options))
+        }
+        if (active != lastActive) {
+            lastActive = active
+            if (pageReady) push(if (active) ACTIVE_ON else ACTIVE_OFF)
+            if (active) lastClockAt = 0L
+        }
+        if (active) pushClock(snapshot)
+    }
+
+    private fun pushClock(snapshot: PlaybackSnapshot) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastClockAt < CLOCK_PUSH_MS) return
+        lastClockAt = now
+        val raw = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
+        val playing = snapshot.state == TransportState.PLAYING
+        val projected = if (playing && clockStampUptime != 0L) clockPosition + (now - clockStampUptime) else raw
+        val forward = raw - projected
+        val jumped = playing && clockStampUptime != 0L && (forward > SEEK_DRIFT_MS || forward < -SEEK_BACK_MS)
+        val position = when {
+            jumped -> raw
+            playing -> max(raw, projected)
+            else -> raw
+        }
+        clockStampUptime = now
+        clockPosition = position
+        val payload = JSONObject().apply {
+            put("k", "clock")
+            put("pos", position.coerceAtLeast(0L))
+            put("playing", playing)
+        }.toString()
+        lastClockPayload = payload
+        push(payload)
+    }
+
+    private fun optionsJson(options: HanabiOptions): String = JSONObject().apply {
+        put("k", "opt")
+        put("tuning", JSONObject().apply {
+            put("blockOpacity", options.blockOpacity.toDouble())
+            put("sparkAmount", options.spark.toDouble())
+            put("ornamentAmount", options.ornament.toDouble())
+            put("textMotion", options.textMotion.toDouble())
+            put("riseSpeed", options.riseSpeed.toDouble())
+            put("spin", options.spin.toDouble())
+            put("glow", options.glow.toDouble())
+            put("bloom", options.bloom.toDouble())
+            put("chorusBloom", options.chorus.toDouble())
+            put("sky", options.sky.toDouble())
+            put("collage", options.collage.toDouble())
+            put("launches", options.launches)
+            put("overlayFrame", options.overlayFrame)
+            put("textOnly", options.textOnly)
+        })
+    }.toString()
+
+    private fun loadLines(owner: ArtworkOwner, snapshot: PlaybackSnapshot) {
+        if (!renderedOnce) onStatus(0)
+        songJob = scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { if (owner.song.isNotBlank()) bridge.selectMonet(owner.id, owner.provider, owner.song) }
+            }
+            var lines: List<MonetTickerLine> = emptyList()
+            for (delayMs in POLL_DELAYS) {
+                val ready = withContext(Dispatchers.IO) {
+                    val id = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                    if (id == null || id != owner.id) null
+                    else runCatching { bridge.currentLyricsLines() }.getOrDefault(emptyList())
+                }
+                if (!ready.isNullOrEmpty()) { lines = ready; break }
+                delay(delayMs)
+            }
+            if (released || songOwner != owner) return@launch
+            publishSong(owner, freshSnapshot(snapshot, owner), lines)
+        }
+    }
+
+    private suspend fun freshSnapshot(fallback: PlaybackSnapshot, owner: ArtworkOwner): PlaybackSnapshot =
+        withContext(Dispatchers.IO) { runCatching { bridge.status() }.getOrNull() }
+            ?.takeIf { it.trackId == owner.id }
+            ?: fallback
+
+    private fun publishSong(owner: ArtworkOwner, snapshot: PlaybackSnapshot, lines: List<MonetTickerLine>) {
+        val pos = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
+        val key = "${owner.id}|${owner.provider}|${owner.song}"
+        val payload = songJson(key, snapshot, lines, pos.coerceAtLeast(0L))
+        pendingSong = payload
+        push(payload)
+        if (lines.isEmpty()) onStatus(2)
+    }
+
+    private fun songJson(
+        key: String,
+        snapshot: PlaybackSnapshot,
+        lines: List<MonetTickerLine>,
+        positionMs: Long,
+    ): String {
+        val payload = JSONArray()
+        for (line in lines) {
+            if (line.text.isBlank()) continue
+            val words = wordsOf(line)
+            if (words.length() == 0) continue
+            payload.put(JSONObject().apply {
+                put("t", line.startMs.coerceAtLeast(0L))
+                put("e", max(line.startMs + 20L, line.endMs))
+                put("s", line.text)
+                line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
+                put("w", words)
+            })
+        }
+        val duration = snapshot.durationSeconds
+        return JSONObject().apply {
+            put("k", "song")
+            put("key", key)
+            put("title", snapshot.title)
+            put("artist", snapshot.artist)
+            put("dur", if (duration.isFinite() && duration > 0) (duration * 1000).roundToLong() else 0L)
+            put("pos", positionMs)
+            put("lines", payload)
+        }.toString()
+    }
+
+    private fun wordsOf(line: MonetTickerLine): JSONArray {
+        val out = JSONArray()
+        val codePoints = line.text.codePoints().toArray()
+        if (codePoints.isEmpty()) return out
+        val startMs = line.startMs
+        val endMs = max(startMs + 300L, line.endMs)
+        var cursor = 0
+        for (index in line.wordTimes.indices) {
+            val wordEnd = line.wordEnds.getOrNull(index) ?: continue
+            if (wordEnd <= cursor || wordEnd > codePoints.size) {
+                cursor = wordEnd.coerceIn(0, codePoints.size)
+                continue
+            }
+            val word = String(codePoints, cursor, wordEnd - cursor)
+            cursor = wordEnd
+            if (word.isBlank()) continue
+            val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
+            val next = line.wordTimes.getOrNull(index + 1) ?: endMs
+            out.put(JSONObject().apply {
+                put("s", word)
+                put("a", wordStart)
+                put("b", max(wordStart + 60L, next.coerceAtMost(endMs)))
+            })
+        }
+        if (out.length() == 0) {
+            val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)
+            var at = startMs
+            for (point in codePoints) {
+                out.put(JSONObject().apply {
+                    put("s", String(Character.toChars(point)))
+                    put("a", at)
+                    put("b", at + step)
+                })
+                at += step
+            }
+        }
+        return out
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        songJob?.cancel()
+        scope.cancel()
+        main.removeCallbacksAndMessages(null)
+        (web.parent as? FrameLayout)?.removeView(web)
+        runCatching {
+            web.stopLoading()
+            web.loadUrl("about:blank")
+            web.clearHistory()
+            web.removeJavascriptInterface("HanabiNative")
+            web.destroy()
+        }
+    }
+
+    private companion object {
+        val HOLD = "{\"k\":\"hold\"}"
+        const val ACTIVE_ON = "{\"k\":\"active\",\"on\":true}"
+        const val ACTIVE_OFF = "{\"k\":\"active\",\"on\":false}"
+        const val PAGE_READY_TIMEOUT_MS = 12_000L
+        const val ASSET_HOST = "hanabi.local"
+        const val PAGE_URL = "https://hanabi.local/hanabi-host.html"
+        const val CLOCK_PUSH_MS = 120L
+        const val SEEK_DRIFT_MS = 700L
+        const val SEEK_BACK_MS = 600L
+        val POLL_DELAYS = longArrayOf(
+            90L, 90L, 110L, 130L, 150L, 180L, 200L, 240L, 280L, 320L, 380L, 450L, 520L, 620L, 750L,
+            900L, 1000L, 1200L, 1400L,
+        )
+    }
+}
+
+/** 页面回调走公开的顶层类，WebView 的 @JavascriptInterface 才认。 */
+class HanabiJsBridge(
+    private val status: (Int) -> Unit,
+    private val failure: (String) -> Unit,
+    private val pageReady: () -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun onStatus(code: Int) {
+        main.post { status(code) }
+    }
+
+    @JavascriptInterface
+    fun onError(message: String?) {
+        main.post { failure(message.orEmpty().take(200)) }
+    }
+
+    @JavascriptInterface
+    fun onPing(ready: String) {
+        if (ready == "true") main.post { pageReady() }
+    }
+}
+
+@Composable
+internal fun HanabiLyrics(
+    bridge: FoliaBridge,
+    playback: PlaybackSnapshot,
+    options: HanabiOptions,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onStatus: (Int) -> Unit = {},
+    onFailure: (String) -> Unit = {},
+) {
+    val owner = remember(playback.trackId, playback.provider, playback.onlineId, playback.path) { playback.artSource()?.owner }
+    AndroidView(
+        factory = { context -> HanabiLyricsView(context, bridge).also { view ->
+            view.onStatus = onStatus
+            view.onFailure = onFailure
+        } },
+        modifier = modifier,
+        onRelease = { it.release() },
+        update = { it.update(owner, playback, options, active) },
+    )
+}

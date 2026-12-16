@@ -83,6 +83,7 @@ internal object LyricsStyleStore {
             style = when (saved) {
                 "nebbia" -> "nebbia"
                 "candy" -> "candy"
+                "hanabi" -> "hanabi"
                 else -> "monet"
             }
         }
@@ -93,6 +94,7 @@ internal object LyricsStyleStore {
         val normalized = when (next) {
             "nebbia" -> "nebbia"
             "candy" -> "candy"
+            "hanabi" -> "hanabi"
             else -> "monet"
         }
         loaded = true
@@ -112,7 +114,10 @@ internal class MonetPreferences(context: Context) {
         squarePortrait = true, showHanger = true, showSpectrum = true, lineSpectrum = false,
         useCustom = false, portraitPath = "", portraitOffset = 0f)
     val candyDefaults = CandyOptions()
+    val hanabiDefaults = HanabiOptions()
     var candy by mutableStateOf(readCandy())
+        private set
+    var hanabi by mutableStateOf(readHanabi())
         private set
     val nebbiaDefaults = NebbiaOptions(fontScale = 1.0f, strokeWidth = 0.09f, writeSpeed = 1.0f,
         mist = 0.75f, refog = 4.0f, busSpeed = 1.0f, neon = 1.0f, rainHit = 1.0f, fingerWipe = false)
@@ -154,6 +159,43 @@ internal class MonetPreferences(context: Context) {
         beat = store.getFloat("candyBeat", candyDefaults.beat),
         transparent = store.getBoolean("candyTransparent", candyDefaults.transparent),
         renderScale = store.getFloat("candyScale", candyDefaults.renderScale))
+
+    private fun readHanabi(): HanabiOptions = hanabiDefaults.copy(
+        blockOpacity = store.getFloat("hanabiBlockOpacity", hanabiDefaults.blockOpacity),
+        spark = store.getFloat("hanabiSpark", hanabiDefaults.spark),
+        ornament = store.getFloat("hanabiOrnament", hanabiDefaults.ornament),
+        textMotion = store.getFloat("hanabiTextMotion", hanabiDefaults.textMotion),
+        riseSpeed = store.getFloat("hanabiRise", hanabiDefaults.riseSpeed),
+        spin = store.getFloat("hanabiSpin", hanabiDefaults.spin),
+        glow = store.getFloat("hanabiGlow", hanabiDefaults.glow),
+        bloom = store.getFloat("hanabiBloom", hanabiDefaults.bloom),
+        chorus = store.getFloat("hanabiChorus", hanabiDefaults.chorus),
+        sky = store.getFloat("hanabiSky", hanabiDefaults.sky),
+        collage = store.getFloat("hanabiCollage", hanabiDefaults.collage),
+        launches = store.getBoolean("hanabiLaunches", hanabiDefaults.launches),
+        overlayFrame = store.getBoolean("hanabiFrame", hanabiDefaults.overlayFrame),
+        textOnly = store.getBoolean("hanabiTextOnly", hanabiDefaults.textOnly))
+
+    fun updateHanabi(next: HanabiOptions) {
+        if (next == hanabi) return
+        hanabi = next
+        store.edit()
+            .putFloat("hanabiBlockOpacity", next.blockOpacity)
+            .putFloat("hanabiSpark", next.spark)
+            .putFloat("hanabiOrnament", next.ornament)
+            .putFloat("hanabiTextMotion", next.textMotion)
+            .putFloat("hanabiRise", next.riseSpeed)
+            .putFloat("hanabiSpin", next.spin)
+            .putFloat("hanabiGlow", next.glow)
+            .putFloat("hanabiBloom", next.bloom)
+            .putFloat("hanabiChorus", next.chorus)
+            .putFloat("hanabiSky", next.sky)
+            .putFloat("hanabiCollage", next.collage)
+            .putBoolean("hanabiLaunches", next.launches)
+            .putBoolean("hanabiFrame", next.overlayFrame)
+            .putBoolean("hanabiTextOnly", next.textOnly)
+            .apply()
+    }
 
     fun updateCandy(next: CandyOptions) {
         if (next == candy) return
@@ -316,6 +358,7 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                 val style = settings.style
                 val isNebbia = style == "nebbia"
                 val isCandy = style == "candy"
+                val isHanabi = style == "hanabi"
                 val nebbia = settings.nebbia
                 val candy = settings.candy
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -378,6 +421,81 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             onReset = { settings.updateNebbia(settings.nebbiaDefaults) },
                             onDone = { open = false },
                         )
+                    } else if (isHanabi) {
+                        val hanabi = settings.hanabi
+                        LyricsCardGroup("烟花") {
+                            LyricsSlider("色块浓度", "${(hanabi.blockOpacity * 100).roundToInt()}%",
+                                hanabi.blockOpacity, 0f..1f) {
+                                settings.updateHanabi(hanabi.copy(blockOpacity = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("烟花密度", "${(hanabi.spark * 100).roundToInt()}%",
+                                hanabi.spark, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(spark = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("装饰密度", "${(hanabi.ornament * 100).roundToInt()}%",
+                                hanabi.ornament, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(ornament = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("文字动效", "${(hanabi.textMotion * 100).roundToInt()}%",
+                                hanabi.textMotion, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(textMotion = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("上升速度", "${(hanabi.riseSpeed * 100).roundToInt()}%",
+                                hanabi.riseSpeed, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(riseSpeed = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("镜面旋转", "${(hanabi.spin * 100).roundToInt()}%",
+                                hanabi.spin, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(spin = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("辉光", "${(hanabi.glow * 100).roundToInt()}%",
+                                hanabi.glow, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(glow = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("整体辉光", "${(hanabi.bloom * 100).roundToInt()}%",
+                                hanabi.bloom, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(bloom = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("副歌辉光", "${(hanabi.chorus * 100).roundToInt()}%",
+                                hanabi.chorus, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(chorus = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("夜空浓度", "${(hanabi.sky * 100).roundToInt()}%",
+                                hanabi.sky, 0f..1f) {
+                                settings.updateHanabi(hanabi.copy(sky = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("拼贴密度", "${(hanabi.collage * 100).roundToInt()}%",
+                                hanabi.collage, 0f..2f) {
+                                settings.updateHanabi(hanabi.copy(collage = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSegmentedRow("上升镜头", "关", "开", hanabi.launches) {
+                                settings.updateHanabi(hanabi.copy(launches = it))
+                            }
+                            LyricsDivider()
+                            LyricsSegmentedRow("片框", "关", "开", hanabi.overlayFrame) {
+                                settings.updateHanabi(hanabi.copy(overlayFrame = it))
+                            }
+                            LyricsDivider()
+                            LyricsSegmentedRow("纯文字", "关", "开", hanabi.textOnly) {
+                                settings.updateHanabi(hanabi.copy(textOnly = it))
+                            }
+                            LyricsFooterActions(
+                                resetEnabled = true,
+                                onReset = { settings.updateHanabi(settings.hanabiDefaults) },
+                                onDone = { open = false },
+                            )
+                        }
                     } else if (isCandy) {
                         LyricsCardGroup("糖果派对") {
                             LyricsSlider("穿梭速度", "${(candy.flightSpeed * 100).roundToInt()}%",
@@ -515,6 +633,8 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 modifier = Modifier.weight(1f),
                 onClick = { onSelect("nebbia") },
             )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StylePreviewCard(
                 title = "糖果派对",
                 subtitle = "Candy",
@@ -522,6 +642,14 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 variant = "candy",
                 modifier = Modifier.weight(1f),
                 onClick = { onSelect("candy") },
+            )
+            StylePreviewCard(
+                title = "烟花",
+                subtitle = "Hanabi",
+                selected = style == "hanabi",
+                variant = "hanabi",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect("hanabi") },
             )
         }
     }
@@ -538,6 +666,7 @@ private fun StylePreviewCard(
 ) {
     val nebbia = variant == "nebbia"
     val candy = variant == "candy"
+    val hanabi = variant == "hanabi"
     val accent = MaterialTheme.colorScheme.primary
     val borderColor by animateColorAsState(
         if (selected) accent else LocalContentColor.current.copy(alpha = 0.14f),
@@ -552,10 +681,19 @@ private fun StylePreviewCard(
     val bgBrush = when {
         nebbia -> Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
         candy -> Brush.linearGradient(listOf(Color(0xFFFDE7F3), Color(0xFFE9E4FF), Color(0xFFDFF6F3)))
+        hanabi -> Brush.linearGradient(listOf(Color(0xFF0B0D24), Color(0xFF1B1F44), Color(0xFF2A1B3D)))
         else -> Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
     }
-    val textPrimary = if (nebbia) Color(0xFFF4F6FA) else if (candy) Color(0xFF3B2B3F) else Color(0xFF1C1917)
-    val textSecondary = if (nebbia) Color(0xFFA8B5CC) else if (candy) Color(0xFF8A6E93) else Color(0xFF78716C)
+    val textPrimary = when {
+        nebbia || hanabi -> Color(0xFFF4F6FA)
+        candy -> Color(0xFF3B2B3F)
+        else -> Color(0xFF1C1917)
+    }
+    val textSecondary = when {
+        nebbia || hanabi -> Color(0xFFA8B5CC)
+        candy -> Color(0xFF8A6E93)
+        else -> Color(0xFF78716C)
+    }
     Box(
         modifier = modifier
             .height(66.dp)
@@ -587,6 +725,33 @@ private fun StylePreviewCard(
                     radius = size.height * 0.55f,
                     center = Offset(size.width * 0.72f, size.height * 0.78f),
                 )
+            } else if (hanabi) {
+                // 夜空 + 一朵烟花：花火的招牌。
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0x55FF7AC6), Color.Transparent),
+                        center = Offset(size.width * 0.30f, size.height * 0.68f),
+                        radius = size.height * 0.60f,
+                    ),
+                    radius = size.height * 0.60f,
+                    center = Offset(size.width * 0.30f, size.height * 0.68f),
+                )
+                drawCircle(Color(0xCCFFF4C2), radius = size.height * 0.035f,
+                    center = Offset(size.width * 0.30f, size.height * 0.62f))
+                for (k in 0 until 8) {
+                    val angle = (k / 8f) * 6.2832f
+                    drawLine(
+                        Color(0x99FFE9A8),
+                        start = Offset(size.width * 0.30f, size.height * 0.62f),
+                        end = Offset(
+                            size.width * 0.30f + kotlin.math.cos(angle) * size.height * 0.26f,
+                            size.height * 0.62f + kotlin.math.sin(angle) * size.height * 0.26f,
+                        ),
+                        strokeWidth = 1.4f,
+                    )
+                }
+                drawCircle(Color(0x99FFFFFF), radius = size.height * 0.06f,
+                    center = Offset(size.width * 0.80f, size.height * 0.28f))
             } else if (candy) {
                 // Sugar pearls and a soft candy sheen on pastel glass.
                 drawCircle(

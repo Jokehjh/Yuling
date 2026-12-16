@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hanabi</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060d; overflow: hidden; }
+  #stage { position: fixed; inset: 0; touch-action: none; }
+  #stage canvas { display: block; width: 100% !important; height: 100% !important; }
+  #tip { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+         color: #c8cbe0; font: 14px/1.6 "Noto Sans CJK SC", system-ui, sans-serif; pointer-events: none; }
+  #tip:empty { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="tip"></div>
+<script type="module">
+  const tip = document.getElementById('tip');
+  window.__errors = [];
+  window.HanabiNative = window.HanabiNative || {
+    onStatus: () => {}, onError: (m) => window.__errors.push(String(m)), onPing: () => {},
+  };
+  const fail = (m) => { tip.textContent = '花火渲染失败：' + String(m).slice(0, 140); window.HanabiNative.onError(String(m)); };
+  window.addEventListener('error', (e) => fail(e.message || 'script error'));
+  window.addEventListener('unhandledrejection', (e) => fail((e.reason && e.reason.message) || 'rejection'));
+  const probe = document.createElement('canvas');
+  if (!probe.getContext('webgl2') && !probe.getContext('webgl')) {
+    tip.textContent = '这台设备的系统 WebView 没有开启 WebGL，花火无法渲染。';
+  } else {
+    import('./hanabi.mjs').catch((e) => fail((e && e.message) || e));
+  }
+</script>
+</body>
+</html>
