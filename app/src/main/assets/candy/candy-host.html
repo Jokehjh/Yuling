@@ -89,7 +89,24 @@ function resize() {
   const [w, h] = frameSize();
   if (w === lastWidth && h === lastHeight) return;
   lastWidth = w; lastHeight = h;
-  try { engine.resize(w, h); } catch (error) { fail(error); }
+  try { engine.resize(w, h); } catch (error) { fail(error); return; }
+  // 尺寸一变，GL 的绘制缓冲就被清空了。暂停时时间不走、下面的帧循环按「同一毫秒不重画」直接跳过，
+  // 结果就是旋转/分屏之后整块黑，要等用户点播放才回来。这里无论暂停还是后台都补一帧。
+  forcePaint = true;
+  lastDrawnMs = -1;
+  paintStatic();
+}
+
+/** 补一帧「静帧」：不看 active、不看 held，就用当前时间画一次。 */
+function paintStatic() {
+  if (!engine || !song || engineFailed) return;
+  try {
+    const ms = held ? holdMs : nowMs();
+    engine.draw(song, ms, options, energy(), false, null);
+    lastDrawnMs = ms;
+    forcePaint = false;
+    drawn += 1;
+  } catch (error) { fail(error); }
 }
 
 function fail(error) {
@@ -150,6 +167,7 @@ function warmUp() {
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || document.hidden || !song || !engine || engineFailed) return;
+  sampleEnergy(now);
   // 和原版一致：每个 vsync 都画一帧，只有「同一毫秒且没有强制重绘」才跳过。
   // 播放时时间一直在走，所以就是屏幕满帧（90/120Hz 也吃满）；暂停/冻结时自然停在 0 帧。
   const ms = held ? holdMs : nowMs();
@@ -157,7 +175,7 @@ function frame(now) {
   forcePaint = false;
   lastDrawnMs = ms;
   try {
-    engine.draw(song, ms, options, held ? holdEnergy : energy(), false, null);
+    engine.draw(song, ms, options, energy(), false, null);
   } catch (error) { fail(error); return; }
   drawn += 1;
   if (!readyReported && drawn >= 2) {
@@ -171,15 +189,23 @@ function frame(now) {
  * 唱词律动只吃一个 0..1 的能量值。
  * 有真实频谱时按总功率给（20Hz 推送 + 每帧平滑），没频谱时退回原来的呼吸。
  */
+/**
+ * 唱词律动只吃一个 0..1 的能量值，曲线照原版 candy-flight：
+ * energy = max(power, energy * exp(-dt * 0.009)) —— 重音一响立刻顶上去，然后约 110ms 衰减到 1/e。
+ * 之前那版是双向 EMA + 0.2 底噪 + 正弦呼吸，attack 被抹平，所以踩不到点上。
+ */
+let energyAt = 0;
+let energyValue = 0;
+function sampleEnergy(now) {
+  const fresh = audio.live && now - audio.at < 500;
+  const power = fresh ? clamp(audio.power, 0, 1) : 0;
+  const dt = energyAt ? Math.min(250, Math.max(0, now - energyAt)) : 0;
+  energyAt = now;
+  energyValue = dt > 0 ? Math.max(power, energyValue * Math.exp(-dt * 0.009)) : power;
+  return energyValue;
+}
 function energy() {
-  if (!playing) return 0.2;
-  const fresh = audio.live && performance.now() - audio.at < 500;
-  if (!fresh) return 0.34 + 0.06 * Math.sin(performance.now() / 900);
-  const target = clamp(0.2 + audio.power * 0.92 + audio.bass * 0.18, 0.16, 1);
-  // 刚恢复播放时先慢一点追，避免能量阶跃把律动顶一下
-  const warming = audio.resumeAt && performance.now() - audio.resumeAt < 320;
-  if (!held) audio.smooth += (target - audio.smooth) * (warming ? 0.1 : 0.24);
-  return audio.smooth;
+  return held ? holdEnergy : energyValue;
 }
 
 /** Rust 侧 FFT：power/bass/lowMid/mid/vocal/treble 已是 0..1。 */
@@ -192,24 +218,63 @@ function setAudio(data) {
   audio.at = performance.now();
 }
 
+/** 与原版 toZiluxWords 一致：去首尾空白，空格信息记进 spaceBefore（英文词间距全靠它）。 */
+function toEngineWords(words, lineStart, lineEnd) {
+  const out = [];
+  let pendingSpace = false;
+  for (const word of Array.isArray(words) ? words : []) {
+    const raw = String((word && word.s) || '');
+    const text = raw.trim();
+    if (!text) {
+      if (raw.length > 0) pendingSpace = true;
+      continue;
+    }
+    const startMs = Math.max(0, Number(word.a) || lineStart);
+    const endMs = Math.max(startMs + 1, Number(word.b) || lineEnd);
+    out.push({ text, startMs, endMs, spaceBefore: pendingSpace || /^\s/.test(raw) });
+    pendingSpace = /\s+$/u.test(raw);
+  }
+  return out;
+}
+
+/** 没有词级时间时按字符均分——原版遇到这种行也会画，只是用整句时间铺开。 */
+function evenWords(text, start, end) {
+  const chars = Array.from(text);
+  const span = Math.max(120, end - start);
+  const step = Math.max(60, Math.round(span / Math.max(1, chars.length)));
+  return chars.map((ch, index) => ({
+    text: ch,
+    startMs: start + index * step,
+    endMs: start + index * step + step,
+    spaceBefore: false,
+  }));
+}
+
 function toEngineSong(data) {
   const source = Array.isArray(data.lines) ? data.lines : [];
   const lines = [];
   for (const line of source) {
-    if (!line || typeof line.s !== 'string' || !Array.isArray(line.w) || line.w.length === 0) continue;
+    if (!line || typeof line.s !== 'string' || !line.s.trim()) continue;
     const start = Number(line.t) || 0;
     const end = Math.max(start + 200, Number(line.e) || start + 2000);
+    let words = toEngineWords(line.w, start, end);
+    // 时间轴保证单调：后一个词不早于前一个词结束，否则引擎的入场会被前一词压住，看着就不踩点。
+    if (words.length) {
+      let prevEnd = Math.min(start, words[0].startMs);
+      for (const word of words) {
+        if (word.startMs < prevEnd) word.startMs = prevEnd;
+        if (word.endMs < word.startMs + 60) word.endMs = word.startMs + 60;
+        prevEnd = word.endMs;
+      }
+    } else {
+      words = evenWords(line.s.trim(), start, end);
+    }
     lines.push({
       timeMs: start,
       durationMs: end - start,
       text: line.s,
       translation: line.tr || null,
-      words: line.w.map((word) => ({
-        text: String(word.s || ''),
-        startMs: Number(word.a) || start,
-        endMs: Math.max((Number(word.a) || start) + 60, Number(word.b) || end),
-        spaceBefore: false,
-      })).filter((word) => word.text),
+      words,
     });
   }
   if (!lines.length) return null;
@@ -249,14 +314,7 @@ function setSong(data) {
   anchorAt = performance.now();
   startEngine();
   // 立刻画一帧：从「冻住的上一帧」直接跳到新歌，不用等下一次 rAF 节流。
-  if (engine && active) {
-    try {
-      engine.draw(song, anchorPos, options, energy(), false, null);
-      drawn += 1;
-      lastDrawnMs = anchorPos;
-      forcePaint = false;
-    } catch (_) { /* 下一帧会再试一次 */ }
-  }
+  paintStatic();
 }
 
 function setOptions(data) {
@@ -305,7 +363,9 @@ window.CandyHost = {
         const wasPlaying = playing;
         let target = nextPos;
         if (nextPlaying && wasPlaying) {
-          target = nextPos > cur + 700 ? nextPos : Math.max(cur, nextPos);
+          // 平时按墙钟往下推；宿主报来的真实位置一旦和推出来的差得远（缓冲、seek、掉帧），
+          // 就认宿主的位置，否则词会一路跑在音乐前面，越听越不踩点。
+          target = Math.abs(nextPos - cur) > 220 ? nextPos : Math.max(cur, nextPos);
         } else if (nextPlaying && !wasPlaying) {
           // 恢复：从冻住的那一帧继续，别退回推送里的旧位置
           target = Math.max(nextPos, cur);
@@ -315,14 +375,24 @@ window.CandyHost = {
         } else if (!nextPlaying) {
           // 暂停：停在画面已经走到的地方，最多接受 400ms 的前推
           target = Math.max(cur, Math.min(nextPos, cur + 400));
-          forcePaint = true;
-          lastDrawnMs = -1;
+          // 只有「从播放转暂停」这一下要补帧；暂停中每 120ms 一条时钟推送不必重画，
+          // 否则暂停时还在按 8fps 空转，白费电。尺寸变化另有 resize 负责补帧。
+          if (wasPlaying) {
+            forcePaint = true;
+            lastDrawnMs = -1;
+          }
         }
         playing = nextPlaying;
         anchorPos = target;
         anchorAt = performance.now();
         break;
       }
+      case 'resize':
+        // 宿主在旋转/分屏后主动喊一声：尺寸按新布局重算，并立刻补一帧。
+        lastWidth = 0; lastHeight = 0;
+        forcePaint = true; lastDrawnMs = -1;
+        resize();
+        break;
       case 'opt': setOptions(data); break;
       case 'audio': setAudio(data); break;
       case 'hold':
@@ -350,7 +420,7 @@ window.CandyHost = {
 // WebView 的布局晚于页面加载：首帧可能量到 0，尺寸一变就得重新 resize。
 if (window.ResizeObserver) new ResizeObserver(() => resize()).observe(stage);
 window.addEventListener('resize', () => resize());
-window.addEventListener('orientationchange', () => resize());
+window.addEventListener('orientationchange', () => { forcePaint = true; lastDrawnMs = -1; resize(); });
 
 paintBackground();
 startEngine();

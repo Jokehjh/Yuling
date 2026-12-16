@@ -165,6 +165,14 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         }, PAGE_READY_TIMEOUT_MS)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w == oldw && h == oldh) return
+        // 旋转/分屏：WebView 的 GL 画布会按新尺寸重建，缓冲清空后不会自己再画。
+        // 暂停状态下帧循环按「同一毫秒不重画」直接跳过，就成了整块黑屏，必须主动补一帧。
+        web.post { if (!released && pageReady) push(RESIZE) }
+    }
+
     private fun pingPage() {
         if (released || pageReady) return
         if (pingAttempts++ > 80) return
@@ -218,7 +226,10 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         if (active != lastActive) {
             lastActive = active
             if (pageReady) push(if (active) ACTIVE_ON else ACTIVE_OFF)
-            if (active) lastClockAt = 0L
+            if (active) {
+                lastClockAt = 0L
+                if (pageReady) push(RESIZE)
+            }
             if (active) startAudio() else stopAudio()
         }
         val playingNow = snapshot.state == TransportState.PLAYING
@@ -461,6 +472,8 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         val HOLD = "{\"k\":\"hold\"}"
         const val ACTIVE_ON = "{\"k\":\"active\",\"on\":true}"
         const val ACTIVE_OFF = "{\"k\":\"active\",\"on\":false}"
+        // 旋转 / 分屏后画布被重建：让页面按新尺寸重排并立刻补一帧，暂停时也要补。
+        const val RESIZE = "{\"k\":\"resize\"}"
         const val PAGE_READY_TIMEOUT_MS = 12_000L
         const val ASSET_HOST = "hanabi.local"
         const val PAGE_URL = "https://hanabi.local/hanabi-host.html"
