@@ -193,7 +193,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                         it.report = { result -> status = result; onStatus(result) }
                         // 卡片预览始终交给原生渲染：样式选成糖果派对时也让 Rust 按莫奈画，
                         // 否则卡片会因为没有 ticker 而只剩背景。
-                        it.update(source, playback, dark, if (isCandy) "monet" else settings.style,
+                        it.update(source, playback, dark, if (isCandy || isHanabi) "monet" else settings.style,
                             settings.value, settings.nebbia, rendering, viewport)
                     })
             }

@@ -1,0 +1,129 @@
+//! 歌词行 → 逐词区间（码点偏移）的纯计算，与平台无关，方便在桌面上直接测。
+
+/// 一句歌词算完的结果：每个词的起点毫秒、每个词的结束码点、以及「最后一个词唱完」的时刻。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Rows {
+    pub times: Vec<i64>,
+    pub ends: Vec<i32>,
+    pub word_end_ms: i64,
+    pub line_end_ms: i64,
+}
+
+/// 把一句的逐词数据翻译成「码点区间 + 毫秒」。
+///
+/// * `text` 是这一句的完整文字，`words` 是 (词文本, 起点秒, 终点秒)。
+/// * 词的结束用**码点数**表示，这样宿主只要按码点切一遍就能还原每个词的字。
+/// * 词文本在句子里找不到时（被改写、多了空格、编码差异），不能直接丢掉这个词：
+///   一丢，它的字会被并进下一个词的区间、时间却用下一个词的起点 —— 屏幕上就是「这几个字晚出来/像漏了」。
+///   这里把它记成待并入的一段：起点留最早的，字并进下一个能找到的词里。
+pub(crate) fn cover(text: &str, line_start: f64, line_end: f64, words: &[(String, f64, f64)]) -> Rows {
+    let ms = |seconds: f64| (seconds * 1000.).round() as i64;
+    let mut bytes = 0;
+    let mut points = 0;
+    let mut times = Vec::with_capacity(words.len());
+    let mut ends = Vec::with_capacity(words.len());
+    let mut pending: Option<f64> = None;
+    for (word, start, _end) in words {
+        if word.is_empty() {
+            continue;
+        }
+        let Some(rest) = text.get(bytes..) else { break };
+        let Some(at) = rest.find(word.as_str()) else {
+            pending.get_or_insert(*start);
+            continue;
+        };
+        let end = at + word.len();
+        points += rest[..end].chars().count() as i32;
+        bytes += end;
+        times.push(ms(pending.take().unwrap_or(*start)));
+        ends.push(points);
+    }
+    if times.is_empty() && !text.is_empty() {
+        times.push(ms(line_start));
+        ends.push(text.chars().count() as i32);
+    }
+    let last_word_end = words.last().map_or(line_end, |(_, _, end)| *end);
+    Rows {
+        times,
+        ends,
+        word_end_ms: ms(last_word_end),
+        line_end_ms: ms(line_end.max(last_word_end)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chars(text: &str) -> i32 {
+        text.chars().count() as i32
+    }
+
+    /// 逐字时间（中文客户端常见）要逐字盖满，一个字都不能漏。
+    #[test]
+    fn covers_every_character_with_word_times() {
+        let text = "当糖果色的天空把整座城市都染成甜的";
+        let list: Vec<char> = text.chars().collect();
+        let words: Vec<(String, f64, f64)> = list
+            .iter()
+            .enumerate()
+            .map(|(index, ch)| {
+                let start = index as f64 * 0.2;
+                (ch.to_string(), start, start + 0.2)
+            })
+            .collect();
+        let rows = cover(text, 0.0, 6.0, &words);
+        assert_eq!(rows.ends.len(), list.len());
+        assert_eq!(*rows.ends.last().unwrap(), chars(text));
+        assert!(rows.times.windows(2).all(|window| window[0] <= window[1]));
+    }
+
+    /// 没有逐字时间时（纯 LRC）整句算一个词，也要盖满。
+    #[test]
+    fn covers_whole_line_without_word_times() {
+        let text = "我们就在这条街上来回走了一整夜";
+        let words = vec![(text.to_owned(), 8.0, 12.0)];
+        let rows = cover(text, 8.0, 12.0, &words);
+        assert_eq!(rows.ends, vec![chars(text)]);
+        assert_eq!(rows.times, vec![8000]);
+    }
+
+    /// 词文本对不上（多空格 / 被改写）时，仍然要盖满整句，起点不能倒退，时间不能整段丢。
+    #[test]
+    fn survives_mismatched_words() {
+        let text = "糖果 派对歌词测试";
+        let words = vec![
+            ("糖果".to_owned(), 0.0, 0.4),
+            ("不存在的词".to_owned(), 0.4, 0.8),
+            ("歌词".to_owned(), 0.8, 1.2),
+            ("测试".to_owned(), 1.2, 1.6),
+        ];
+        let rows = cover(text, 0.0, 1.6, &words);
+        assert_eq!(*rows.ends.last().unwrap(), chars(text));
+        assert!(rows.times.windows(2).all(|window| window[0] <= window[1]));
+        // 找不到的那个词的起点被并进下一个词，而不是把这一段字推到后面
+        assert_eq!(rows.times, vec![0, 400, 1200]);
+    }
+
+    /// 开头就找不到的词：起点用最早的词，别让整句推迟。
+    #[test]
+    fn keeps_earliest_start_when_leading_words_miss() {
+        let text = "糖果派对";
+        let words = vec![
+            ("XX".to_owned(), 0.5, 0.8),
+            ("糖果".to_owned(), 0.8, 1.2),
+            ("派对".to_owned(), 1.2, 1.6),
+        ];
+        let rows = cover(text, 0.5, 1.6, &words);
+        assert_eq!(rows.times, vec![500, 1200]);
+        assert_eq!(*rows.ends.last().unwrap(), chars(text));
+    }
+
+    /// 空句不能崩，也不能返回垃圾区间。
+    #[test]
+    fn empty_line_is_safe() {
+        let rows = cover("", 0.0, 1.0, &[]);
+        assert!(rows.times.is_empty() && rows.ends.is_empty());
+        assert_eq!(rows.line_end_ms, 1000);
+    }
+}

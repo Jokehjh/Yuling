@@ -25,6 +25,8 @@ pub use wall::{PointerEnd, WallBoard};
 
 #[cfg(target_os = "android")]
 mod android;
+mod lyric_rows;
+
 #[cfg(target_os = "android")]
 mod monet;
 

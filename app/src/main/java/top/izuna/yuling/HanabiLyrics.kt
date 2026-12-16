@@ -364,6 +364,30 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             }
             if (released || songOwner != owner) return@launch
             publishSong(owner, freshSnapshot(snapshot, owner), lines)
+            if (lines.isNotEmpty()) return@launch
+            // 慢网取词可能拖十几秒：先让「暂无歌词」出来，随后一直盯着，取到了补上，
+            // 别让一整首歌空着 —— 那就是用户眼里的「漏歌词」。
+            var late = 0L
+            var kicks = 0
+            while (!released && songOwner == owner && late < LATE_WAIT_MS) {
+                delay(LATE_POLL_MS)
+                late += LATE_POLL_MS
+                if (kicks < 2 && owner.song.isNotBlank() && late >= LATE_KICK_MS * (kicks + 1)) {
+                    kicks += 1
+                    withContext(Dispatchers.IO) {
+                        runCatching { bridge.retryMonetLyrics(owner.id, owner.provider, owner.song) }
+                    }
+                }
+                val ready = withContext(Dispatchers.IO) {
+                    val id = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                    if (id != owner.id) emptyList()
+                    else runCatching { bridge.currentLyricsLines() }.getOrDefault(emptyList())
+                }
+                if (ready.isNotEmpty() && !released && songOwner == owner) {
+                    publishSong(owner, freshSnapshot(snapshot, owner), ready)
+                    return@launch
+                }
+            }
         }
     }
 
@@ -475,6 +499,10 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     }
 
     private companion object {
+        /** 快轮询结束后继续等词的总时长 / 间隔 / 催词节点。 */
+        const val LATE_WAIT_MS = 45_000L
+        const val LATE_POLL_MS = 1_200L
+        const val LATE_KICK_MS = 3_000L
         val HOLD = "{\"k\":\"hold\"}"
         const val ACTIVE_ON = "{\"k\":\"active\",\"on\":true}"
         const val ACTIVE_OFF = "{\"k\":\"active\",\"on\":false}"

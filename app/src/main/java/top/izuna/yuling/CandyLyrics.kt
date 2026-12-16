@@ -385,11 +385,37 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (lines.isNotEmpty()) {
                 synchronized(LYRIC_CACHE) { LYRIC_CACHE[key] = lines }
                 publishSong(owner, freshSnapshot(snapshot, owner), lines)
-            } else if (cleared) {
+                return@launch
+            }
+            if (cleared) {
                 // 等了这么久还是没有词，才明确告诉界面「暂无歌词」，避免切歌时闪一下。
                 onStatus(2)
             } else {
                 publishSong(owner, freshSnapshot(snapshot, owner), emptyList())
+            }
+            // 慢网取词能拖十几秒。这里不放弃：每 1.2 秒再看一眼，
+            // 中途催两次重取，取到了就把词补上 —— 否则整首歌就一直空着，看着就是「漏歌词」。
+            var late = 0L
+            var kicks = 0
+            while (!released && songOwner == owner && late < LATE_WAIT_MS) {
+                delay(LATE_POLL_MS)
+                late += LATE_POLL_MS
+                if (kicks < 2 && owner.song.isNotBlank() && late >= LATE_KICK_MS * (kicks + 1)) {
+                    kicks += 1
+                    withContext(Dispatchers.IO) {
+                        runCatching { bridge.retryMonetLyrics(owner.id, owner.provider, owner.song) }
+                    }
+                }
+                val late_ = withContext(Dispatchers.IO) {
+                    val id = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                    if (id != owner.id) emptyList()
+                    else runCatching { bridge.currentLyricsLines() }.getOrDefault(emptyList())
+                }
+                if (late_.isNotEmpty() && !released && songOwner == owner) {
+                    synchronized(LYRIC_CACHE) { LYRIC_CACHE[key] = late_ }
+                    publishSong(owner, freshSnapshot(snapshot, owner), late_)
+                    return@launch
+                }
             }
         }
     }
@@ -599,6 +625,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val LINE_ROW_WIDTH = 22.0
         const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
         const val COLD_WAIT_MS = 4_500L
+        /** 快轮询结束后继续等词的总时长 / 间隔 / 催词节点。 */
+        const val LATE_WAIT_MS = 45_000L
+        const val LATE_POLL_MS = 1_200L
+        const val LATE_KICK_MS = 3_000L
         val LYRIC_CACHE = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MonetTickerLine>>?) = size > 10
         }

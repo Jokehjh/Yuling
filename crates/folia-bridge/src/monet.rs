@@ -186,36 +186,17 @@ pub struct MonetTickerLine {
 }
 
 fn ticker_line(line: &folia_core::Line) -> MonetTickerLine {
-    let ms = |seconds: f64| (seconds * 1000.).round() as i64;
-    let mut bytes = 0;
-    let mut points = 0;
-    let mut times = Vec::with_capacity(line.words.len());
-    let mut ends = Vec::with_capacity(line.words.len());
-    for word in &line.words {
-        if word.text.is_empty() {
-            continue;
-        }
-        let remaining = &line.text[bytes..];
-        let Some(at) = remaining.find(&word.text) else { continue };
-        let end = at + word.text.len();
-        points += remaining[..end].chars().count() as i32;
-        bytes += end;
-        times.push(ms(word.start));
-        ends.push(points);
-    }
-    if times.is_empty() && !line.text.is_empty() {
-        times.push(ms(line.start));
-        ends.push(line.text.chars().count() as i32);
-    }
-    let word_end = line.words.last().map_or(line.end, |word| word.end);
+    let words: Vec<(String, f64, f64)> =
+        line.words.iter().map(|word| (word.text.clone(), word.start, word.end)).collect();
+    let rows = crate::lyric_rows::cover(&line.text, line.start, line.end, &words);
     MonetTickerLine {
         text: line.text.clone(),
         translation: line.translation.clone(),
-        start_ms: ms(line.start),
-        end_ms: ms(word_end),
-        line_end_ms: ms(line.end.max(word_end)),
-        word_times: times,
-        word_ends: ends,
+        start_ms: (line.start * 1000.).round() as i64,
+        end_ms: rows.word_end_ms,
+        line_end_ms: rows.line_end_ms,
+        word_times: rows.times,
+        word_ends: rows.ends,
     }
 }
 

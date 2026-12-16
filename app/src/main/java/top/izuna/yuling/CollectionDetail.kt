@@ -94,7 +94,12 @@ internal fun CollectionDetail(bridge: FoliaBridge, cache: CollectionCache, item:
         SpatialMap(
             albumContent={ selected ->
                 val track = indices.value[selected]?.let { tracks.value.getOrNull(it) }
-                MonetLyrics(bridge, playback, dark, track != null && track.artOwner() == playback.artSource()?.owner, active = active)
+                val matches = track != null && track.artOwner() == playback.artSource()?.owner
+                // 展开的曲目就是正在播的那首时，这一页等于播放页：自动切歌后仍然用用户选的样式，
+                // 别因为播放对象变了就退回原生渲染（那看起来就是「样式被改回莫奈」）。
+                var player by remember(selected) { mutableStateOf(false) }
+                if (matches) player = true
+                MonetLyrics(bridge, playback, dark, player, active = active)
             },
             onAlbumVisible={ albumVisible=it },
             items=visible,dark=dark,playingKey=playingKey,playing=playback.state==TransportState.PLAYING,

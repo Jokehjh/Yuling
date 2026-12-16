@@ -34,12 +34,15 @@ internal object LyricTiming {
     /**
      * 把「一大块字只有起止时间」的块按字/词摊开。
      * 中文逐字、带空格的拉丁按词，整块拉丁单词保持原样（英文词中间断开更难看）。
+     *
+     * 只拆三字及以上的整块：一到两个字的块本来就是词级时间戳（逐词歌词就是这种粒度），
+     * 拆开反而把真正的「词」打散了。
      */
     private fun expand(words: List<TimedWord>): List<TimedWord> {
         val out = ArrayList<TimedWord>(words.size)
         for (word in words) {
             val pieces = piecesOf(word.text)
-            if (pieces.size <= 1) {
+            if (pieces.size < 3) {
                 out += word
                 continue
             }
