@@ -35,6 +35,47 @@ pub(crate) struct Input {
     pub clock: Option<folia_player::PlaybackClock>,
 }
 
+/// 一帧音频电平，0..255，和 Web Audio 的 byte frequency data 同一量纲。
+/// 糖果派对与烟花的律动都吃这一份数据。
+#[derive(uniffi::Record, Clone, Copy, Debug, Default)]
+pub struct AudioLevels {
+    pub power: f64,
+    pub bass: f64,
+    pub low_mid: f64,
+    pub mid: f64,
+    pub vocal: f64,
+    pub treble: f64,
+    pub has_spectrum: bool,
+}
+
+impl AudioLevels {
+    pub const SILENT: Self = Self {
+        power: 0.0,
+        bass: 0.0,
+        low_mid: 0.0,
+        mid: 0.0,
+        vocal: 0.0,
+        treble: 0.0,
+        has_spectrum: false,
+    };
+}
+
+impl From<folia_core::AudioFrame> for AudioLevels {
+    fn from(frame: folia_core::AudioFrame) -> Self {
+        Self {
+            power: frame.power as f64,
+            bass: frame.bass as f64,
+            low_mid: frame.low_mid as f64,
+            mid: frame.mid as f64,
+            vocal: frame.vocal as f64,
+            treble: frame.treble as f64,
+            has_spectrum: frame.has_spectrum,
+        }
+    }
+}
+
+static LEVELS_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 #[derive(uniffi::Record)]
 pub struct MonetFilteredMask {
     pub width: u32,
@@ -537,6 +578,14 @@ impl FoliaBridge {
                 .and_then(|p| p.ticker_lyrics.as_ref())
                 .map_or_else(Vec::new, |song| song.lines.iter().map(ticker_line).collect())
         })
+    }
+
+    /// 当前这一刻的音频电平（5 段 + 总功率）。WebView 歌词样式每 50ms 读一次。
+    pub fn audio_levels(&self) -> AudioLevels {
+        let Some(input) = self.playback.monet_input() else { return AudioLevels::SILENT };
+        let Some(clock) = input.clock.as_ref() else { return AudioLevels::SILENT };
+        let epoch = LEVELS_EPOCH.get_or_init(Instant::now);
+        AudioLevels::from(clock.spectrum(epoch.elapsed().as_secs_f64() * 1000.))
     }
 
     /// 当前歌词属于哪一首曲子。糖心派对靠它判断切歌后读到的是不是新歌的词。

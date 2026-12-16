@@ -165,9 +165,27 @@ function frame(now) {
   }
 }
 
-/** 唱词律动只吃一个 0..1 的能量值：静止时留一点呼吸，播放时给足幅度。 */
+/**
+ * 唱词律动只吃一个 0..1 的能量值。
+ * 有真实频谱时按总功率给（20Hz 推送 + 每帧平滑），没频谱时退回原来的呼吸。
+ */
 function energy() {
-  return playing ? 0.34 + 0.06 * Math.sin(performance.now() / 900) : 0.2;
+  if (!playing) return 0.2;
+  const fresh = audio.live && performance.now() - audio.at < 500;
+  if (!fresh) return 0.34 + 0.06 * Math.sin(performance.now() / 900);
+  const target = clamp(0.2 + audio.power * 0.92 + audio.bass * 0.18, 0.16, 1);
+  audio.smooth += (target - audio.smooth) * 0.24;
+  return audio.smooth;
+}
+
+/** Rust 侧 FFT：power/bass/lowMid/mid/vocal/treble 已是 0..1。 */
+function setAudio(data) {
+  const num = (v) => clamp(Number(v) || 0, 0, 1);
+  audio.power = num(data.power);
+  audio.bass = num(data.bass);
+  audio.treble = num(data.treble);
+  audio.live = !!data.has;
+  audio.at = performance.now();
 }
 
 function toEngineSong(data) {
@@ -259,6 +277,9 @@ function setOptions(data) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+// 真实频谱（Rust FFT，20Hz 推送）：能量值直接吃它，不再假装呼吸。
+const audio = { power: 0, bass: 0, treble: 0, live: false, at: 0, smooth: 0.2 };
+
 window.CandyHost = {
   apply(payload) {
     let data = payload;
@@ -274,6 +295,7 @@ window.CandyHost = {
         playing = !!data.playing;
         break;
       case 'opt': setOptions(data); break;
+      case 'audio': setAudio(data); break;
       case 'hold':
         // 切歌时先冻住当前帧，等新歌歌词到了再走，避免空窗和旧歌串味。
         if (song) { holdMs = nowMs(); holdEnergy = energy(); held = true; }

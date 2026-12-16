@@ -71,6 +71,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     var onFailure: (String) -> Unit = {}
 
     private val main = Handler(Looper.getMainLooper())
+    private var audioJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val web = WebView(context)
     private var pageReady = false
@@ -216,8 +217,45 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             lastActive = active
             if (pageReady) push(if (active) ACTIVE_ON else ACTIVE_OFF)
             if (active) lastClockAt = 0L
+            if (active) startAudio() else stopAudio()
         }
         if (active) pushClock(snapshot)
+    }
+
+    /**
+     * 音频电平：Rust 侧 FFT 每 50ms 取一帧（5 段 + 总功率），推给 WebView 让律动吃真实频谱。
+     * 取帧走 Dispatchers.Default，别占主线程；切歌/暂停时自行停掉。
+     */
+    private fun startAudio() {
+        if (audioJob != null) return
+        audioJob = scope.launch {
+            while (true) {
+                val payload = runCatching {
+                    withContext(Dispatchers.Default) { audioPayload() }
+                }.getOrNull()
+                if (payload != null && pageReady) push(payload)
+                delay(AUDIO_PUSH_MS)
+            }
+        }
+    }
+
+    private fun stopAudio() {
+        audioJob?.cancel()
+        audioJob = null
+    }
+
+    private fun audioPayload(): String {
+        val levels = bridge.audioLevels()
+        return JSONObject().apply {
+            put("k", "audio")
+            put("power", (levels.power / 255.0).coerceIn(0.0, 1.0))
+            put("bass", (levels.bass / 255.0).coerceIn(0.0, 1.0))
+            put("lowMid", (levels.lowMid / 255.0).coerceIn(0.0, 1.0))
+            put("mid", (levels.mid / 255.0).coerceIn(0.0, 1.0))
+            put("vocal", (levels.vocal / 255.0).coerceIn(0.0, 1.0))
+            put("treble", (levels.treble / 255.0).coerceIn(0.0, 1.0))
+            put("has", levels.hasSpectrum)
+        }.toString()
     }
 
     private fun pushClock(snapshot: PlaybackSnapshot) {
@@ -394,6 +432,8 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         const val ASSET_HOST = "hanabi.local"
         const val PAGE_URL = "https://hanabi.local/hanabi-host.html"
         const val CLOCK_PUSH_MS = 120L
+        /** 音频电平推送间隔：20Hz 足够做 onset 检测，又不会把 WebView 消息队列塞满。 */
+        const val AUDIO_PUSH_MS = 50L
         const val SEEK_DRIFT_MS = 700L
         const val SEEK_BACK_MS = 600L
         val POLL_DELAYS = longArrayOf(
