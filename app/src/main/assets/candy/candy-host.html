@@ -148,7 +148,7 @@ function warmUp() {
 
 function frame(now) {
   raf = requestAnimationFrame(frame);
-  if (!active || !song || !engine || engineFailed) return;
+  if (!active || document.hidden || !song || !engine || engineFailed) return;
   // 暂停或等新歌歌词时只留环境漂浮，不必按满帧重绘。
   const cap = (!held && playing) ? FPS_CAP : IDLE_FPS;
   if (now - lastDrawAt < 1000 / cap - 0.6) return;
@@ -305,8 +305,10 @@ window.addEventListener('unhandledrejection', (event) => {
   const reason = event && event.reason;
   tell('onError', reason && reason.message ? reason.message : String(reason || 'rejection'));
 });
+// 页面被隐藏时不要自己把 active 关掉：宿主那边的 active 只说「这块画布该不该画」，
+// 这里只负责回来时重新校一次尺寸、并让下一帧立刻画出来。
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { active = false; anchorPos = nowMs(); anchorAt = performance.now(); }
+  if (!document.hidden) { lastDrawAt = 0; resize(); }
 });
 </script>
 </body>

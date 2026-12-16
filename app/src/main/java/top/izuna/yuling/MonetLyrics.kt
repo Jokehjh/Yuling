@@ -198,7 +198,9 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                     }
                 })
             }
-            if (source == null || status != 1) {
+            // 糖果派对冷启时页面还在引导：这时候整屏大字「加载中…」看着像卡死，直接留底色。
+            val candyBooting = candyStage && source != null && status == 0
+            if ((source == null || status != 1) && !candyBooting) {
                 val background = if (!candyStage && source != null && status == 2) Color.Transparent else ground
                 Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

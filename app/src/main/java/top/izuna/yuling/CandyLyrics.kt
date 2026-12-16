@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -37,6 +38,7 @@ import top.izuna.yuling.bridge.PlaybackSnapshot
 import top.izuna.yuling.bridge.TransportState
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -72,20 +74,22 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var songJob: Job? = null
     private var lastClockAt = 0L
     private var lastStatus = -1
+    private var lastClockPayload: String? = null
     private var clockStampUptime = 0L
     private var clockPosition = 0L
     private var pingAttempts = 0
     private var renderedOnce = false
-    private val lyricCache = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MonetTickerLine>>?) = size > 6
-    }
+    private var expectingLyrics = false
+
 
     /** 页面把状态与错误回抛给 Compose，界面文案仍由原生的那套提示负责。 */
     private val nativeBridge = CandyJsBridge(
         status = { code ->
             if (!released) {
-                if (code == 1) renderedOnce = true
-                if (code != lastStatus) {
+                if (code == 1) { renderedOnce = true; expectingLyrics = false }
+                // 还在等这一首的词时，页面自己报的「无词」不算数，不然切歌会闪一下「暂无歌词」。
+                val ignored = code == 2 && expectingLyrics
+                if (!ignored && code != lastStatus) {
                     lastStatus = code
                     onStatus(code)
                 }
@@ -103,6 +107,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 pendingSong?.let(::push)
                 lastOptions?.let { push(optionsJson(it)) }
                 lastActive?.let { push(if (it) ACTIVE_ON else ACTIVE_OFF) }
+                lastClockPayload?.let(::push)
             }
         },
     )
@@ -135,6 +140,15 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             override fun onPageFinished(view: WebView, url: String?) {
                 pingAttempts = 0
                 pingPage()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // 系统回收了渲染进程：整个页面等于没了，重新载入并重新握手，别留一块死画面。
+                if (released) return true
+                pageReady = false
+                renderedOnce = false
+                runCatching { view.loadUrl(PAGE_URL) }
+                return true
             }
         }
         web.addJavascriptInterface(nativeBridge, "CandyNative")
@@ -196,6 +210,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             val previous = songOwner
             songOwner = owner
             songJob?.cancel()
+            expectingLyrics = false
             pendingSong = null
             clockStampUptime = 0L
             // 先冻住上一帧：新歌词没到之前不空窗、也不让旧歌继续往前走。
@@ -222,7 +237,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val playing = snapshot.state == TransportState.PLAYING
         // 两次快照约相隔 250ms：播放时按墙钟把上一读推进，暂停时只认快照，真正的跳转才重新锚定。
         val projected = if (playing && clockStampUptime != 0L) clockPosition + (now - clockStampUptime) else raw
-        val jumped = playing && clockStampUptime != 0L && kotlin.math.abs(raw - projected) > SEEK_DRIFT_MS
+        // 往前跳一点点：直接用新样本（更准）；往后跳：超过阈值才认，不然交付抖动会把画面往回拽。
+        val forward = raw - projected
+        val jumped = playing && clockStampUptime != 0L &&
+            (forward > SEEK_DRIFT_MS || forward < -SEEK_BACK_MS)
         val position = when {
             jumped -> raw
             playing -> max(raw, projected)
@@ -230,11 +248,13 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         }
         clockStampUptime = now
         clockPosition = position
-        push(JSONObject().apply {
+        val payload = JSONObject().apply {
             put("k", "clock")
             put("pos", position.coerceAtLeast(0L))
             put("playing", playing)
-        }.toString())
+        }.toString()
+        lastClockPayload = payload
+        push(payload)
     }
 
     private fun optionsJson(options: CandyOptions): String = JSONObject().apply {
@@ -253,17 +273,19 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
      */
     private fun loadLines(owner: ArtworkOwner, snapshot: PlaybackSnapshot) {
         val key = cacheKey(owner)
-        val cached = synchronized(lyricCache) { lyricCache[key] }
-        if (cached != null) {
-            publishSong(owner, snapshot, cached)
+        synchronized(LYRIC_CACHE) { LYRIC_CACHE[key] }?.let { lines ->
+            publishSong(owner, snapshot, lines)
             return
         }
         if (!renderedOnce) onStatus(0)
+        expectingLyrics = true
         songJob = scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { if (owner.song.isNotBlank()) bridge.selectMonet(owner.id, owner.provider, owner.song) }
             }
             var lines: List<MonetTickerLine> = emptyList()
+            var cleared = false
+            var waited = 0L
             for (delayMs in POLL_DELAYS) {
                 val ready = withContext(Dispatchers.IO) {
                     val id = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
@@ -273,19 +295,44 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 }
                 if (!ready.isNullOrEmpty()) { lines = ready; break }
                 delay(delayMs)
+                waited += delayMs
+                // 屏幕上已经有画面时，别让上一首的最后一帧僵太久：先淡出成空场，词到了一样会补上。
+                if (!cleared && renderedOnce && waited >= SOFT_WAIT_MS) {
+                    cleared = true
+                    if (!released && songOwner == owner) publishSong(owner, freshSnapshot(snapshot, owner), emptyList(), silent = true)
+                }
+                if (!renderedOnce && waited >= COLD_WAIT_MS) break
             }
             if (released || songOwner != owner) return@launch
-            if (lines.isNotEmpty()) synchronized(lyricCache) { lyricCache[key] = lines }
-            publishSong(owner, snapshot, lines)
+            expectingLyrics = false
+            if (lines.isNotEmpty()) {
+                synchronized(LYRIC_CACHE) { LYRIC_CACHE[key] = lines }
+                publishSong(owner, freshSnapshot(snapshot, owner), lines)
+            } else if (cleared) {
+                // 等了这么久还是没有词，才明确告诉界面「暂无歌词」，避免切歌时闪一下。
+                onStatus(2)
+            } else {
+                publishSong(owner, freshSnapshot(snapshot, owner), emptyList())
+            }
         }
     }
 
-    private fun cacheKey(owner: ArtworkOwner) =
-        "${songKey(owner)}|${owner.localFile}"
+    /** 拉词可能要几秒，出画时按此刻的真实播放位置锚定，别用切歌那一瞬间的旧位置。 */
+    private suspend fun freshSnapshot(fallback: PlaybackSnapshot, owner: ArtworkOwner): PlaybackSnapshot =
+        withContext(Dispatchers.IO) { runCatching { bridge.status() }.getOrNull() }
+            ?.takeIf { it.trackId == owner.id }
+            ?: fallback
+
+    private fun cacheKey(owner: ArtworkOwner) = "${songKey(owner)}|${owner.localFile}"
 
     private fun songKey(owner: ArtworkOwner) = "${owner.id}|${owner.provider}|${owner.song}"
 
-    private fun publishSong(owner: ArtworkOwner, snapshot: PlaybackSnapshot, lines: List<MonetTickerLine>) {
+    private fun publishSong(
+        owner: ArtworkOwner,
+        snapshot: PlaybackSnapshot,
+        lines: List<MonetTickerLine>,
+        silent: Boolean = false,
+    ) {
         val pos = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
         val key = songKey(owner)
         val payload = songJson(owner, snapshot, lines, pos.coerceAtLeast(0L))
@@ -301,12 +348,14 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 put("pos", pos)
                 put("lines", JSONArray())
             }.toString())
-            onStatus(2)
+            if (!silent) onStatus(2)
             return
         }
         pendingSong = payload
         push(payload)
     }
+
+    private data class Atom(val text: String, val a: Long, val b: Long)
 
     private fun songJson(
         owner: ArtworkOwner,
@@ -314,59 +363,151 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         lines: List<MonetTickerLine>,
         positionMs: Long,
     ): String? {
-        val root = JSONObject()
         val payload = JSONArray()
         for (line in lines) {
-            val text = line.text
-            if (text.isBlank()) continue
-            val codePoints = text.codePoints().toArray()
-            if (codePoints.isEmpty()) continue
-            val startMs = line.startMs
-            val endMs = max(startMs + 300L, line.endMs)
-            val words = JSONArray()
-            var cursor = 0
-            for (index in line.wordTimes.indices) {
-                val wordEnd = line.wordEnds.getOrNull(index) ?: continue
-                if (wordEnd <= cursor || wordEnd > codePoints.size) {
-                    cursor = wordEnd.coerceIn(0, codePoints.size)
-                    continue
+            if (line.text.isBlank()) continue
+            val atoms = atomsOf(line)
+            if (atoms.isEmpty()) continue
+            // 唱得快的句子才需要动结构：切段 + 合卡。正常语速保持逐字包糖不动。
+            val span = (atoms.last().b - atoms.first().a).coerceAtLeast(1L)
+            val dense = span.toDouble() / atoms.size < MIN_ATOM_MS ||
+                atoms.sumOf { widthOf(it.text) } > LINE_WIDE_WIDTH
+            var first = true
+            for (part in if (dense) splitLine(atoms) else listOf(atoms)) {
+                if (part.isEmpty()) continue
+                for (card in mergeCards(part)) {
+                    val text = card.joinToString("") { it.text }
+                    val startMs = card.first().a
+                    val endMs = max(startMs + 200L, card.last().b)
+                    payload.put(JSONObject().apply {
+                        put("t", startMs.coerceAtLeast(0L))
+                        put("e", endMs)
+                        put("s", text)
+                        if (first) line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
+                        put("w", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("s", text)
+                                put("a", startMs.coerceAtLeast(0L))
+                                put("b", endMs)
+                            })
+                        })
+                    })
+                    first = false
                 }
-                val word = String(codePoints, cursor, wordEnd - cursor)
-                cursor = wordEnd
-                if (word.isBlank()) continue
-                val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
-                val next = line.wordTimes.getOrNull(index + 1) ?: endMs
-                words.put(JSONObject().apply {
-                    put("s", word)
-                    put("a", wordStart)
-                    put("b", max(wordStart + 60L, next.coerceAtMost(endMs)))
-                })
             }
-            if (words.length() == 0) {
-                words.put(JSONObject().apply {
-                    put("s", text)
-                    put("a", startMs)
-                    put("b", endMs)
-                })
-            }
-            payload.put(JSONObject().apply {
-                put("t", startMs)
-                put("e", endMs)
-                put("s", text)
-                line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
-                put("w", words)
-            })
         }
         if (payload.length() == 0) return null
         val duration = snapshot.durationSeconds
-        root.put("k", "song")
-        root.put("key", songKey(owner))
-        root.put("title", snapshot.title)
-        root.put("artist", snapshot.artist)
-        root.put("dur", if (duration.isFinite() && duration > 0) (duration * 1000).roundToLong() else 0L)
-        root.put("pos", positionMs)
-        root.put("lines", payload)
-        return root.toString()
+        return JSONObject().apply {
+            put("k", "song")
+            put("key", songKey(owner))
+            put("title", snapshot.title)
+            put("artist", snapshot.artist)
+            put("dur", if (duration.isFinite() && duration > 0) (duration * 1000).roundToLong() else 0L)
+            put("pos", positionMs)
+            put("lines", payload)
+        }.toString()
+    }
+
+    /** 逐字时间来自歌词；没有词级时间就整句当一个原子，交给后面的切段与合卡。 */
+    private fun atomsOf(line: MonetTickerLine): List<Atom> {
+        val text = line.text
+        val codePoints = text.codePoints().toArray()
+        if (codePoints.isEmpty()) return emptyList()
+        val startMs = line.startMs
+        val endMs = max(startMs + 300L, line.endMs)
+        val atoms = ArrayList<Atom>(codePoints.size)
+        var cursor = 0
+        for (index in line.wordTimes.indices) {
+            val wordEnd = line.wordEnds.getOrNull(index) ?: continue
+            if (wordEnd <= cursor || wordEnd > codePoints.size) {
+                cursor = wordEnd.coerceIn(0, codePoints.size)
+                continue
+            }
+            val word = String(codePoints, cursor, wordEnd - cursor)
+            cursor = wordEnd
+            if (word.isBlank()) continue
+            val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
+            val next = line.wordTimes.getOrNull(index + 1) ?: endMs
+            atoms += Atom(word, wordStart, max(wordStart + 60L, next.coerceAtMost(endMs)))
+        }
+        if (atoms.isEmpty()) {
+            // 没有逐字时间：按字数均分，仍然保留句内节奏。
+            val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)
+            var at = startMs
+            for (point in codePoints) {
+                atoms += Atom(String(Character.toChars(point)), at, at + step)
+                at += step
+            }
+        }
+        return atoms
+    }
+
+    /**
+     * 一句话的字数超过一屏就会被挤出画面（这就是"字写不完整"）：先按标点和宽度切段。
+     */
+    private fun splitLine(atoms: List<Atom>): List<List<Atom>> {
+        val parts = ArrayList<List<Atom>>()
+        var current = ArrayList<Atom>()
+        var width = 0.0
+        for (atom in atoms) {
+            val next = widthOf(atom.text)
+            if (current.isNotEmpty() && width + next > LINE_MAX_WIDTH) {
+                parts += current
+                current = ArrayList()
+                width = 0.0
+            }
+            current += atom
+            width += next
+            if (atom.text.any { it in LINE_BREAKS } && width >= LINE_SOFT_WIDTH) {
+                parts += current
+                current = ArrayList()
+                width = 0.0
+            }
+        }
+        if (current.isNotEmpty()) parts += current
+        return parts
+    }
+
+    /**
+     * 引擎的镜头大约 0.7 秒换一张糖卡；字进来太快时逐字一张卡就永远写不完，
+     * 所以按这个节奏把字并成一张卡（最多 6 个字），保证整句都完整出现。
+     */
+    private fun mergeCards(atoms: List<Atom>): List<List<Atom>> {
+        if (atoms.isEmpty()) return emptyList()
+        val span = (atoms.last().b - atoms.first().a).coerceAtLeast(1L)
+        // 正常节奏下逐字一张卡就好看，也来得及写完。
+        if (span.toDouble() / atoms.size >= MIN_ATOM_MS) return atoms.map { listOf(it) }
+        val target = ceil(span.toDouble() / CARD_TARGET_MS).toInt().coerceIn(1, atoms.size)
+        val per = ceil(atoms.size.toDouble() / target).toInt().coerceAtLeast(1)
+        val cards = ArrayList<List<Atom>>()
+        var index = 0
+        while (index < atoms.size) {
+            val card = ArrayList<Atom>()
+            var width = 0.0
+            while (index < atoms.size && card.size < per && card.size < CARD_MAX_CHARS) {
+                val atom = atoms[index]
+                if (card.isNotEmpty() && width + widthOf(atom.text) > CARD_MAX_WIDTH) break
+                card += atom
+                width += widthOf(atom.text)
+                index++
+            }
+            if (card.isEmpty()) { card += atoms[index]; index++ }
+            cards += card
+        }
+        return cards
+    }
+
+    private fun widthOf(text: String): Double {
+        var total = 0.0
+        for (ch in text) {
+            total += when {
+                ch == ' ' || ch == '\u3000' -> 0.35
+                ch.code < 0x2E80 -> 0.55
+                else -> 1.0
+            }
+        }
+        return total
     }
 
     fun release() {
@@ -394,8 +535,24 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val PAGE_URL = "https://candy.local/candy-host.html"
         const val CLOCK_PUSH_MS = 160L
         const val SEEK_DRIFT_MS = 700L
+        // 后退跳转要认，但不能把抓帧抖动当跳转：600ms 以内一律当作时延。
+        const val SEEK_BACK_MS = 600L
+        const val SOFT_WAIT_MS = 1_600L
+        const val MIN_ATOM_MS = 280.0
+        const val LINE_WIDE_WIDTH = 16.0
+        const val CARD_TARGET_MS = 700.0
+        const val CARD_MAX_CHARS = 6
+        const val CARD_MAX_WIDTH = 6.0
+        const val LINE_MAX_WIDTH = 11.0
+        const val LINE_SOFT_WIDTH = 4.0
+        const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
+        const val COLD_WAIT_MS = 4_500L
+        val LYRIC_CACHE = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MonetTickerLine>>?) = size > 10
+        }
         val POLL_DELAYS = longArrayOf(
             90L, 90L, 110L, 130L, 150L, 180L, 200L, 240L, 280L, 320L, 380L, 450L, 520L, 620L, 750L,
+            900L, 1000L, 1200L, 1400L,
         )
     }
 }
