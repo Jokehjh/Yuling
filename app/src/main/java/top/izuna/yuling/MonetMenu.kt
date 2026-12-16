@@ -84,7 +84,6 @@ internal object LyricsStyleStore {
                 "nebbia" -> "nebbia"
                 "candy" -> "candy"
                 "hanabi" -> "hanabi"
-                "jinglang" -> "jinglang"
                 else -> "monet"
             }
         }
@@ -96,7 +95,6 @@ internal object LyricsStyleStore {
             "nebbia" -> "nebbia"
             "candy" -> "candy"
             "hanabi" -> "hanabi"
-            "jinglang" -> "jinglang"
             else -> "monet"
         }
         loaded = true
@@ -669,17 +667,6 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 onClick = { onSelect("hanabi") },
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StylePreviewCard(
-                title = "镜廊",
-                subtitle = "3D 词屏",
-                selected = style == "jinglang",
-                variant = "jinglang",
-                modifier = Modifier.weight(1f),
-                onClick = { onSelect("jinglang") },
-            )
-            Spacer(Modifier.weight(1f))
-        }
     }
 }
 
@@ -695,7 +682,6 @@ private fun StylePreviewCard(
     val nebbia = variant == "nebbia"
     val candy = variant == "candy"
     val hanabi = variant == "hanabi"
-    val jinglang = variant == "jinglang"
     val accent = MaterialTheme.colorScheme.primary
     val borderColor by animateColorAsState(
         if (selected) accent else LocalContentColor.current.copy(alpha = 0.14f),
@@ -711,7 +697,6 @@ private fun StylePreviewCard(
         nebbia -> Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
         candy -> Brush.linearGradient(listOf(Color(0xFFFDE7F3), Color(0xFFE9E4FF), Color(0xFFDFF6F3)))
         hanabi -> Brush.linearGradient(listOf(Color(0xFF0B0D24), Color(0xFF1B1F44), Color(0xFF2A1B3D)))
-        jinglang -> Brush.linearGradient(listOf(Color(0xFF09090B), Color(0xFF1C2230), Color(0xFF3A3F4B)))
         else -> Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
     }
     val textPrimary = when {
