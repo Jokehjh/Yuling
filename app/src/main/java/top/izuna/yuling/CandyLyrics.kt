@@ -64,6 +64,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
 
     private val main = Handler(Looper.getMainLooper())
     private var audioJob: Job? = null
+    @Volatile private var playerPlaying = false
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val web: WebView = WebView(context)
     private var pageReady = false
@@ -228,6 +229,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (active) lastClockAt = 0L
             if (active) startAudio() else stopAudio()
         }
+        playerPlaying = snapshot.state == TransportState.PLAYING
         if (active) pushClock(snapshot)
     }
 
@@ -238,7 +240,18 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private fun startAudio() {
         if (audioJob != null) return
         audioJob = scope.launch {
+            var wasPlaying = false
             while (true) {
+                // 暂停时不取频谱：FFT + 跨 JNI 每秒 20 次全是白费，画面也冻着。
+                if (!playerPlaying) {
+                    if (wasPlaying) {
+                        wasPlaying = false
+                        if (pageReady) push(SILENT_AUDIO)
+                    }
+                    delay(200)
+                    continue
+                }
+                wasPlaying = true
                 val payload = runCatching {
                     withContext(Dispatchers.Default) { audioPayload() }
                 }.getOrNull()
@@ -540,6 +553,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val CLOCK_PUSH_MS = 160L
         /** 音频电平推送间隔：20Hz 足够做 onset 检测，又不会把 WebView 消息队列塞满。 */
         const val AUDIO_PUSH_MS = 50L
+        const val SILENT_AUDIO = "{\"k\":\"audio\",\"has\":false}"
         const val SEEK_DRIFT_MS = 700L
         // 后退跳转要认，但不能把抓帧抖动当跳转：600ms 以内一律当作时延。
         const val SEEK_BACK_MS = 600L

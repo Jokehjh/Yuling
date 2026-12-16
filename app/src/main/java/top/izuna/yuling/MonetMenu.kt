@@ -115,6 +115,8 @@ internal class MonetPreferences(context: Context) {
         useCustom = false, portraitPath = "", portraitOffset = 0f)
     val candyDefaults = CandyOptions()
     val hanabiDefaults = HanabiOptions()
+
+    init { migrateHanabiDefaults() }
     var candy by mutableStateOf(readCandy())
         private set
     var hanabi by mutableStateOf(readHanabi())
@@ -159,6 +161,19 @@ internal class MonetPreferences(context: Context) {
         beat = store.getFloat("candyBeat", candyDefaults.beat),
         transparent = store.getBoolean("candyTransparent", candyDefaults.transparent),
         renderScale = store.getFloat("candyScale", candyDefaults.renderScale))
+
+    /**
+     * 0.4.2 之前的「烟花」默认值是我按当时缺封面搭的（拼贴 0、色块 92%、整体辉光 1.0…），
+     * 和原版对不上。老用户存过这些值，这里一次性抹掉，回到原版默认。
+     */
+    private fun migrateHanabiDefaults() {
+        if (store.getBoolean("hanabiDefaultsV2", false)) return
+        store.edit()
+            .remove("hanabiBlockOpacity").remove("hanabiBloom").remove("hanabiChorus")
+            .remove("hanabiSky").remove("hanabiCollage")
+            .putBoolean("hanabiDefaultsV2", true)
+            .apply()
+    }
 
     private fun readHanabi(): HanabiOptions = hanabiDefaults.copy(
         blockOpacity = store.getFloat("hanabiBlockOpacity", hanabiDefaults.blockOpacity),

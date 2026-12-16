@@ -43,17 +43,18 @@ import kotlin.math.roundToLong
 
 /** 「烟花」的可调项，键名对应花火（Hanabi）自己的 tuning。 */
 internal data class HanabiOptions(
-    val blockOpacity: Float = 0.92f,
+    // 默认值与花火自己的 DEFAULT_HANABI_TUNING 对齐，改一个就会和原版走形。
+    val blockOpacity: Float = 1f,
     val spark: Float = 1f,
     val ornament: Float = 1f,
     val textMotion: Float = 1f,
     val riseSpeed: Float = 1f,
     val spin: Float = 1f,
     val glow: Float = 1f,
-    val bloom: Float = 1f,
-    val chorus: Float = 1f,
-    val sky: Float = 0.9f,
-    val collage: Float = 0f,
+    val bloom: Float = 0.8f,
+    val chorus: Float = 1.3f,
+    val sky: Float = 0.85f,
+    val collage: Float = 1f,
     val launches: Boolean = true,
     val overlayFrame: Boolean = true,
     val textOnly: Boolean = false,
@@ -72,6 +73,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
 
     private val main = Handler(Looper.getMainLooper())
     private var audioJob: Job? = null
+    @Volatile private var playerPlaying = false
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val web = WebView(context)
     private var pageReady = false
@@ -219,6 +221,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             if (active) lastClockAt = 0L
             if (active) startAudio() else stopAudio()
         }
+        playerPlaying = snapshot.state == TransportState.PLAYING
         if (active) pushClock(snapshot)
     }
 
@@ -229,7 +232,18 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     private fun startAudio() {
         if (audioJob != null) return
         audioJob = scope.launch {
+            var wasPlaying = false
             while (true) {
+                // 暂停时不取频谱：FFT + 跨 JNI 每秒 20 次全是白费，画面也冻着。
+                if (!playerPlaying) {
+                    if (wasPlaying) {
+                        wasPlaying = false
+                        if (pageReady) push(SILENT_AUDIO)
+                    }
+                    delay(200)
+                    continue
+                }
+                wasPlaying = true
                 val payload = runCatching {
                     withContext(Dispatchers.Default) { audioPayload() }
                 }.getOrNull()
@@ -434,6 +448,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         const val CLOCK_PUSH_MS = 120L
         /** 音频电平推送间隔：20Hz 足够做 onset 检测，又不会把 WebView 消息队列塞满。 */
         const val AUDIO_PUSH_MS = 50L
+        const val SILENT_AUDIO = "{\"k\":\"audio\",\"has\":false}"
         const val SEEK_DRIFT_MS = 700L
         const val SEEK_BACK_MS = 600L
         val POLL_DELAYS = longArrayOf(
