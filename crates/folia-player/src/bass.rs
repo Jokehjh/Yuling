@@ -1,17 +1,24 @@
-//! SalamPlayer's native virtual bass plus its mandatory floating PCM headroom contract.
+//! SalamPlayer's native virtual bass.
+//!
+//! 这里原本还带一条「PCM 先压到 −55 dB，再由 DynamicsProcessing 补回 +55 dB」的余量契约。
+//! 那条路线的问题是：任何旁路都只拿得到 −55 dB 的原始信号 —— 系统录屏、投屏、部分蓝牙/车机，
+//! 以及 DP 挂不上的机型，录出来等于没声音；而那张 DP 配置里 EQ、多段压缩、限幅全是关的，
+//! 只做一次线性 +55 dB，本身不产生任何音色。所以改成正常电平输出：
+//! 净倍率与原来严格一致（10^(-55/20) × 10^(55/20) = 1.0），低音仍由这一层 DSP 合成。
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-pub const HEADROOM: f32 = 0.0017782794; // 10^(-55/20), never quantized before DP +55 dB.
+pub const HEADROOM: f32 = 1.0; // 正常电平；等价于原来的 −55 dB × DP +55 dB
 static PARAMETERS: AtomicU64 = AtomicU64::new(20f32.to_bits() as u64);
 static CUTOFFS: AtomicU64 = AtomicU64::new((110f32.to_bits() as u64) | ((150f32.to_bits() as u64) << 32));
 pub static SESSION: AtomicI32 = AtomicI32::new(0);
 pub static DEVICE: AtomicI32 = AtomicI32::new(0);
 pub static TOKEN: AtomicU64 = AtomicU64::new(0);
+/// 输出通道是否活着（等价于「AAudio 流已打开」）。历史语义是「+55 dB 回补已挂上」，现在不再有回补。
 pub static READY: AtomicU64 = AtomicU64::new(0);
 pub static ERROR: AtomicI32 = AtomicI32::new(0);
 pub static SYSTEM_MUTED: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicU64 = AtomicU64::new(1);
-/// Make-up gain in dB, applied to the PCM before the headroom attenuation so DP restores it too.
+/// 用户的补量增益（dB），直接作用在送进 AAudio 的 PCM 上。
 static OUTPUT_GAIN: AtomicU64 = AtomicU64::new(1f32.to_bits() as u64);
 pub fn set_output_gain(db: f32) {
     let db = if db.is_finite() { db.clamp(-6., 9.) } else { 0. };
@@ -149,9 +156,32 @@ impl Drop for Bass {
 mod tests {
     use super::*;
     #[test]
-    fn headroom_is_inverse_of_55db() {
-        assert!((HEADROOM * 10f32.powf(55. / 20.) - 1.).abs() < 0.000001);
+    fn bass_layer_is_scale_invariant() {
+        // 去掉 −55 dB / +55 dB 那一对之后，低音合成必须「听感一致」：
+        // 把同一段信号按旧余量缩小 h 倍、reference 也传 h，再放大回来，结果应和按 1.0 处理几乎相同。
+        configure(true, 20., 110., 150.);
+        let h = 10f32.powf(-55. / 20.);
+        let mut plain = Bass::new(48000, 2, 1.0).unwrap();
+        let mut quiet = Bass::new(48000, 2, h).unwrap();
+        let n = 48000;
+        let mut dry: Vec<f32> = (0..n * 2)
+            .map(|i| ((i / 2) as f32 * std::f32::consts::TAU * 70. / 48000.).sin() * 0.05)
+            .collect();
+        let mut a = dry.clone();
+        let mut b: Vec<f32> = dry.iter().map(|v| v * h).collect();
+        plain.process(&mut a, 2, true);
+        quiet.process(&mut b, 2, true);
+        let rms = |v: &[f32], s: f64| {
+            let sum: f64 = v[24000..].iter().map(|q| (*q as f64 * s).powi(2)).sum();
+            (sum / 24000.).sqrt()
+        };
+        let (ra, rb) = (rms(&a, 1.), rms(&b, 1. / h as f64));
+        assert!(ra > 0.);
+        assert!(((ra - rb) / ra).abs() < 0.01, "low band differs: {ra} vs {rb}");
+        dry.clear();
+        configure(false, 20., 110., 150.);
     }
+
     #[test]
     fn plan_matches_phone_and_pad_reference() {
         for (q, n) in [(110., 150.), (80., 105.)] {
@@ -183,7 +213,7 @@ mod tests {
 mod signal_tests {
     use super::*;
     #[test]
-    fn native_bass_retains_finite_headroom_and_adds_note_harmonics() {
+    fn native_bass_adds_note_harmonics_at_normal_level() {
         configure(true, 20., 110., 150.);
         let mut dsp = Bass::new(48000, 2, HEADROOM).unwrap();
         let mut data = vec![0.; 48000 * 2];
@@ -193,7 +223,8 @@ mod signal_tests {
             data[n * 2 + 1] = v;
         }
         dsp.process(&mut data, 2, true);
-        assert!(data.iter().all(|v| v.is_finite() && v.abs() < 0.01));
+        // 正常电平下：输出必须有限且不炸（3% 输入经低音合成后仍远低于满刻度）。
+        assert!(data.iter().all(|v| v.is_finite() && v.abs() < 0.5));
         let power = |hz: f64| {
             let (mut re, mut im) = (0., 0.);
             for n in 24000..48000 {

@@ -1,4 +1,4 @@
-//! Native shared AAudio session. No EQ or legacy effects precede the headroom stage.
+//! Native shared AAudio session at normal level: no attenuation, no DynamicsProcessing make-up.
 use crate::{
     PlayerError,
     analyser::push_samples,
@@ -83,8 +83,9 @@ pub fn open(shared: Arc<Shared>, tap: Producer<f32>) -> Result<(Output, Producer
     bass::SESSION.store(session, Ordering::Release);
     bass::DEVICE.store(0, Ordering::Relaxed);
     bass::ERROR.store(0, Ordering::Release);
-    bass::READY.store(0, Ordering::Release);
     bass::TOKEN.store(token, Ordering::Release);
+    // 流一开就算「就绪」：不再等任何效果器回补，ready 只表示输出通道活着。
+    bass::READY.store(token, Ordering::Release);
     Ok((Output { stream: Stream { raw, callback }, rate: 48000, channels: 2 }, producer))
 }
 unsafe extern "C" fn on_error(owner: *mut c_void, code: i32) {
@@ -115,8 +116,9 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         c.shared.set_state(PlayerState::Failed);
         return;
     }
-    let paired = c.session > 0;
-    if c.shared.state() != PlayerState::Playing || (paired && bass::READY.load(Ordering::Acquire) != c.token) {
+    // 加密余量契约已取消：这里直接按正常电平输出，不再依赖 DynamicsProcessing 补 +55 dB。
+    // 好处是任何旁路（系统录屏、投屏、蓝牙/车机、DP 挂不上的机型）拿到的都是正常音量。
+    if c.shared.state() != PlayerState::Playing {
         c.shared.starved.store(false, Ordering::Release);
         c.ramp = 0.;
         return;
@@ -129,16 +131,13 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     if let Ok(chunk) = c.consumer.read_chunk(available) {
         let (a, b) = chunk.as_slices();
-        let headroom = if paired { bass::HEADROOM } else { 1. };
-        let gain = headroom * bass::output_gain();
+        let gain = bass::output_gain();
         for (dst, src) in out[..available].iter_mut().zip(a.iter().chain(b)) {
             *dst = if src.is_finite() { *src * gain } else { 0. };
         }
         chunk.commit_all();
     }
-    if paired {
-        c.bass.process(&mut out[..available], 2, true);
-    }
+    c.bass.process(&mut out[..available], 2, true);
     let volume = c.shared.volume();
     let muted = bass::SYSTEM_MUTED.load(Ordering::Acquire);
     let mut mono = [0.; 256];
@@ -149,7 +148,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         let v = volume * c.ramp;
         frame[0] *= v;
         frame[1] *= v;
-        mono[len] = (frame[0] + frame[1]) * 0.5 / (if paired { bass::HEADROOM } else { 1. }) / bass::output_gain();
+        // 送分析器的信号要回到「未加 make-up gain」的尺度，频谱/电平才和以前一致。
+        mono[len] = (frame[0] + frame[1]) * 0.5 / (bass::HEADROOM * bass::output_gain());
         len += 1;
         if len == 256 {
             push_samples(&mut c.tap, &mono);

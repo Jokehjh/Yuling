@@ -257,8 +257,6 @@ androidComponents.onVariants { variant ->
 kotlin { jvmToolchain(javaVersion) }
 
 dependencies {
-    // SalamPlayer's existing DP vendor-compatibility helper, staged locally (no repository fetch).
-    implementation(files("libs/hiddenapibypass-6.1.aar"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

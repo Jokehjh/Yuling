@@ -7,12 +7,17 @@ import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
-import android.os.SystemClock
 import androidx.compose.runtime.*
 import top.izuna.yuling.bridge.FoliaBridge
 import kotlinx.coroutines.*
 
-/** Process lifetime owner, independent of settings windows and media notification lifecycle. */
+/**
+ * Process lifetime owner, independent of settings windows and media notification lifecycle.
+ *
+ * 音频链路现在是「正常电平直出」：Rust 侧 AAudio 按 1.0 倍率送 PCM（低音合成在这层做），
+ * 不再需要 DynamicsProcessing 把 −55 dB 的余量补回去。这样系统录屏、投屏、蓝牙/车机
+ * 以及不支持 DP 的机型拿到的都是正常音量，也去掉了「DP 没挂上就整条静音」的失败路径。
+ */
 internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val appearanceChanged: ()->Unit) {
     val settings=BassSettings(context)
     var status by mutableStateOf("等待播放")
@@ -21,7 +26,6 @@ internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val
         private set
     private val manager=context.getSystemService(AudioManager::class.java)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
-    @Volatile private var effect: HeadroomEffect?=null
     @Volatile private var lastMuted: Boolean?=null
     private fun syncSystemMute() {
         val streamVol=manager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -33,7 +37,7 @@ internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val
     }
     init {
         syncSystemMute()
-        // React immediately to hardware volume keys so muting to 0 never leaks through vendor +55 dB DP.
+        // React immediately to hardware volume keys so muting to 0 stops the note tail right away.
         runCatching {
             val receiver=object: BroadcastReceiver() {
                 override fun onReceive(ctx: Context?,intent: Intent?) { syncSystemMute() }
@@ -45,52 +49,38 @@ internal class AudioEffects(context: Context,private val bridge: FoliaBridge,val
             else context.registerReceiver(receiver,filter)
         }
         scope.launch {
-        var token=0L;var device=0;var nextAttempt=0L;var attempts=0;var lastVerify=0L
+        var token=0L;var device=0;var lastDevice=-1
         var previous: Triple<Boolean,Float,Pair<Float,Float>>?=null
         var previousGain=Float.NaN
         while(isActive) {
             try {
                 syncSystemMute()
                 val output=bridge.audioOutput()
-                if(output.token!=token) {
-                    bridge.setAudioHeadroomReady(token,false)
-                    val old=effect;effect=null;old?.close();token=output.token;attempts=0;nextAttempt=0L;device=output.device
+                if(output.token!=token){token=output.token;device=output.device;lastDevice=-1}
+                if(output.device!=device) device=output.device
+                if(device!=lastDevice) {
+                    lastDevice=device
+                    val devices=manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    // Use the actual AAudio output ID. Unknown routing never enables speaker bass.
+                    speaker=devices.firstOrNull {it.id==device}?.type==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 }
-                val now=SystemClock.uptimeMillis()
-                if(output.device!=device){device=output.device;lastVerify=0L;nextAttempt=0L;attempts=0;bridge.setAudioHeadroomReady(token,false)}
-                val devices=manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                // Use the actual AAudio output ID. Unknown routing never enables speaker bass.
-                val route=devices.firstOrNull {it.id==output.device}
-                speaker=route?.type==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 val volume=manager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()/manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val gainDb=settings.value.gainDb
                 if(gainDb!=previousGain){bridge.setOutputGain(gainDb);previousGain=gainDb}
-                val knobs=Triple(settings.value.enabled&&speaker&&Build.VERSION.SDK_INT>=28,settings.strength(volume),settings.cutoffs())
+                // 低音合成只加在扬声器上（外接耳机/车机保持原样），与旧版行为一致。
+                val bassOn=settings.value.enabled&&speaker&&Build.VERSION.SDK_INT>=28
+                val strength=settings.strength(volume)
+                val cutoffs=settings.cutoffs()
+                val knobs=Triple(bassOn,strength,cutoffs)
                 if(knobs!=previous){bridge.setBassProcessing(knobs.first,knobs.second,knobs.third.first,knobs.third.second);previous=knobs}
-                when {
-                    token==0L -> status="等待播放"
-                    output.error!=0 -> {bridge.setAudioHeadroomReady(token,false);status="音频输出中断（${output.error}）"}
-                    Build.VERSION.SDK_INT<28 || output.session<=0 -> status="当前系统不支持 DynamicsProcessing，使用原始输出"
-                    else -> {
-                        if(effect==null&&now>=nextAttempt) {
-                            try {
-                                val created=HeadroomEffect.open(output.session);effect=created
-                                created.effect.setControlStatusListener { _,control -> if(!control&&effect===created) bridge.setAudioHeadroomReady(token,false) }
-                                created.effect.setEnableStatusListener { _,enabled -> if(!enabled&&effect===created) bridge.setAudioHeadroomReady(token,false) }
-                                lastVerify=0L;attempts=0
-                            } catch(error: Exception) {
-                                attempts++;nextAttempt=now+(250L shl attempts.coerceAtMost(4));status=error.message?:"回补初始化失败"
-                            }
-                        }
-                        val owned=effect
-                        if(owned!=null&&(lastVerify==0L||now-lastVerify>=500L||!output.ready)) {
-                            if(owned.verify()){bridge.setAudioHeadroomReady(token,true);status=if(speaker) "PCM −55 dB → 低频增压 → DP +55 dB" else "PCM −55 dB → DP +55 dB · 外接设备不启用低频增压"}
-                            else{bridge.setAudioHeadroomReady(token,false);effect=null;owned.close();nextAttempt=now+500;status="正在重新绑定音频回补"}
-                            lastVerify=now
-                        }
-                    }
+                status=when {
+                    token==0L -> "等待播放"
+                    output.error!=0 -> "音频输出中断（${output.error}）"
+                    bassOn -> "正常电平输出 · 低音增强 ${strength.toInt()}"
+                    speaker -> "正常电平输出 · 扬声器"
+                    else -> "正常电平输出 · 外接设备"
                 }
-            } catch(error: Exception){status=error.message?:"音频线路异常";bridge.setAudioHeadroomReady(token,false)}
+            } catch(error: Exception){status=error.message?:"音频线路异常"}
             delay(100)
         }
     }}

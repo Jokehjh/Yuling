@@ -52,8 +52,14 @@ let values = { ...DEFAULTS };
 let options = optionsOf(values).options;
 let transparent = false;
 let playing = false;
-let anchorPos = 0;
-let anchorAt = performance.now();
+// 平滑时钟（P 控制）：每帧算「音乐实际在哪」和「画面画到哪」的差，
+// 把差折算成 0.85~1.15 倍的速度柔性追上去；暂停时把速度收到 0 并停在真实位置。
+// 这样暂停/恢复都只是同一套控制律的连续变化，不会再出现「卡一下」那种硬跳。
+let clockPos = 0;          // 画到哪
+let clockAt = performance.now();
+let clockRate = 1;         // 当前相对速度（诊断用）
+let hostPos = 0;           // 宿主最后一次报的位置
+let hostAt = performance.now();
 let active = false;
 let scale = 1;
 let drawn = 0;
@@ -68,7 +74,34 @@ let forcePaint = true;
 let lastWidth = 0;
 let lastHeight = 0;
 
-const nowMs = () => anchorPos + (playing ? performance.now() - anchorAt : 0);
+const nowMs = () => clockPos;
+
+/** 把时钟推进到 now；dt 夹在 64ms 内，后台回来/掉帧不会一次跳一大段。 */
+/** 音乐此刻应该在的位置：播放时从宿主最后一次报告的位置按墙钟推进，暂停时就停在那。 */
+function clockTarget(now) {
+  return playing ? hostPos + Math.max(0, now - hostAt) : hostPos;
+}
+
+function advance(now) {
+  // 掉帧时按真实经过的时间推进（上限 500ms 只防「从后台回来」那种异常值）：
+  // 夹到 64ms 会让低帧率设备的画面越跑越落后，反而更不踩点。
+  const dt = Math.min(500, Math.max(0, now - clockAt));
+  clockAt = now;
+  if (dt <= 0) return clockPos;
+  const err = clockTarget(now) - clockPos;
+  let rate;
+  if (!playing) {
+    // 暂停：8ms 内直接冻住；超前的部分允许极缓地往回挪（0.2 秒走完 40ms，看不出是倒退）。
+    if (Math.abs(err) <= 8) rate = 0;
+    else rate = err > 0 ? Math.min(1.3, 1 + err / 200) : Math.max(-0.6, err / 200);
+  } else {
+    // 播放：10ms 内等速，别让每帧抖动变成画面抖；超出就线性加点速/减点速，最多 ±15%。
+    rate = Math.abs(err) <= 10 ? 1 : Math.min(1.15, Math.max(0.85, 1 + err / 250));
+  }
+  clockRate = rate;
+  clockPos += dt * rate;
+  return clockPos;
+}
 
 function paintBackground() {
   const color = transparent ? 'transparent' : '#0d0a18';
@@ -101,7 +134,7 @@ function resize() {
 function paintStatic() {
   if (!engine || !song || engineFailed) return;
   try {
-    const ms = held ? holdMs : nowMs();
+    const ms = held ? holdMs : clockPos;
     engine.draw(song, ms, options, energy(), false, null);
     lastDrawnMs = ms;
     forcePaint = false;
@@ -167,10 +200,11 @@ function warmUp() {
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || document.hidden || !song || !engine || engineFailed) return;
+  advance(now);
   sampleEnergy(now);
   // 和原版一致：每个 vsync 都画一帧，只有「同一毫秒且没有强制重绘」才跳过。
-  // 播放时时间一直在走，所以就是屏幕满帧（90/120Hz 也吃满）；暂停/冻结时自然停在 0 帧。
-  const ms = held ? holdMs : nowMs();
+  // 播放时 time 一直在走，所以就是屏幕满帧（90/120Hz 也吃满）；暂停/冻结时自然停在 0 帧。
+  const ms = held ? holdMs : clockPos;
   if (!forcePaint && ms === lastDrawnMs) return;
   forcePaint = false;
   lastDrawnMs = ms;
@@ -197,6 +231,8 @@ function frame(now) {
 let energyAt = 0;
 let energyValue = 0;
 function sampleEnergy(now) {
+  // 暂停时把时间基准跟着走、能量保持不动：否则一按播放就从 0 猛地弹到满值，也是「卡一下」。
+  if (!playing) { energyAt = now; return energyValue; }
   const fresh = audio.live && now - audio.at < 500;
   const power = fresh ? clamp(audio.power, 0, 1) : 0;
   const dt = energyAt ? Math.min(250, Math.max(0, now - energyAt)) : 0;
@@ -310,8 +346,11 @@ function setSong(data) {
   song = next;
   forcePaint = true;
   lastDrawnMs = -1;
-  anchorPos = Math.max(0, Number(data.pos) || 0);
-  anchorAt = performance.now();
+  clockPos = Math.max(0, Number(data.pos) || 0);
+  clockAt = performance.now();
+  clockRate = 1;
+  hostPos = clockPos;
+  hostAt = clockAt;
   startEngine();
   // 立刻画一帧：从「冻住的上一帧」直接跳到新歌，不用等下一次 rAF 节流。
   paintStatic();
@@ -356,35 +395,20 @@ window.CandyHost = {
     switch (data.k) {
       case 'song': setSong(data); break;
       case 'clock': {
-        // 暂停/恢复要「接得上」：位置一律单调，小回退当抖动丢掉，只有明确 seek 才跳。
-        const nextPos = Math.max(0, Number(data.pos) || 0);
-        const nextPlaying = !!data.playing;
-        const cur = nowMs();
+        // 宿主报的是「按快照时长补正过的真实位置」。这里只认目标，
+        // 追不追、追多快交给 advance() 的每帧控制律，所以暂停时不会再被多推一截。
+        const host = Math.max(0, Number(data.pos) || 0);
         const wasPlaying = playing;
-        let target = nextPos;
-        if (nextPlaying && wasPlaying) {
-          // 平时按墙钟往下推；宿主报来的真实位置一旦和推出来的差得远（缓冲、seek、掉帧），
-          // 就认宿主的位置，否则词会一路跑在音乐前面，越听越不踩点。
-          target = Math.abs(nextPos - cur) > 220 ? nextPos : Math.max(cur, nextPos);
-        } else if (nextPlaying && !wasPlaying) {
-          // 恢复：从冻住的那一帧继续，别退回推送里的旧位置
-          target = Math.max(nextPos, cur);
-          audio.resumeAt = performance.now();
+        playing = !!data.playing;
+        hostPos = host;
+        hostAt = performance.now();
+        if (!!data.seek || Math.abs(clockTarget(hostAt) - clockPos) > 500) {
+          // 拖动进度条/切段这类真正的跳转才硬切。
+          clockPos = clockTarget(hostAt);
+        } else if (wasPlaying && !playing) {
           forcePaint = true;
           lastDrawnMs = -1;
-        } else if (!nextPlaying) {
-          // 暂停：停在画面已经走到的地方，最多接受 400ms 的前推
-          target = Math.max(cur, Math.min(nextPos, cur + 400));
-          // 只有「从播放转暂停」这一下要补帧；暂停中每 120ms 一条时钟推送不必重画，
-          // 否则暂停时还在按 8fps 空转，白费电。尺寸变化另有 resize 负责补帧。
-          if (wasPlaying) {
-            forcePaint = true;
-            lastDrawnMs = -1;
-          }
         }
-        playing = nextPlaying;
-        anchorPos = target;
-        anchorAt = performance.now();
         break;
       }
       case 'resize':
@@ -401,11 +425,13 @@ window.CandyHost = {
         break;
       case 'active':
         active = !!data.on;
-        if (!active) { anchorPos = nowMs(); anchorAt = performance.now(); }
+        if (!active) { advance(performance.now()); hostPos = clockPos; hostAt = performance.now(); }
         else {
-          // 回前台时锚点必须重置：否则第一帧会用「后台待了多久」的 elapsed 直接跳到后面，
-          // 等 Kotlin 的 clock 再把它拉回来，就是那一下明显的抖动。
-          anchorAt = performance.now();
+          // 回前台时把时间基准和目标一起对齐到当前画面：
+          // 否则第一帧会用「后台待了多久」的 elapsed 直接跳到后面，等宿主 clock 再拉回来就是那一下抖动。
+          clockAt = performance.now();
+          hostPos = clockPos;
+          hostAt = clockAt;
           forcePaint = true; lastDrawnMs = -1;
           resize();
         }
@@ -415,6 +441,8 @@ window.CandyHost = {
   },
   // 页面与资源就绪时由 Kotlin 主动调用一次，回复当前状态。
   ping() { tell('onPing', String(Boolean(engine))); },
+  // 只读诊断：本地探针用它核对时钟是否单调、是否还有硬跳。
+  debug() { return { pos: clockPos, rate: clockRate, playing, active, held, drawn, ms: lastDrawnMs }; },
 };
 
 // WebView 的布局晚于页面加载：首帧可能量到 0，尺寸一变就得重新 resize。

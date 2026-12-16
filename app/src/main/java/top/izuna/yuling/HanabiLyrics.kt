@@ -38,6 +38,7 @@ import top.izuna.yuling.bridge.PlaybackSnapshot
 import top.izuna.yuling.bridge.TransportState
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -88,6 +89,13 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     private var lastStatus = -1
     private var clockStampUptime = 0L
     private var clockPosition = 0L
+    // 上一次「播放器真的上报了新位置」的时刻：位置只在引擎快照里变，隔 250ms 才更新一次。
+    // 用「已知位置 + 距上次更新过了多久」补正，才是 unbiased 的真实位置；
+    // 旧写法 max(raw, projected) 只许前进、从不回退，暂停时多推的那一截会被永久保留，
+    // 越听越靠前，每次恢复都要跳一下 —— 就是那个「卡一下」。
+    private var clockRaw = -1L
+    private var clockRawAt = 0L
+    private var clockSent = -1L
     private var pingAttempts = 0
     private var renderedOnce = false
 
@@ -215,7 +223,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             songOwner = owner
             songJob?.cancel()
             pendingSong = null
-            clockStampUptime = 0L
+            clockStampUptime = 0L; clockRaw = -1L; clockRawAt = 0L; clockSent = -1L
             if (previous != null && owner != null && renderedOnce && pageReady) push(HOLD)
             if (owner == null) onStatus(2) else loadLines(owner, snapshot)
         }
@@ -296,20 +304,23 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         lastClockAt = now
         val raw = (snapshot.positionSeconds * 1000.0).takeIf { it.isFinite() }?.roundToLong() ?: 0L
         val playing = snapshot.state == TransportState.PLAYING
-        val projected = if (playing && clockStampUptime != 0L) clockPosition + (now - clockStampUptime) else raw
-        val forward = raw - projected
-        val jumped = playing && clockStampUptime != 0L && (forward > SEEK_DRIFT_MS || forward < -SEEK_BACK_MS)
-        val position = when {
-            jumped -> raw
-            playing -> max(raw, projected)
-            else -> raw
+        if (raw != clockRaw) {
+            clockRaw = raw
+            clockRawAt = now
         }
+        // 位置每 250ms 才刷新一次，这里补上「距上次刷新过了多久」，得到当前真实位置。
+        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 260L) else 0L
+        val position = (raw + age).coerceAtLeast(0L)
+        // 真正的跳转（拖动进度条、切段）才让画面硬切，普通抖动交给页面自己的平滑时钟吸收。
+        val seek = clockSent >= 0 && abs(position - clockSent) > SEEK_DRIFT_MS
         clockStampUptime = now
         clockPosition = position
+        clockSent = position
         val payload = JSONObject().apply {
             put("k", "clock")
-            put("pos", position.coerceAtLeast(0L))
+            put("pos", position)
             put("playing", playing)
+            if (seek) put("seek", true)
         }.toString()
         lastClockPayload = payload
         push(payload)
