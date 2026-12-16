@@ -63,11 +63,10 @@ let holdMs = 0;
 let holdEnergy = 0.2;
 let warmed = false;
 let raf = 0;
-let lastDrawAt = 0;
+let lastDrawnMs = -1;
+let forcePaint = true;
 let lastWidth = 0;
 let lastHeight = 0;
-const FPS_CAP = 60;
-const IDLE_FPS = 24;
 
 const nowMs = () => anchorPos + (playing ? performance.now() - anchorAt : 0);
 
@@ -149,13 +148,14 @@ function warmUp() {
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || document.hidden || !song || !engine || engineFailed) return;
-  // 暂停或等新歌歌词时只留环境漂浮，不必按满帧重绘。
-  const cap = (!held && playing) ? FPS_CAP : IDLE_FPS;
-  if (now - lastDrawAt < 1000 / cap - 0.6) return;
-  lastDrawAt = now;
+  // 和原版一致：每个 vsync 都画一帧，只有「同一毫秒且没有强制重绘」才跳过。
+  // 播放时时间一直在走，所以就是屏幕满帧（90/120Hz 也吃满）；暂停/冻结时自然停在 0 帧。
+  const ms = held ? holdMs : nowMs();
+  if (!forcePaint && ms === lastDrawnMs) return;
+  forcePaint = false;
+  lastDrawnMs = ms;
   try {
-    // held 时连呼吸节律一起冻住，等新歌词的这段时间画面完全静止。
-    engine.draw(song, held ? holdMs : nowMs(), options, held ? holdEnergy : energy(), false, null);
+    engine.draw(song, ms, options, held ? holdEnergy : energy(), false, null);
   } catch (error) { fail(error); return; }
   drawn += 1;
   if (!readyReported && drawn >= 2) {
@@ -219,7 +219,8 @@ function setSong(data) {
   }
   if (song && song.trackKey !== next.trackKey) show('');
   song = next;
-  lastDrawAt = 0;
+  forcePaint = true;
+  lastDrawnMs = -1;
   anchorPos = Math.max(0, Number(data.pos) || 0);
   anchorAt = performance.now();
   startEngine();
@@ -228,7 +229,8 @@ function setSong(data) {
     try {
       engine.draw(song, anchorPos, options, energy(), false, null);
       drawn += 1;
-      lastDrawAt = performance.now();
+      lastDrawnMs = anchorPos;
+      forcePaint = false;
     } catch (_) { /* 下一帧会再试一次 */ }
   }
 }
@@ -252,6 +254,7 @@ function setOptions(data) {
   }
   values.transparentBackground = transparent;
   options = optionsOf(values).options;
+  forcePaint = true;
 }
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -308,7 +311,7 @@ window.addEventListener('unhandledrejection', (event) => {
 // 页面被隐藏时不要自己把 active 关掉：宿主那边的 active 只说「这块画布该不该画」，
 // 这里只负责回来时重新校一次尺寸、并让下一帧立刻画出来。
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { lastDrawAt = 0; resize(); }
+  if (!document.hidden) { forcePaint = true; resize(); }
 });
 </script>
 </body>

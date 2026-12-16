@@ -49,7 +49,7 @@ internal data class CandyOptions(
     val spring: Float = 1f,
     val beat: Float = 1f,
     val transparent: Boolean = false,
-    val renderScale: Float = 0.85f,
+    val renderScale: Float = 1f,
 )
 
 /**
@@ -355,7 +355,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         push(payload)
     }
 
-    private data class Atom(val text: String, val a: Long, val b: Long)
+    private data class Word(val text: String, val a: Long, val b: Long)
 
     private fun songJson(
         owner: ArtworkOwner,
@@ -366,34 +366,32 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val payload = JSONArray()
         for (line in lines) {
             if (line.text.isBlank()) continue
-            val atoms = atomsOf(line)
-            if (atoms.isEmpty()) continue
-            // 唱得快的句子才需要动结构：切段 + 合卡。正常语速保持逐字包糖不动。
-            val span = (atoms.last().b - atoms.first().a).coerceAtLeast(1L)
-            val dense = span.toDouble() / atoms.size < MIN_ATOM_MS ||
-                atoms.sumOf { widthOf(it.text) } > LINE_WIDE_WIDTH
-            var first = true
-            for (part in if (dense) splitLine(atoms) else listOf(atoms)) {
-                if (part.isEmpty()) continue
-                for (card in mergeCards(part)) {
-                    val text = card.joinToString("") { it.text }
-                    val startMs = card.first().a
-                    val endMs = max(startMs + 200L, card.last().b)
-                    payload.put(JSONObject().apply {
-                        put("t", startMs.coerceAtLeast(0L))
-                        put("e", endMs)
-                        put("s", text)
-                        if (first) line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
-                        put("w", JSONArray().apply {
+            val words = wordsOf(line)
+            if (words.isEmpty()) continue
+            // 原版就是「一句一行、词交给引擎」，拆句/入场/镜头全归引擎编排。
+            // 只有一句宽过一屏（引擎的自动拆句赌不中时会丢半句）才在这里按原版的做法拆成多段摆。
+            val rows = splitRows(words)
+            for ((index, row) in rows.withIndex()) {
+                val text = row.joinToString("") { it.text }
+                val start = row.first().a.coerceAtLeast(0L)
+                val end = max(start + 20L, row.last().b)
+                payload.put(JSONObject().apply {
+                    put("t", start)
+                    put("e", end)
+                    put("s", text)
+                    if (index == rows.lastIndex) {
+                        line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
+                    }
+                    put("w", JSONArray().apply {
+                        for (word in row) {
                             put(JSONObject().apply {
-                                put("s", text)
-                                put("a", startMs.coerceAtLeast(0L))
-                                put("b", endMs)
+                                put("s", word.text)
+                                put("a", word.a.coerceAtLeast(0L))
+                                put("b", max(word.a + 60L, word.b))
                             })
-                        })
+                        }
                     })
-                    first = false
-                }
+                })
             }
         }
         if (payload.length() == 0) return null
@@ -409,14 +407,13 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         }.toString()
     }
 
-    /** 逐字时间来自歌词；没有词级时间就整句当一个原子，交给后面的切段与合卡。 */
-    private fun atomsOf(line: MonetTickerLine): List<Atom> {
-        val text = line.text
-        val codePoints = text.codePoints().toArray()
-        if (codePoints.isEmpty()) return emptyList()
+    /** 逐词时间来自歌词；没有词级时间就按字数均分，保证逐字飞入不丢。 */
+    private fun wordsOf(line: MonetTickerLine): List<Word> {
+        val words = ArrayList<Word>()
+        val codePoints = line.text.codePoints().toArray()
+        if (codePoints.isEmpty()) return words
         val startMs = line.startMs
         val endMs = max(startMs + 300L, line.endMs)
-        val atoms = ArrayList<Atom>(codePoints.size)
         var cursor = 0
         for (index in line.wordTimes.indices) {
             val wordEnd = line.wordEnds.getOrNull(index) ?: continue
@@ -429,73 +426,42 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (word.isBlank()) continue
             val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
             val next = line.wordTimes.getOrNull(index + 1) ?: endMs
-            atoms += Atom(word, wordStart, max(wordStart + 60L, next.coerceAtMost(endMs)))
+            words += Word(word, wordStart, max(wordStart + 60L, next.coerceAtMost(endMs)))
         }
-        if (atoms.isEmpty()) {
-            // 没有逐字时间：按字数均分，仍然保留句内节奏。
+        if (words.isEmpty()) {
             val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)
             var at = startMs
             for (point in codePoints) {
-                atoms += Atom(String(Character.toChars(point)), at, at + step)
+                words += Word(String(Character.toChars(point)), at, at + step)
                 at += step
             }
         }
-        return atoms
+        return words
     }
 
     /**
-     * 一句话的字数超过一屏就会被挤出画面（这就是"字写不完整"）：先按标点和宽度切段。
+     * 一句宽过一屏才会被拆：按原版「长句拆两段摆」的做法均分（最多三段），
+     * 尽量落在标点后面，拆完仍是逐字入场，不合并成整块糖卡。
      */
-    private fun splitLine(atoms: List<Atom>): List<List<Atom>> {
-        val parts = ArrayList<List<Atom>>()
-        var current = ArrayList<Atom>()
-        var width = 0.0
-        for (atom in atoms) {
-            val next = widthOf(atom.text)
-            if (current.isNotEmpty() && width + next > LINE_MAX_WIDTH) {
-                parts += current
-                current = ArrayList()
-                width = 0.0
-            }
-            current += atom
-            width += next
-            if (atom.text.any { it in LINE_BREAKS } && width >= LINE_SOFT_WIDTH) {
-                parts += current
-                current = ArrayList()
-                width = 0.0
-            }
-        }
-        if (current.isNotEmpty()) parts += current
-        return parts
-    }
-
-    /**
-     * 引擎的镜头大约 0.7 秒换一张糖卡；字进来太快时逐字一张卡就永远写不完，
-     * 所以按这个节奏把字并成一张卡（最多 6 个字），保证整句都完整出现。
-     */
-    private fun mergeCards(atoms: List<Atom>): List<List<Atom>> {
-        if (atoms.isEmpty()) return emptyList()
-        val span = (atoms.last().b - atoms.first().a).coerceAtLeast(1L)
-        // 正常节奏下逐字一张卡就好看，也来得及写完。
-        if (span.toDouble() / atoms.size >= MIN_ATOM_MS) return atoms.map { listOf(it) }
-        val target = ceil(span.toDouble() / CARD_TARGET_MS).toInt().coerceIn(1, atoms.size)
-        val per = ceil(atoms.size.toDouble() / target).toInt().coerceAtLeast(1)
-        val cards = ArrayList<List<Atom>>()
+    private fun splitRows(words: List<Word>): List<List<Word>> {
+        val total = words.sumOf { widthOf(it.text) }
+        if (total <= LINE_ROW_WIDTH || words.size <= 4) return listOf(words)
+        val target = ceil(total / (LINE_ROW_WIDTH - 4.0)).toInt().coerceIn(2, 3)
+        val per = ceil(words.size.toDouble() / target).toInt().coerceAtLeast(2)
+        val rows = ArrayList<List<Word>>()
         var index = 0
-        while (index < atoms.size) {
-            val card = ArrayList<Atom>()
-            var width = 0.0
-            while (index < atoms.size && card.size < per && card.size < CARD_MAX_CHARS) {
-                val atom = atoms[index]
-                if (card.isNotEmpty() && width + widthOf(atom.text) > CARD_MAX_WIDTH) break
-                card += atom
-                width += widthOf(atom.text)
-                index++
+        while (index < words.size) {
+            var end = minOf(words.size, index + per)
+            if (end < words.size) {
+                // 标点收尾更好看：在 per-2..per+2 的范围里找最近的句读。
+                for (probe in end - 2..minOf(words.size - 1, end + 2)) {
+                    if (probe > index && words[probe - 1].text.any { it in LINE_BREAKS }) { end = probe; break }
+                }
             }
-            if (card.isEmpty()) { card += atoms[index]; index++ }
-            cards += card
+            rows += words.subList(index, end)
+            index = end
         }
-        return cards
+        return rows
     }
 
     private fun widthOf(text: String): Double {
@@ -538,13 +504,8 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         // 后退跳转要认，但不能把抓帧抖动当跳转：600ms 以内一律当作时延。
         const val SEEK_BACK_MS = 600L
         const val SOFT_WAIT_MS = 1_600L
-        const val MIN_ATOM_MS = 280.0
-        const val LINE_WIDE_WIDTH = 16.0
-        const val CARD_TARGET_MS = 700.0
-        const val CARD_MAX_CHARS = 6
-        const val CARD_MAX_WIDTH = 6.0
-        const val LINE_MAX_WIDTH = 11.0
-        const val LINE_SOFT_WIDTH = 4.0
+        // 一句宽过一屏才有拆的必要，正常一句原样交给引擎。
+        const val LINE_ROW_WIDTH = 14.0
         const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
         const val COLD_WAIT_MS = 4_500L
         val LYRIC_CACHE = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {

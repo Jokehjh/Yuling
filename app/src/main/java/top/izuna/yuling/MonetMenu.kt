@@ -405,8 +405,8 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                                 settings.updateCandy(candy.copy(transparent = it))
                             }
                             LyricsDivider()
-                            LyricsSegmentedRow("渲染精度", "省电", "清晰", candy.renderScale > 0.8f) {
-                                settings.updateCandy(candy.copy(renderScale = if (it) 0.95f else 0.7f))
+                            LyricsSegmentedRow("渲染精度", "省电", "清晰", candy.renderScale >= 0.9f) {
+                                settings.updateCandy(candy.copy(renderScale = if (it) 1f else 0.8f))
                             }
                         }
                         LyricsFooterActions(
