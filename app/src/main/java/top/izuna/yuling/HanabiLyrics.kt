@@ -394,7 +394,8 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             if (words.length() == 0) continue
             payload.put(JSONObject().apply {
                 put("t", line.startMs.coerceAtLeast(0L))
-                put("e", max(line.startMs + 20L, line.endMs))
+                // 行尾取解析器给的时长：只用「最后一个词结束」，没有词级时间的长句会被压扁、唱不完。
+                put("e", max(line.startMs + 20L, max(line.endMs, line.lineEndMs)))
                 put("s", line.text)
                 line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
                 put("w", words)
@@ -417,14 +418,13 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         val codePoints = line.text.codePoints().toArray()
         if (codePoints.isEmpty()) return out
         val startMs = line.startMs
-        val endMs = max(startMs + 300L, line.endMs)
+        val endMs = max(startMs + 300L, max(line.endMs, line.lineEndMs))
+        val spans = ArrayList<TimedWord>()
         var cursor = 0
-        var lastA = startMs
         for (index in line.wordTimes.indices) {
             val raw = line.wordEnds.getOrNull(index) ?: continue
             // 快歌 / 词级时间戳重复时 wordEnds 会出现「不递增」甚至越界，
             // 老逻辑直接 continue → 整词字符被吞掉，看起来就是「字没写完」。
-            // 这里保证每个词至少前进 1 个字符，并且绝不越过行尾。
             val wordEnd = max(raw, cursor + 1).coerceAtMost(codePoints.size)
             if (wordEnd <= cursor) continue
             val word = String(codePoints, cursor, wordEnd - cursor)
@@ -432,33 +432,28 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             if (word.isBlank()) continue
             val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
             val next = line.wordTimes.getOrNull(index + 1) ?: endMs
-            out.put(JSONObject().apply {
-                put("s", word)
-                put("a", wordStart)
-                put("b", max(wordStart + 60L, next.coerceAtMost(endMs)))
-            })
-            lastA = wordStart
+            spans += TimedWord(word, wordStart, next.coerceIn(wordStart, endMs))
         }
         // 兜底：词级时间只覆盖了前半句时，把剩下的字符补成一个词，避免整句尾巴消失。
         if (cursor < codePoints.size) {
             val tail = String(codePoints, cursor, codePoints.size - cursor)
-            out.put(JSONObject().apply {
-                put("s", tail)
-                put("a", lastA.coerceAtMost(endMs))
-                put("b", endMs)
-            })
+            val tailStart = (spans.lastOrNull()?.b ?: startMs).coerceIn(startMs, endMs)
+            spans += TimedWord(tail, tailStart, endMs)
         }
-        if (out.length() == 0) {
-            val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)
+        if (spans.isEmpty()) {
+            val step = ((endMs - startMs) / codePoints.size).coerceAtLeast(1L)
             var at = startMs
             for (point in codePoints) {
-                out.put(JSONObject().apply {
-                    put("s", String(Character.toChars(point)))
-                    put("a", at)
-                    put("b", at + step)
-                })
+                spans += TimedWord(String(Character.toChars(point)), at, at + step)
                 at += step
             }
+        }
+        for (span in LyricTiming.normalize(spans, startMs, endMs)) {
+            out.put(JSONObject().apply {
+                put("s", span.text)
+                put("a", span.a)
+                put("b", span.b)
+            })
         }
         return out
     }

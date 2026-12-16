@@ -177,7 +177,10 @@ pub struct MonetTickerLine {
     pub text: String,
     pub translation: Option<String>,
     pub start_ms: i64,
+    /// 最后一个词的结束时刻：滚动歌词按它决定「这一句唱完了」。
     pub end_ms: i64,
+    /// 解析器给这一句的时长（一般到下一句开头）：WebView 样式靠它铺开没有词级时间的长句。
+    pub line_end_ms: i64,
     pub word_times: Vec<i64>,
     pub word_ends: Vec<i32>,
 }
@@ -204,11 +207,13 @@ fn ticker_line(line: &folia_core::Line) -> MonetTickerLine {
         times.push(ms(line.start));
         ends.push(line.text.chars().count() as i32);
     }
+    let word_end = line.words.last().map_or(line.end, |word| word.end);
     MonetTickerLine {
         text: line.text.clone(),
         translation: line.translation.clone(),
         start_ms: ms(line.start),
-        end_ms: ms(line.words.last().map_or(line.end, |word| word.end)),
+        end_ms: ms(word_end),
+        line_end_ms: ms(line.end.max(word_end)),
         word_times: times,
         word_ends: ends,
     }

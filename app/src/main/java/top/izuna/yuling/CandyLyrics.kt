@@ -451,7 +451,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             for ((index, row) in rows.withIndex()) {
                 val text = row.joinToString("") { it.text }
                 val start = row.first().a.coerceAtLeast(0L)
-                val end = max(start + 20L, row.last().b)
+                val end = max(start + 20L, if (index == rows.lastIndex) max(row.last().b, line.lineEndMs) else row.last().b)
                 payload.put(JSONObject().apply {
                     put("t", start)
                     put("e", end)
@@ -464,7 +464,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                             put(JSONObject().apply {
                                 put("s", word.text)
                                 put("a", word.a.coerceAtLeast(0L))
-                                put("b", max(word.a + 60L, word.b))
+                                put("b", max(word.a + 1L, word.b))
                             })
                         }
                     })
@@ -484,18 +484,20 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         }.toString()
     }
 
-    /** 逐词时间来自歌词；没有词级时间就按字数均分，保证逐字飞入不丢。 */
+    /**
+     * 逐词时间来自歌词；没有词级时间就按字数均分，保证逐字飞入不丢。
+     * 最后统一交给 [LyricTiming.normalize]：起点单调、终点不越行尾 —— 快歌不会把后半句推到下一句。
+     */
     private fun wordsOf(line: MonetTickerLine): List<Word> {
-        val words = ArrayList<Word>()
         val codePoints = line.text.codePoints().toArray()
-        if (codePoints.isEmpty()) return words
+        if (codePoints.isEmpty()) return emptyList()
         val startMs = line.startMs
-        val endMs = max(startMs + 300L, line.endMs)
+        val endMs = max(startMs + 300L, max(line.endMs, line.lineEndMs))
+        val spans = ArrayList<TimedWord>()
         var cursor = 0
         for (index in line.wordTimes.indices) {
             val raw = line.wordEnds.getOrNull(index) ?: continue
             // 快歌 / 词级时间戳重复时 wordEnds 会不递增甚至越界，老逻辑直接跳过 → 整词字符丢失。
-            // 保证每词至少吃掉 1 个字符、且不越过行尾。
             val wordEnd = max(raw, cursor + 1).coerceAtMost(codePoints.size)
             if (wordEnd <= cursor) continue
             val word = String(codePoints, cursor, wordEnd - cursor)
@@ -503,24 +505,24 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (word.isBlank()) continue
             val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
             val next = line.wordTimes.getOrNull(index + 1) ?: endMs
-            words += Word(word, wordStart, max(wordStart + 60L, next.coerceAtMost(endMs)))
+            spans += TimedWord(word, wordStart, next.coerceIn(wordStart, endMs))
         }
-        // 兜底：词级时间只覆盖前半句时，把剩余字符补成一个词。
-        // 起点要接在已有时刻后面（以前写回 line.startMs，引擎会以为这截词在句首就唱完了）。
+        // 兜底：词级时间只覆盖前半句时，把剩余字符补成一个词（起点接在已有时刻后面）。
         if (cursor < codePoints.size) {
             val tail = String(codePoints, cursor, codePoints.size - cursor)
-            val tailStart = (words.lastOrNull()?.b ?: startMs).coerceIn(startMs, endMs)
-            words += Word(tail, tailStart, max(tailStart, endMs))
+            val tailStart = (spans.lastOrNull()?.b ?: startMs).coerceIn(startMs, endMs)
+            spans += TimedWord(tail, tailStart, endMs)
         }
-        if (words.isEmpty()) {
-            val step = ((endMs - startMs) / codePoints.size.coerceAtLeast(1)).coerceAtLeast(60L)
+        if (spans.isEmpty()) {
+            // 完全没有词级时间：按字数均分，绝不超出行尾。
+            val step = ((endMs - startMs) / codePoints.size).coerceAtLeast(1L)
             var at = startMs
             for (point in codePoints) {
-                words += Word(String(Character.toChars(point)), at, at + step)
+                spans += TimedWord(String(Character.toChars(point)), at, at + step)
                 at += step
             }
         }
-        return words
+        return LyricTiming.normalize(spans, startMs, endMs).map { Word(it.text, it.a, it.b) }
     }
 
     /**
@@ -594,7 +596,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val SEEK_BACK_MS = 600L
         const val SOFT_WAIT_MS = 1_600L
         // 一句宽过一屏才有拆的必要，正常一句原样交给引擎。
-        const val LINE_ROW_WIDTH = 14.0
+        const val LINE_ROW_WIDTH = 22.0
         const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
         const val COLD_WAIT_MS = 4_500L
         val LYRIC_CACHE = object : LinkedHashMap<String, List<MonetTickerLine>>(8, 0.75f, true) {

@@ -277,11 +277,12 @@ function toEngineWords(words, lineStart, lineEnd) {
 function evenWords(text, start, end) {
   const chars = Array.from(text);
   const span = Math.max(120, end - start);
-  const step = Math.max(60, Math.round(span / Math.max(1, chars.length)));
+  // 不再给每个字强塞 60ms：长句/快歌会被推出行尾，看着就是「后半句没唱」。
+  const step = Math.max(1, Math.floor(span / Math.max(1, chars.length)));
   return chars.map((ch, index) => ({
     text: ch,
-    startMs: start + index * step,
-    endMs: start + index * step + step,
+    startMs: Math.min(start + index * step, end),
+    endMs: Math.min(end, start + index * step + step),
     spaceBefore: false,
   }));
 }
@@ -294,27 +295,35 @@ function toEngineSong(data) {
     const start = Number(line.t) || 0;
     const end = Math.max(start + 200, Number(line.e) || start + 2000);
     let words = toEngineWords(line.w, start, end);
-    // 时间轴保证单调：后一个词不早于前一个词结束，否则引擎的入场会被前一词压住，看着就不踩点。
+    // 时间轴只要求「起点单调不减」，不要求「不早于前一词结束」：
+    // 强求不重叠会给每个词保底 60ms，20 字的快歌就能把后半句顶到下一句里去（漏词的主因）。
     if (words.length) {
-      let prevEnd = Math.min(start, words[0].startMs);
+      let prevStart = start;
       for (const word of words) {
-        if (word.startMs < prevEnd) word.startMs = prevEnd;
-        if (word.endMs < word.startMs + 60) word.endMs = word.startMs + 60;
-        prevEnd = word.endMs;
+        word.startMs = Math.min(Math.max(word.startMs, prevStart), Math.max(prevStart, end - 1));
+        word.endMs = Math.min(Math.max(word.endMs, word.startMs + 1), Math.max(word.startMs + 1, end));
+        prevStart = word.startMs;
       }
     } else {
       words = evenWords(line.s.trim(), start, end);
     }
+    // 文字必须和词完全对齐：引擎会拿词的偏移去切 text，少一个空格整体就错位（分词不对）。
+    let text = words.map((word, index) => (index > 0 && word.spaceBefore ? ' ' : '') + word.text).join('');
+    if (!text.trim()) text = line.s;
     lines.push({
       timeMs: start,
       durationMs: end - start,
-      text: line.s,
+      text,
       translation: line.tr || null,
       words,
     });
   }
   if (!lines.length) return null;
   lines.sort((a, b) => a.timeMs - b.timeMs);
+  // 同一毫秒起头的两句会让镜头原地抽搐，错开 1ms 就顺了。
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i].timeMs <= lines[i - 1].timeMs) lines[i].timeMs = lines[i - 1].timeMs + 1;
+  }
   const duration = Number(data.dur) > 0 ? Number(data.dur) : lines[lines.length - 1].timeMs + 4000;
   return {
     trackKey: String(data.key || 'candy'),
@@ -443,6 +452,20 @@ window.CandyHost = {
   ping() { tell('onPing', String(Boolean(engine))); },
   // 只读诊断：本地探针用它核对时钟是否单调、是否还有硬跳。
   debug() { return { pos: clockPos, rate: clockRate, playing, active, held, drawn, ms: lastDrawnMs }; },
+  /** 自查：送给引擎的每一句是否「字全、词在行内、起点递增」。改数据口径后用它盯回归。 */
+  audit() {
+    if (!song) return { lines: 0, badCount: 0, bad: [] };
+    const bad = [];
+    for (let i = 0; i < song.lines.length; i += 1) {
+      const line = song.lines[i];
+      const joined = line.words.map((w, k) => (k > 0 && w.spaceBefore ? ' ' : '') + w.text).join('');
+      if (!line.words.length) bad.push([i, 'no-words']);
+      else if (joined.replace(/\s+/g, '') !== line.text.replace(/\s+/g, '')) bad.push([i, 'text', joined, line.text]);
+      if (line.words.some((w) => w.startMs < line.timeMs || w.endMs > line.timeMs + line.durationMs + 1)) bad.push([i, 'range']);
+      if (i > 0 && line.timeMs <= song.lines[i - 1].timeMs) bad.push([i, 'order']);
+    }
+    return { lines: song.lines.length, badCount: bad.length, bad: bad.slice(0, 6) };
+  },
 };
 
 // WebView 的布局晚于页面加载：首帧可能量到 0，尺寸一变就得重新 resize。
