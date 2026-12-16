@@ -69,11 +69,12 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val isNebbia = settings.style == "nebbia"
     val isCandy = settings.style == "candy"
     val isHanabi = settings.style == "hanabi"
+    val isJinglang = settings.style == "jinglang"
     // 糖果派对的画布是常驻的：换歌时别把「加载中」整屏糊回去，等引擎自己报状态。
     var status by remember(if (isCandy) Unit else source) { mutableIntStateOf(0) }
     val viewport = LocalLyricsViewport.current
     // 卡片里的歌词仍是原生渲染：一页一个 WebView 就够了，小卡片不值得再起一个。
-    val candyStage = (isCandy || isHanabi) && selected
+    val candyStage = (isCandy || isHanabi || isJinglang) && selected
     val effectiveDark = isNebbia || (dark && !candyStage)
     val ground = when {
         candyStage -> Color(0xFF0D0A18)
@@ -143,7 +144,21 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
         // The candy scene is a WebView, which cannot be recorded into the frost layer, so its
         // glass panels fall back to the tinted surface instead of blurring a blank source.
         Box(if (candyStage) Modifier.fillMaxSize() else Modifier.fillMaxSize().frostSource(frost)) {
-            if (isHanabi && candyStage) {
+            if (isJinglang && candyStage) {
+                JinglangLyrics(
+                    bridge = bridge,
+                    playback = playback,
+                    options = JinglangOptions(),
+                    active = rendering && source != null,
+                    modifier = Modifier.fillMaxSize(),
+                    onStatus = { result ->
+                        if (result == 1) failure = null
+                        status = result
+                        onStatus(result)
+                    },
+                    onFailure = { message -> failure = message },
+                )
+            } else if (isHanabi && candyStage) {
                 HanabiLyrics(
                     bridge = bridge,
                     playback = playback,
