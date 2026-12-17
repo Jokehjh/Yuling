@@ -470,7 +470,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         positionMs: Long,
     ): String? {
         val payload = JSONArray()
-        for (line in lines) {
+        for ((lineIndex, line) in lines.withIndex()) {
             if (line.text.isBlank()) continue
             val words = wordsOf(line)
             if (words.isEmpty()) continue
@@ -478,9 +478,15 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             // 只有一句宽过一屏（引擎的自动拆句赌不中时会丢半句）才在这里按原版的做法拆成多段摆。
             val rows = splitRows(words)
             for ((index, row) in rows.withIndex()) {
-                val text = row.joinToString("") { it.text }
+                // 文字用原版口径：整句原文（line.text）。之前用 words 拼出来的字符串，
+                // 只要有一个词没落进 cover 的区间，拼出来的句子就少字 —— 那就是漏字。
+                // words 只负责时间，引擎会自己把词对齐到 text 上（找不到就按均分兜底）。
+                val text = if (rows.size == 1) line.text.trim() else row.joinToString("") { it.text }
                 val start = row.first().a.coerceAtLeast(0L)
-                val end = max(start + 20L, if (index == rows.lastIndex) max(row.last().b, line.lineEndMs) else row.last().b)
+                // 原版的 endTime 就是「下一句开口」；这里照同口径：延到下一行起点，但不越过它。
+                val nextStart = lines.getOrNull(lineIndex + 1)?.startMs ?: Long.MAX_VALUE
+                val rawEnd = if (index == rows.lastIndex) max(row.last().b, line.lineEndMs) else row.last().b
+                val end = max(start + 20L, minOf(rawEnd, nextStart - 1L).coerceAtLeast(start + 20L))
                 payload.put(JSONObject().apply {
                     put("t", start)
                     put("e", end)

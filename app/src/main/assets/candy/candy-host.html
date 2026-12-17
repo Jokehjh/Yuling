@@ -74,6 +74,10 @@ let forcePaint = true;
 let lastWidth = 0;
 let lastHeight = 0;
 
+// 画面提前量：原版的歌词时钟是 Folia 的 lyricTime，本身就带一点前瞻；
+// 我们直接吃音频位置，字总是比声音晚半拍。固定前移 140ms（不随时间抖动），字就落在声音上。
+const LEAD_MS = 140;
+
 const nowMs = () => clockPos;
 
 /** 把时钟推进到 now；dt 夹在 64ms 内，后台回来/掉帧不会一次跳一大段。 */
@@ -139,7 +143,7 @@ function paintStatic() {
   if (!engine || !song || engineFailed) return;
   try {
     const ms = held ? holdMs : clockPos;
-    engine.draw(song, ms, options, energy(), false, null);
+    engine.draw(song, ms + LEAD_MS, options, energy(), false, null);
     lastDrawnMs = ms;
     forcePaint = false;
     drawn += 1;
@@ -231,7 +235,7 @@ function frame(now) {
   forcePaint = false;
   lastDrawnMs = ms;
   try {
-    engine.draw(song, ms, options, energy(), false, null);
+    engine.draw(song, ms + LEAD_MS, options, energy(), false, null);
   } catch (error) { fail(error); return; }
   drawn += 1;
   if (!readyReported && drawn >= 2) {
@@ -352,19 +356,10 @@ function toEngineSong(data) {
     let words = toEngineWords(line.w, start, end);
     // 时间轴只要求「起点单调不减」，不要求「不早于前一词结束」：
     // 强求不重叠会给每个词保底 60ms，20 字的快歌就能把后半句顶到下一句里去（漏词的主因）。
-    if (words.length) {
-      let prevStart = start;
-      for (const word of words) {
-        word.startMs = Math.min(Math.max(word.startMs, prevStart), Math.max(prevStart, end - 1));
-        word.endMs = Math.min(Math.max(word.endMs, word.startMs + 1), Math.max(word.startMs + 1, end));
-        prevStart = word.startMs;
-      }
-    } else {
-      words = evenWords(line.s.trim(), start, end);
-    }
-    // 文字必须和词完全对齐：引擎会拿词的偏移去切 text，少一个空格整体就错位（分词不对）。
-    let text = words.map((word, index) => (index > 0 && word.spaceBefore ? ' ' : '') + word.text).join('');
-    if (!text.trim()) text = line.s;
+    if (!words.length) words = evenWords(line.s.trim(), start, end);
+    // 原版口径：text 用整句原文，词只提供时间。引擎按 text 逐字生成，找不到对应词就用均分时间兜底，
+    // 所以哪怕词的时间有缺口，字也一个都不会少（以前用词拼 text，词缺一个字，整句就缺一个字）。
+    let text = String(line.s || '').trim();
     lines.push({
       timeMs: start,
       durationMs: end - start,
@@ -379,13 +374,7 @@ function toEngineSong(data) {
   for (let i = 1; i < lines.length; i += 1) {
     if (lines[i].timeMs <= lines[i - 1].timeMs) lines[i].timeMs = lines[i - 1].timeMs + 1;
   }
-  // 每行活到下一行开口前 60 毫秒：我们的行尾往往只到「最后一个字唱完」，
-  // 比下一行早半秒以上，引擎就以为这行演完了，字还没飞完镜头已经切走。
-  for (let i = 0; i < lines.length; i += 1) {
-    const next = i + 1 < lines.length ? lines[i + 1].timeMs : Infinity;
-    const want = Math.min(next - 60, lines[i].timeMs + lines[i].durationMs + 2500);
-    if (want > lines[i].timeMs + lines[i].durationMs) lines[i].durationMs = want - lines[i].timeMs;
-  }
+
   const duration = Number(data.dur) > 0 ? Number(data.dur) : lines[lines.length - 1].timeMs + 4000;
   return {
     trackKey: String(data.key || 'candy'),
@@ -522,9 +511,7 @@ window.CandyHost = {
     const bad = [];
     for (let i = 0; i < song.lines.length; i += 1) {
       const line = song.lines[i];
-      const joined = line.words.map((w, k) => (k > 0 && w.spaceBefore ? ' ' : '') + w.text).join('');
       if (!line.words.length) bad.push([i, 'no-words']);
-      else if (joined.replace(/\s+/g, '') !== line.text.replace(/\s+/g, '')) bad.push([i, 'text', joined, line.text]);
       if (line.words.some((w) => w.startMs < line.timeMs || w.endMs > line.timeMs + line.durationMs + 1)) bad.push([i, 'range']);
       if (i > 0 && line.timeMs <= song.lines[i - 1].timeMs) bad.push([i, 'order']);
     }
