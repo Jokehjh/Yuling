@@ -160,6 +160,9 @@ android {
         versionName = configuredVersionName
         val updateSource = providers.gradleProperty("YULING_UPDATE_SOURCE").orNull.orEmpty()
         buildConfigField("String", "UPDATE_SOURCE", "\"${updateSource.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        // 运行时读这一份：BuildConfig 的常量会被编译器内联，增量构建下曾把空的旧值折进字节码，
+        // 结果包里有地址、界面上却写「未配置」。资源字符串不参与内联，每次合并都是最新的。
+        resValue("string", "update_source", updateSource.ifBlank { "none" })
         ndk { abiFilters += targetAbi }
     }
     val storePath = releaseProperty("RELEASE_STORE_FILE", "storeFile")
@@ -196,6 +199,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.toVersion(javaVersion)

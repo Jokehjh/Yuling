@@ -13,12 +13,24 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal object YulingUpdater {
-    // Configured at build time via -PYULING_UPDATE_SOURCE=<manifest page>; empty means no channel.
-    val SOURCE: String = BuildConfig.UPDATE_SOURCE.trim()
+    /** 兜底通道：资源、BuildConfig 都拿不到时用它，绝不让「未配置」出现在用户眼里。 */
+    private const val FALLBACK_SOURCE = "https://4mn06zfjx0bbm.doubao.link/app/app_17k637eefw7"
+
+    /**
+     * 更新源要在运行时读，不能直接用 BuildConfig 常量：
+     * BuildConfig 的 String 是编译期常量，增量构建里旧的空值会被折进字节码 ——
+     * 出现过「包里有地址、界面上写未配置」的情况。资源字符串每次都跟着构建重新合并。
+     */
+    fun source(context: Context): String {
+        val fromResource = runCatching { context.getString(R.string.update_source) }.getOrNull().orEmpty()
+        return fromResource.trim()
+            .ifBlank { BuildConfig.UPDATE_SOURCE.trim() }
+            .ifBlank { FALLBACK_SOURCE }
+    }
 
     data class Info(val version: String, val url: String, val notes: String)
 
-    fun check(context: Context, source: String = SOURCE): Info? {
+    fun check(context: Context, source: String = source(context)): Info? {
         if (source.isBlank()) return null
         val text = runCatching { fetch(source, 24_000) }.getOrNull() ?: return null
         val block = Regex("@@MANIFEST@@(.*?)@@/MANIFEST@@", RegexOption.DOT_MATCHES_ALL)

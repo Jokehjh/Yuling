@@ -34,6 +34,7 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
     val ink = sceneInk(dark)
     val accent = MaterialTheme.colorScheme.primary
     val version = BuildConfig.VERSION_NAME
+    val updateSource = remember(context) { YulingUpdater.source(context) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -63,7 +64,7 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 },
                 ink, accent, enabled = interactive && !busy,
             ) {
-                if (YulingUpdater.SOURCE.isBlank()) {
+                if (updateSource.isBlank()) {
                     status = "未配置更新源：构建时用 YULING_UPDATE_SOURCE 指定清单地址"
                 } else {
                 busy = true
@@ -91,7 +92,7 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 }
                 }
             }
-            AboutInfo("更新源", YulingUpdater.SOURCE.ifBlank { "未配置（构建时用 YULING_UPDATE_SOURCE 指定）" }, ink)
+            AboutInfo("更新源", updateSource.ifBlank { "未配置（构建时用 YULING_UPDATE_SOURCE 指定）" }, ink)
         }
         WindowGroup("诊断", dark) {
             var perfRunning by remember { mutableStateOf(PerfLog.isRunning()) }
