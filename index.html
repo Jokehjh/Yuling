@@ -378,13 +378,13 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.5</p>
+        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.6</p>
         <h1 class="serif">屿灵</h1>
         <p class="latin">YULING</p>
         <p class="lead">让每一首曲子，都有自己的位置。<br>本地曲库、三方登录、跟唱歌词、悬浮歌词，<em>一一安放</em>。</p>
         <p class="lead sub">开与不开网络，音乐都在。</p>
         <div class="actions">
-          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.5/Yuling-v0.5.5-open.apk">下载 0.5.5</a>
+          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.6/Yuling-v0.5.6-open.apk">下载 0.5.6</a>
           <a class="pill" href="#features">看看它能做什么</a>
         </div>
         <p class="fine">Android 8.0 及以上 · arm64 · 约 39 MB · 与旧版同签名，可直接覆盖安装</p>
@@ -537,11 +537,11 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
         <div class="dlcard">
           <div class="top">
             <img src="assets/icon-360.png" alt="屿灵图标">
-            <div class="v">当前版本<strong>0.5.5</strong></div>
+            <div class="v">当前版本<strong>0.5.6</strong></div>
           </div>
-<p>本次：把糖果派对/烟花变成「跟自带的一样」——舞台只在整个 App 的第一次搭一次，之后不再拆。启动后首帧出来时会在后台悄悄搭好，退出播放页只是挂到窗口角落（不销毁），再进来直接搬回原位，切歌也不重搭。同时删掉了那个刺眼的「预热」：那帧本来只为预编译着色器，但引擎的清空只丢歌词对象、不擦画布，没歌时帧循环又不重绘，两个字就一直挂着等歌词；现在预热只画空场景并立刻擦成透明，无歌词和切歌时也擦屏。状态回放也补上了，复用的舞台会主动补报一次真实状态，不会一直以为在准备中。帧率与清晰度没有降低。</p>
+<p>本次：糖果和烟花更跟歌了。频谱推送从每秒 20 次提到 30 次，快歌的鼓点不再被 50 毫秒的间隔抹平；糖果派对以前只看总功率（声音大就亮），现在接了拍点检测——低频、中低、总功率算冲击，跟慢速基线比涨幅，够大且离上一拍超过 190 毫秒才算一拍，重拍把画面弹一下，长音不会被当成连续鼓点，而且拍点判断放在音频到达时算，帧率低也不漏拍。设置的外观页新加「屏幕常亮」：打开后只要屿灵在前台就不会自动熄屏，默认关闭。帧率与清晰度没有降低。</p>
           <div class="btns">
-            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.5/Yuling-v0.5.5-open.apk">下载 APK</a>
+            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.6/Yuling-v0.5.6-open.apk">下载 APK</a>
             <a class="pill" href="https://github.com/Jokehjh/Yuling/releases" target="_blank" rel="noopener">历史版本</a>
           </div>
           <p class="fine">首次安装需在系统设置里允许“安装未知应用”。若已装旧版，直接覆盖即可。</p>
