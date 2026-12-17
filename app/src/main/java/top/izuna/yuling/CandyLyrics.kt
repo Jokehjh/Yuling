@@ -16,6 +16,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var clockSent = -1L
     private var pingAttempts = 0
     private var renderedOnce = false
+    private var lastFailure: String? = null
     private var expectingLyrics = false
 
 
@@ -107,6 +109,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         },
         failure = { message ->
             if (!released) {
+                lastFailure = message
                 onFailure(message)
                 if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
             }
@@ -588,6 +591,34 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         return total
     }
 
+    /** 页面离开舞台：停掉电平和时钟推送，舞台本身留着（挂进池里），下次进来直接接着用。 */
+    fun detachStage() {
+        if (released) return
+        stopAudio()
+        lastActive = false
+        lastClockAt = 0L
+        // 下一首不许沿用上一场的曲目身份：进来时会重新取词（有缓存，几乎瞬时）。
+        songOwner = null
+        songJob?.cancel()
+        pendingSong = null
+        expectingLyrics = false
+        if (pageReady) push(ACTIVE_OFF)
+    }
+
+    /**
+     * 舞台是从池里搬回来的：状态变化早就在上一次发生过了，去重会让新宿主一直停在「准备中」，
+     * 所以这里主动把上一次的真实状态回放一次（post 到下一轮，别在组合期写状态）。
+     */
+    fun replayStage() {
+        if (released || lastStatus < 0) return
+        val code = lastStatus
+        val message = lastFailure
+        main.post {
+            if (released) return@post
+            if (code == 3 && message != null) onFailure(message) else onStatus(code)
+        }
+    }
+
     fun release() {
         if (released) return
         released = true
@@ -652,17 +683,21 @@ internal fun CandyLyrics(
     var view by remember { mutableStateOf<CandyLyricsView?>(null) }
     AndroidView(
         factory = { context ->
-            CandyLyricsView(context, bridge).also { created ->
-                created.onStatus = onStatus
-                created.onFailure = onFailure
-                view = created
-            }
+            // 池里已有的就是这个键的那块舞台：搬过来接着用，不再重建 WebView。
+            val created = LyricStagePool.obtain(context, LyricStagePool.CANDY) {
+                CandyLyricsView(context, bridge)
+            } as CandyLyricsView
+            created.onStatus = onStatus
+            created.onFailure = onFailure
+            view = created
+            created
         },
         modifier = modifier,
         onRelease = { created ->
             created.onStatus = {}
             created.onFailure = {}
-            created.release()
+            created.detachStage()
+            LyricStagePool.stash(LyricStagePool.CANDY, created)
             if (view === created) view = null
         },
         update = { created ->
@@ -672,7 +707,12 @@ internal fun CandyLyrics(
         },
     )
     DisposableEffect(Unit) {
-        onDispose { view?.release(); view = null }
+        // 舞台不在这里销毁：退出只挂回池里，下一次进来接着用。
+        onDispose { view = null }
+    }
+    LaunchedEffect(view) {
+        // 复用回来的舞台已经画好了，把上一次的真实状态补报一次。
+        view?.replayStage()
     }
 }
 

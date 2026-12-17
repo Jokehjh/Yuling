@@ -98,6 +98,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     private var clockSent = -1L
     private var pingAttempts = 0
     private var renderedOnce = false
+    private var lastFailure: String? = null
 
     private val nativeBridge = HanabiJsBridge(
         status = { code ->
@@ -109,6 +110,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         },
         failure = { message ->
             if (!released) {
+                lastFailure = message
                 onFailure(message)
                 if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
             }
@@ -482,6 +484,33 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         return out
     }
 
+    /** 页面离开舞台：停掉电平和时钟推送，舞台本身留着（挂进池里），下次进来直接接着用。 */
+    fun detachStage() {
+        if (released) return
+        stopAudio()
+        lastActive = false
+        lastClockAt = 0L
+        // 下一首不许沿用上一场的曲目身份：进来时会重新取词（有缓存，几乎瞬时）。
+        songOwner = null
+        songJob?.cancel()
+        pendingSong = null
+        if (pageReady) push(ACTIVE_OFF)
+    }
+
+    /**
+     * 舞台是从池里搬回来的：状态变化早就在上一次发生过了，去重会让新宿主一直停在「准备中」，
+     * 所以这里主动把上一次的真实状态回放一次（post 到下一轮，别在组合期写状态）。
+     */
+    fun replayStage() {
+        if (released || lastStatus < 0) return
+        val code = lastStatus
+        val message = lastFailure
+        main.post {
+            if (released) return@post
+            if (code == 3 && message != null) onFailure(message) else onStatus(code)
+        }
+    }
+
     fun release() {
         if (released) return
         released = true
@@ -560,12 +589,24 @@ internal fun HanabiLyrics(
 ) {
     val owner = remember(playback.trackId, playback.provider, playback.onlineId, playback.path) { playback.artSource()?.owner }
     AndroidView(
-        factory = { context -> HanabiLyricsView(context, bridge).also { view ->
+        factory = { context ->
+            // 池里已有的就是这个键的那块舞台：搬过来接着用，不再重建 WebView。
+            val view = LyricStagePool.obtain(context, LyricStagePool.HANABI) {
+                HanabiLyricsView(context, bridge)
+            } as HanabiLyricsView
             view.onStatus = onStatus
             view.onFailure = onFailure
-        } },
+            // 复用回来的舞台已经画好了，把上一次的真实状态补报一次（post 到下一轮，不写组合期状态）。
+            view.replayStage()
+            view
+        },
         modifier = modifier,
-        onRelease = { it.release() },
+        onRelease = { view ->
+            view.onStatus = {}
+            view.onFailure = {}
+            view.detachStage()
+            LyricStagePool.stash(LyricStagePool.HANABI, view)
+        },
         update = { it.update(owner, playback, options, active) },
     )
 }

@@ -179,7 +179,11 @@ function startEngine() {
   if (canvas) { canvas.style.width = '100%'; canvas.style.height = '100%'; canvas.style.display = 'block'; }
 }
 
-/** 预编译着色器：第一次 draw 最贵，别把它留到歌词出现的那一刻。 */
+/**
+ * 预编译着色器：第一次 draw 最贵，别把它留到歌词出现的那一刻。
+ * 注意 engine.clear() 只是丢掉歌词对象缓存，不清画布；画完必须自己把帧缓冲擦干净，
+ * 否则假歌词会一直挂在屏幕上（没歌时帧循环直接 return，不会用真歌词覆盖它）。
+ */
 function warmUp() {
   if (warmed || !engine) return;
   warmed = true;
@@ -187,14 +191,28 @@ function warmUp() {
     trackKey: 'warmup', title: '', artist: '', album: '', coverUrl: '',
     durationMs: 4000, lyricOffsetMs: 0,
     lines: [{
-      timeMs: 0, durationMs: 2000, text: '预热', translation: null,
-      words: [{ text: '预热', startMs: 0, endMs: 1000, spaceBefore: false }],
+      timeMs: 0, durationMs: 2000, text: 'a', translation: null,
+      words: [{ text: 'a', startMs: 0, endMs: 1000, spaceBefore: false }],
     }],
   };
   try {
     engine.draw(dummy, 800, options, 0.2, false, null);
     engine.clear();
   } catch (_) { /* 预热失败不影响真实首帧 */ }
+  clearStage();
+}
+
+/** 把 GL 帧缓冲擦成透明：预热帧、无歌词、销毁前都走这里。 */
+function clearStage() {
+  const canvas = stage.querySelector('canvas');
+  if (!canvas) return;
+  let gl = null;
+  try { gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); } catch (_) { return; }
+  if (!gl) return;
+  try {
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  } catch (_) { /* 上下文丢了就算了，下一帧会自己重建 */ }
 }
 
 function frame(now) {
@@ -346,6 +364,8 @@ function setSong(data) {
     song = null;
     show('');
     try { if (engine) engine.clear(); } catch (_) { /* nothing to clear */ }
+    // 没歌就擦屏：帧循环此时不会重绘，上一首的最后一帧会一直贴着。
+    clearStage();
     tellStatus(2);
     return;
   }

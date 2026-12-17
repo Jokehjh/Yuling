@@ -90,6 +90,20 @@ class MainActivity : ComponentActivity() {
             }
         }
         applyPeakRefreshRate()
+        // 首帧出来、你已经能动界面之后再偷偷把糖果/烟花的舞台搭好：真正建 WebView 只发生这一次，
+        // 之后进播放页、切歌、退出再进来都直接用现成的画面，不会再等「加载」。
+        window.decorView.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            when (LyricsStyleStore.ensureLoaded(this)) {
+                "candy" -> LyricStagePool.prewarm(this, LyricStagePool.CANDY) { CandyLyricsView(this, bridge) }
+                "hanabi" -> LyricStagePool.prewarm(this, LyricStagePool.HANABI) { HanabiLyricsView(this, bridge) }
+            }
+        }, 1_600L)
+    }
+
+    override fun onDestroy() {
+        LyricStagePool.releaseAll(this)
+        super.onDestroy()
     }
 
     override fun onStart() {
