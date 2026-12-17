@@ -320,7 +320,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             clockRawAt = now
         }
         // 位置每 250ms 才刷新一次，这里补上「距上次刷新过了多久」，得到当前真实位置。
-        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 260L) else 0L
+        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 420L) else 0L
         val position = (raw + age).coerceAtLeast(0L)
         // 真正的跳转（拖动进度条、切段）才让画面硬切，普通抖动交给页面自己的平滑时钟吸收。
         val seek = clockSent >= 0 && abs(position - clockSent) > SEEK_DRIFT_MS
@@ -644,7 +644,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val PAGE_READY_TIMEOUT_MS = 10_000L
         const val ASSET_HOST = "candy.local"
         const val PAGE_URL = "https://candy.local/candy-host.html"
-        const val CLOCK_PUSH_MS = 160L
+        const val CLOCK_PUSH_MS = 100L
         /** 音频电平推送间隔：30Hz。20Hz 时一拍最短要 50ms 才被看见，快歌的鼓点会被抹平。 */
         const val AUDIO_PUSH_MS = 33L
         const val SILENT_AUDIO = "{\"k\":\"audio\",\"has\":false}"
@@ -652,8 +652,8 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         // 后退跳转要认，但不能把抓帧抖动当跳转：600ms 以内一律当作时延。
         const val SEEK_BACK_MS = 600L
         const val SOFT_WAIT_MS = 1_600L
-        // 一句宽过一屏才有拆的必要，正常一句原样交给引擎。
-        const val LINE_ROW_WIDTH = 22.0
+        // 一屏大约放得下 11 到 13 个全宽字；超过 16 就拆，别让后半句被挤出画面。
+        const val LINE_ROW_WIDTH = 16.0
         const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
         const val COLD_WAIT_MS = 4_500L
         /** 快轮询结束后继续等词的总时长 / 间隔 / 催词节点。 */
