@@ -320,7 +320,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             clockRawAt = now
         }
         // 位置每 250ms 才刷新一次，这里补上「距上次刷新过了多久」，得到当前真实位置。
-        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 420L) else 0L
+        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 200L) else 0L
         val position = (raw + age).coerceAtLeast(0L)
         // 真正的跳转（拖动进度条、切段）才让画面硬切，普通抖动交给页面自己的平滑时钟吸收。
         val seek = clockSent >= 0 && abs(position - clockSent) > SEEK_DRIFT_MS
@@ -559,6 +559,9 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
      * 尽量落在标点后面，拆完仍是逐字入场，不合并成整块糖卡。
      */
     private fun splitRows(words: List<Word>): List<List<Word>> {
+        // 不拆：原版就是「一句一行、整句交给引擎」。这里自己按宽度拆，会让引擎在句中间就换镜头，
+        // 字还没演完画面就走了 —— 看着像漏字。长句交给引擎自己的自动拆句（splitChance）处理。
+        if (LINE_ROW_WIDTH > 0) return listOf(words)
         val total = words.sumOf { widthOf(it.text) }
         if (total <= LINE_ROW_WIDTH || words.size <= 4) return listOf(words)
         val target = ceil(total / (LINE_ROW_WIDTH - 4.0)).toInt().coerceIn(2, 3)
@@ -644,7 +647,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         const val PAGE_READY_TIMEOUT_MS = 10_000L
         const val ASSET_HOST = "candy.local"
         const val PAGE_URL = "https://candy.local/candy-host.html"
-        const val CLOCK_PUSH_MS = 100L
+        const val CLOCK_PUSH_MS = 120L
         /** 音频电平推送间隔：30Hz。20Hz 时一拍最短要 50ms 才被看见，快歌的鼓点会被抹平。 */
         const val AUDIO_PUSH_MS = 33L
         const val SILENT_AUDIO = "{\"k\":\"audio\",\"has\":false}"

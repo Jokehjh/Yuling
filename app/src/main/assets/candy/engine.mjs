@@ -23219,7 +23219,7 @@ function Pg(i) {
       et.push(yt);
       const ct = new Se(r, yt);
       return ct.renderOrder = j, X.add(ct), ct;
-    }, Nt = S[B + 1]?.timeMs ?? 1 / 0, { glyphs: it, bottom: _t, em: vt } = pg(
+    }, Nt = Math.max(S[B + 1]?.timeMs ?? 1 / 0, (q.words && q.words.length ? q.words[q.words.length - 1].startMs : q.timeMs) + 420), { glyphs: it, bottom: _t, em: vt } = pg(
       q,
       M,
       B,
