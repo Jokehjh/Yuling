@@ -44,6 +44,13 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
         private const val STAGING_BYTES = 48 * 1024 * 1024
     }
     class Preview(val bitmap: Bitmap, val color: Int)
+
+    /**
+     * 取数还没回来：这不是「没有封面」，不能进失败表 ——
+     * 以前超时被当成缺失，新设备上封面要空白 30 秒。
+     * 抛给 decode 捕获，下一帧渲染循环会再要一次。
+     */
+    class Pending : RuntimeException("cover pending")
     private val main = Handler(Looper.getMainLooper())
     private val workers = (Executors.newFixedThreadPool(4) { task ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); task.run() }, "Folia-WallCovers")
@@ -58,6 +65,8 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
     private val pending = mutableSetOf<String>()
     private val pendingFull = mutableSetOf<String>()
     private val failed = mutableMapOf<String, Long>()
+    // 还没就绪的图，短退避：别让解码线程反复为同一张图排队空等。
+    private val softRetry = HashMap<String, Long>()
     private val revision = AtomicInteger()
     private val warmEpoch = AtomicInteger()
     private val dirtyPosted = AtomicBoolean()
@@ -99,11 +108,19 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
     }
 
     fun unavailable(url: String?): Boolean = synchronized(pending) {
-        url != null && failed[url]?.let { SystemClock.uptimeMillis() - it < 30_000 } == true
+        url != null && failed[url]?.let { SystemClock.uptimeMillis() - it < 6_000 } == true
     }
 
     fun request(url: String?, high: Boolean) {
         if (url.isNullOrEmpty() || closed) return
+        // 刚空等过一轮、上游还没给图：这半秒先不排队。
+        synchronized(softRetry) {
+            val at = softRetry[url]
+            if (at != null) {
+                if (SystemClock.uptimeMillis() < at) return
+                softRetry.remove(url)
+            }
+        }
         if (if (high) pixels.ready(url) != null else preview(url) != null) return
         val work = if (high) pendingFull else pending
         synchronized(pending) {
@@ -112,7 +129,7 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
             if (url in work || unavailable(url)) return
             if (high && (pixels.readyCount() + pendingFull.size + 1) * MIPMAPS.bytes > STAGING_BYTES) return
             if (high && pixels.promote(url)) { changed(); return }
-            if (pending.size + pendingFull.size >= 12) return
+            if (pending.size + pendingFull.size >= 8) return
             work.add(url)
             try { workers.execute(DecodeJob(url, high)) }
             catch (_: RejectedExecutionException) { work.remove(url) }
@@ -232,6 +249,13 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
             val image = bytes?.let { if (Build.VERSION.SDK_INT >= 28) decodeScaled(it, size) else decodeLegacy(it, size) }
             if (image == null) markFailed(url)
             image
+        } catch (_: Pending) {
+            // 还在等上游给图：不记失败、不锁 30 秒，只让同一张图安静半秒再来。
+            synchronized(softRetry) {
+                if (softRetry.size > 256) softRetry.clear()
+                softRetry[url] = SystemClock.uptimeMillis() + 500L
+            }
+            null
         } catch (_: Exception) { markFailed(url); null }
     }
 

@@ -51,15 +51,18 @@ internal fun CollectionDetail(bridge: FoliaBridge, cache: CollectionCache, item:
             val url=track.coverUrl.ifBlank { fallbackCover }
             val requestKey="spatial-original:${SpatialCoverSource.version(coverKey)}"
             bridge.requestCovers(listOf(CoverAsk(requestKey,track.path,url,768,768)))
-            val until=System.nanoTime()+8_000_000_000L
+            // 同上：短等 + 用 Pending 表达「还没到」，不给解码线程堵 8 秒。
+            val until=System.nanoTime()+1_200_000_000L
             var bytes: ByteArray?=null
+            var settled=false
             while(!Thread.currentThread().isInterrupted && System.nanoTime()<until) {
                 when(val found=bridge.coverLookup(requestKey)) {
-                    is CoverLookup.Ready -> {bytes=found.bytes;break}
-                    is CoverLookup.Missing -> break
-                    is CoverLookup.Pending -> Thread.sleep(20)
+                    is CoverLookup.Ready -> {bytes=found.bytes;settled=true;break}
+                    is CoverLookup.Missing -> {settled=true;break}
+                    is CoverLookup.Pending -> Thread.sleep(10)
                 }
             }
+            if(bytes==null && !settled) throw top.izuna.yuling.spatial.DailySpatialCovers.Pending()
             bytes
         }
     } }

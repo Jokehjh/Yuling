@@ -16,6 +16,7 @@ import top.izuna.yuling.spatial.SpatialItem
 import top.izuna.yuling.spatial.SpatialMap
 import top.izuna.yuling.spatial.SpatialCoverSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,15 +43,19 @@ internal fun FoliaSpatialWall(bridge: FoliaBridge,items: List<WallItem>,shell: S
         else {
             val requestKey="spatial-original:${SpatialCoverSource.version(key)}"
             bridge.requestCovers(listOf(CoverAsk(requestKey,item.path,item.url,768,768)))
-            val until=System.nanoTime()+2_500_000_000L
+            // 只短等一会儿：拿不到就算「还没到」，交给渲染循环下一帧再要。
+            // 以前这里死等 2.5 秒，几张封面就能把 4 个解码线程全占满，新设备首开就是这么卡的。
+            val until=System.nanoTime()+700_000_000L
             var result: ByteArray?=null
+            var settled=false
             while(!Thread.currentThread().isInterrupted && System.nanoTime()<until) {
                 when(val found=bridge.coverLookup(requestKey)) {
-                    is CoverLookup.Ready -> { result=found.bytes;break }
-                    is CoverLookup.Missing -> break
-                    is CoverLookup.Pending -> Thread.sleep(10)
+                    is CoverLookup.Ready -> { result=found.bytes;settled=true;break }
+                    is CoverLookup.Missing -> { settled=true;break }
+                    is CoverLookup.Pending -> Thread.sleep(8)
                 }
             }
+            if(result==null && !settled) throw top.izuna.yuling.spatial.DailySpatialCovers.Pending()
             result
         }
     } }
@@ -163,7 +168,11 @@ internal fun FoliaSpatialWall(bridge: FoliaBridge,items: List<WallItem>,shell: S
                             else -> {
                                 bridge.beginCollection(target.key)
                                 var page=bridge.collectionPage(target.key)
-                                repeat(80) { if(page.tracks.isEmpty()&&page.loading) { Thread.sleep(100);page=bridge.collectionPage(target.key) } }
+                                // 最多等 3 秒（原来 sleep 死等 8 秒，点「下一首播放」会像没反应）。
+                                var tries=0
+                                while(page.tracks.isEmpty()&&page.loading&&tries<20) {
+                                    delay(150);page=bridge.collectionPage(target.key);tries++
+                                }
                                 page.tracks
                             }
                         } }

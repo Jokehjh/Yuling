@@ -98,13 +98,15 @@ class MainActivity : ComponentActivity() {
         applyPeakRefreshRate()
         // 首帧出来、你已经能动界面之后再偷偷把糖果/烟花的舞台搭好：真正建 WebView 只发生这一次，
         // 之后进播放页、切歌、退出再进来都直接用现成的画面，不会再等「加载」。
+        // 错峰到 6 秒：创建 WebView 本身在主线程要一百多毫秒，1.6 秒时正好撞上首屏封面解码，
+        // 换新设备（缓存全空）时那一下就卡在开机动画刚散的时候。晚一点，等首屏稳了再搭。
         window.decorView.postDelayed({
-            if (isFinishing || isDestroyed) return@postDelayed
+            if (isFinishing || isDestroyed || !FoliaApp.from(this).inForeground) return@postDelayed
             when (LyricsStyleStore.ensureLoaded(this)) {
                 "candy" -> LyricStagePool.prewarm(this, LyricStagePool.CANDY) { CandyLyricsView(this, bridge) }
                 "hanabi" -> LyricStagePool.prewarm(this, LyricStagePool.HANABI) { HanabiLyricsView(this, bridge) }
             }
-        }, 1_600L)
+        }, 6_000L)
     }
 
     override fun onDestroy() {

@@ -43,7 +43,9 @@ internal class CollectionCache(private val bridge: FoliaBridge, private val scop
                             // radial admission owns demand; do not enqueue an extra bulk batch.
                             if(page.error.isEmpty() && key !in pinned) withContext(Dispatchers.IO) {
                                 // Use precisely the same keys and resolution as the scene's loader.
-                                val asks=page.tracks.take(12).map { track ->
+                                // 首屏只温 6 张：分辨率必须和场景加载器一致（同一个 key 共用一份缓存），
+                                // 数量减半就够把卡片填满，不至于一进应用就把解码线程和 CPU 占满。
+                                val asks=page.tracks.take(6).map { track ->
                                     val url=track.coverUrl.ifBlank {fallbackCover}
                                     CoverAsk("collection-original:${track.path}:$url",track.path,url,768,768)
                                 }.distinctBy {it.key}
