@@ -31,6 +31,8 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -83,6 +85,10 @@ class MainActivity : ComponentActivity() {
         RenderCompat.init(this)
         configureSystemBars(FoliaApp.from(this).displaySettings.dark(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
         setContent {
+            // 屏幕常亮跟着设置走：view 上的 keepScreenOn 会自己传到窗口，切换开关立刻生效。
+            val display = FoliaApp.from(this).displaySettings
+            val windowView = LocalView.current
+            SideEffect { windowView.keepScreenOn = display.keepScreenOn }
             // Grey Material ripple is replaced app-wide by spring press feedback on each control.
             val noRipple = androidx.compose.material3.ripple(color = androidx.compose.ui.graphics.Color.Transparent)
             CompositionLocalProvider(LocalIndication provides noRipple) {

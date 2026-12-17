@@ -36,6 +36,14 @@ internal class DisplaySettings(context: Context) {
         centerMusicBarEnabled=enabled
         store.edit().putBoolean("center-music-bar",enabled).apply()
     }
+    /** 屏幕常亮：开着的时候只要屿灵在前台，屏幕就不会自己熄。 */
+    var keepScreenOn by mutableStateOf(store.getBoolean("keep-screen-on",false))
+        private set
+    fun setStayAwake(enabled: Boolean) {
+        if(keepScreenOn==enabled) return
+        keepScreenOn=enabled
+        store.edit().putBoolean("keep-screen-on",enabled).apply()
+    }
     var lyricsTapToHideEnabled by mutableStateOf(store.getBoolean("lyrics-tap-to-hide",true))
         private set
     fun setLyricsTapToHide(enabled: Boolean) {

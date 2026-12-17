@@ -541,8 +541,8 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
         const val ASSET_HOST = "hanabi.local"
         const val PAGE_URL = "https://hanabi.local/hanabi-host.html"
         const val CLOCK_PUSH_MS = 120L
-        /** 音频电平推送间隔：20Hz 足够做 onset 检测，又不会把 WebView 消息队列塞满。 */
-        const val AUDIO_PUSH_MS = 50L
+        /** 音频电平推送间隔：30Hz。20Hz 时一拍最短要 50ms 才被看见，快歌的鼓点会被抹平。 */
+        const val AUDIO_PUSH_MS = 33L
         const val SILENT_AUDIO = "{\"k\":\"audio\",\"has\":false}"
         const val SEEK_DRIFT_MS = 700L
         const val SEEK_BACK_MS = 600L

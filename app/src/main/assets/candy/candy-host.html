@@ -248,6 +248,26 @@ function frame(now) {
  */
 let energyAt = 0;
 let energyValue = 0;
+// 拍点检测：和烟花同一套思路。低频 + 中低 + 总功率混成一个「冲击值」，
+// 与慢速基线比涨幅，涨幅过门限且离上一拍够久才算一拍 —— 这样长音不会被当成连续鼓点。
+let beatFloor = 0;
+let beatAt = -1e9;
+let beatHit = 0;
+let beatCount = 0;
+const BEAT_GAP_MS = 190;
+
+function detectBeat(now, bass, lowMid, power) {
+  const mix = bass * 0.72 + lowMid * 0.22 + power * 0.06;
+  const rise = mix - beatFloor;
+  beatFloor = beatFloor * 0.82 + mix * 0.18;
+  if (now - beatAt < BEAT_GAP_MS) return;
+  if (rise < Math.max(0.035, beatFloor * 0.28)) return;
+  beatAt = now;
+  // 冲击强度：涨幅越大越狠，短音不会一下子顶满。
+  beatHit = clamp(Math.max(0.55, Math.min(1, rise / Math.max(0.08, beatFloor * 2.2))), 0, 1);
+  beatCount += 1;
+}
+
 function sampleEnergy(now) {
   // 暂停时把时间基准跟着走、能量保持不动：否则一按播放就从 0 猛地弹到满值，也是「卡一下」。
   if (!playing) { energyAt = now; return energyValue; }
@@ -255,7 +275,16 @@ function sampleEnergy(now) {
   const power = fresh ? clamp(audio.power, 0, 1) : 0;
   const dt = energyAt ? Math.min(250, Math.max(0, now - energyAt)) : 0;
   energyAt = now;
-  energyValue = dt > 0 ? Math.max(power, energyValue * Math.exp(-dt * 0.009)) : power;
+  let target = power;
+  if (fresh) {
+    // 拍点单独衰减得比功率快：鼓点「弹」一下就退，长音才靠功率撑着。
+    beatHit *= Math.exp(-dt * 0.012);
+    if (beatHit > 0.001) target = Math.max(target, beatHit);
+  } else {
+    beatHit = 0;
+    beatFloor = 0;
+  }
+  energyValue = dt > 0 ? Math.max(target, energyValue * Math.exp(-dt * 0.009)) : target;
   return energyValue;
 }
 function energy() {
@@ -267,9 +296,13 @@ function setAudio(data) {
   const num = (v) => clamp(Number(v) || 0, 0, 1);
   audio.power = num(data.power);
   audio.bass = num(data.bass);
+  audio.lowMid = num(data.lowMid);
   audio.treble = num(data.treble);
   audio.live = !!data.has;
   audio.at = performance.now();
+  // 拍点在这里判，而不是在渲染帧里：音频 33ms 一条一定到，渲染帧率低的时候也不会漏拍。
+  if (audio.live) detectBeat(audio.at, audio.bass, audio.lowMid, audio.power);
+  else beatFloor = 0;
 }
 
 /** 与原版 toZiluxWords 一致：去首尾空白，空格信息记进 spaceBefore（英文词间距全靠它）。 */
@@ -412,7 +445,7 @@ function setOptions(data) {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 // 真实频谱（Rust FFT，20Hz 推送）：能量值直接吃它，不再假装呼吸。
-const audio = { power: 0, bass: 0, treble: 0, live: false, at: 0, smooth: 0.2, resumeAt: 0 };
+const audio = { power: 0, bass: 0, lowMid: 0, treble: 0, live: false, at: 0, smooth: 0.2, resumeAt: 0 };
 
 window.CandyHost = {
   apply(payload) {
@@ -471,7 +504,7 @@ window.CandyHost = {
   // 页面与资源就绪时由 Kotlin 主动调用一次，回复当前状态。
   ping() { tell('onPing', String(Boolean(engine))); },
   // 只读诊断：本地探针用它核对时钟是否单调、是否还有硬跳。
-  debug() { return { pos: clockPos, rate: clockRate, playing, active, held, drawn, ms: lastDrawnMs }; },
+  debug() { return { pos: clockPos, rate: clockRate, playing, active, held, drawn, ms: lastDrawnMs, energy: energyValue, beat: beatHit, beats: beatCount }; },
   /** 自查：送给引擎的每一句是否「字全、词在行内、起点递增」。改数据口径后用它盯回归。 */
   audit() {
     if (!song) return { lines: 0, badCount: 0, bad: [] };
