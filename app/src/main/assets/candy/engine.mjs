@@ -20476,7 +20476,7 @@ function km(i, t) {
 function Hm(i, t, e, n, r, s, a = !1, o = 1) {
   const c = t - i.time;
   if (c < 0) return null;
-  const l = i.letter ? Math.min(420, 236 + 0.25 * (i.end - i.time)) : Math.min(760, Math.max(490, 418 + (i.end - i.onset) * 0.42)), u = a ? 1 : Bt((c + 24) / l), f = a ? +(t >= s) : pt((t - s) / 435);
+  const __ylg = Math.max(1, i.end - i.time), l = i.letter ? (__ylg < 180 ? Math.min(200, Math.max(110, __ylg * 0.9 + 50)) : Math.min(420, 236 + 0.25 * __ylg)) : Math.min(760, Math.max(490, 418 + (i.end - i.onset) * 0.42)), u = a ? 1 : Bt((c + 24) / l), __yls = Math.max(s, i.end + 260), f = a ? +(t >= __yls) : pt((t - __yls) / 435);
   if (f >= 1) return null;
   const d = km(u, o), p = o * Math.sin(11 * u) * Math.exp(-3.8 * u) * (1 - u) ** 2, _ = a ? 0 : Math.sin(Math.PI * Bt(c / Math.max(540, i.end - i.onset))) ** 2 * o, y = Math.sin(u * Math.PI) ** 2 * (1 - u) ** 2, g = i.row % 2 ? -1 : 1;
   let m = 0, b = 0, T = 0, E = 0, h = 0, v = 0, x = 1, A = 1, M = 0;
