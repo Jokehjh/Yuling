@@ -654,10 +654,18 @@ impl Playback {
             // buffering tracks could never fire here — playback just died at "two seconds left".
             // Polls are 250 ms apart, so 6 stalled polls is 1.5 s of a dead tail: long enough that a
             // real hiccup recovers, short enough that nobody stares at a frozen bar.
-            let tail = status.state == PlayerState::Playing
-                && !self.loading
+            // A tail counts as dead in two shapes. Playing, meaning the clock stopped although the
+            // decoder never said `Ended`. And paused while `want_play` is still set, meaning the
+            // transport was stopped underneath us (audio focus loss, a noisy-route broadcast, a
+            // session pause) and nothing is left that would ever start the next track: `advance`
+            // only runs on `Ended`, so a pause at the tail waits forever.
+            let live = !self.loading;
+            let tail = live
+                && status.state != PlayerState::Ended
                 && status.duration > 0.0
-                && status.position + 2.0 >= status.duration;
+                && status.position + 3.0 >= status.duration
+                && (status.state == PlayerState::Playing
+                    || (status.state == PlayerState::Paused && self.want_play));
             let track = self.queue.current().map_or(0, |track| track.id);
             if tail {
                 // A playing track advances ~0.25 s per poll, so only a tail that truly stopped
@@ -670,14 +678,18 @@ impl Playback {
                     self.stall_polls = 1;
                 }
                 self.stall_position = status.position;
+                // Paused at the tail needs no patience: nothing is moving it. Playing gets 1.5 s
+                // so a genuine hiccup can refill the ring.
+                let limit = if status.state == PlayerState::Paused { 2 } else { 6 };
                 let finished = status.position + 0.25 >= status.duration && self.stall_polls >= 2;
-                if finished || self.stall_polls >= 6 {
+                if finished || self.stall_polls >= limit {
+                    let polls = self.stall_polls;
                     self.stall_polls = 0;
                     tracing::warn!(
                         track,
                         position = status.position,
                         duration = status.duration,
-                        polls = self.stall_polls,
+                        polls,
                         "audio clock stalled at the track tail; finishing the track"
                     );
                     return self.advance(true);

@@ -45,6 +45,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     // Tail watchdog: a track whose last two seconds never arrive keeps the queue frozen while the
     // output plays silence. The Rust owner finishes such a tail itself; this is the second net for
     // when this session is the only thing still polling (locked phone, game overlay).
+    private var lastPauseRequestAt=0L
     private var tailTrackId=Long.MIN_VALUE
     private var tailAnchorPos=-1.0
     private var tailAnchorAt=0L
@@ -165,8 +166,9 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private fun repairStalledTail(snapshot: PlaybackSnapshot) {
         val duration = snapshot.durationSeconds
         val position = snapshot.positionSeconds
-        val nearTail = snapshot.state == TransportState.PLAYING && !snapshot.loading &&
-            duration > 0.0 && position + 2.0 >= duration
+        // No state gate. A pause we did not ask for is exactly the failure: the transport stops at
+        // the tail and nothing ever advances, because advancing only listens for ENDED.
+        val nearTail = duration > 0.0 && position + 3.0 >= duration
         if (!nearTail) {
             tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L
             return
@@ -180,14 +182,20 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             tailAnchorPos = position; tailAnchorAt = now
             return
         }
+        // A pause the user asked for is respected for a moment; the same pause that appears by
+        // itself gets handed off.
+        if (now - lastPauseRequestAt < 6_000L) { tailAnchorPos = position; tailAnchorAt = now; return }
         val stalledFor = if (tailAnchorAt == 0L) 0L else now - tailAnchorAt
-        if (stalledFor < 3_000L) return
+        if (stalledFor < 2_500L) return
         tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L
         if (repairing || !snapshot.hasNext) return
         repairing = true
         Log.i(TAG, "audio clock stuck ${stalledFor}ms before the end; handing off")
         scope.launch {
             try {
+                // A pause at the tail usually came from losing audio focus to whatever else is
+                // running, so take it back before resuming or the next track starts silent.
+                AudioFocus.acquire(appContext, bridge)
                 withContext(Dispatchers.IO) { calls.withLock { bridge.next(); bridge.play() } }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -241,7 +249,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if(playWhenReady&&!AudioFocus.acquire(appContext,bridge)) return Futures.immediateFailedFuture<Void>(IllegalStateException("Audio focus denied"))
-        if(!playWhenReady) {AudioFocus.clearResume();AudioFocus.abandon()}
+        if(!playWhenReady) {lastPauseRequestAt=SystemClock.uptimeMillis();AudioFocus.clearResume();AudioFocus.abandon()}
         return runBridge {if(playWhenReady) bridge.play() else bridge.pause()}
     }
 
