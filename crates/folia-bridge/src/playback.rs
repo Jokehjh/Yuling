@@ -141,6 +141,12 @@ struct Playback {
     stall_track: i64,
     stall_position: f64,
     stall_polls: u32,
+    /// Last-resort watchdog: a transport that still wants playback but has not moved at all, no
+    /// matter where in the track. Covers a decoder thread wedged in a dead socket, which never
+    /// reaches `Ended` and therefore never triggers any end-of-track path.
+    stuck_track: i64,
+    stuck_position: f64,
+    stuck_polls: u32,
     /// A download that failed while the screen was off retries the same track instead of burning
     /// the queue, so a locked phone that loses its network does not skip to the end and stop.
     retry_at: Option<std::time::Instant>,
@@ -191,6 +197,9 @@ impl Playback {
             stall_track: 0,
             stall_position: 0.0,
             stall_polls: 0,
+            stuck_track: 0,
+            stuck_position: 0.0,
+            stuck_polls: 0,
             retry_at: None,
             retry_attempt: 0,
         }
@@ -696,6 +705,35 @@ impl Playback {
                 }
             } else {
                 self.stall_polls = 0;
+            }
+
+            // Nothing moved for eight seconds while playback is still wanted: the transport is
+            // frozen, not paused by anyone. Move on instead of waiting for an `Ended` that a
+            // wedged decoder will never produce.
+            let wants = self.want_play
+                && !self.loading
+                && matches!(status.state, PlayerState::Playing | PlayerState::Paused);
+            if wants {
+                let moved = (status.position - self.stuck_position).abs() > 0.05;
+                if self.stuck_track == track && !moved {
+                    self.stuck_polls += 1;
+                } else {
+                    self.stuck_track = track;
+                    self.stuck_polls = 1;
+                }
+                self.stuck_position = status.position;
+                if self.stuck_polls >= 32 {
+                    self.stuck_polls = 0;
+                    tracing::warn!(
+                        track,
+                        position = status.position,
+                        duration = status.duration,
+                        "transport frozen for 8s; advancing to the next track"
+                    );
+                    return self.advance(true);
+                }
+            } else {
+                self.stuck_polls = 0;
             }
         }
         match status.map(|status| status.state) {

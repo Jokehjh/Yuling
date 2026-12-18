@@ -49,6 +49,15 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var tailTrackId=Long.MIN_VALUE
     private var tailAnchorPos=-1.0
     private var tailAnchorAt=0L
+    // Any spot in the track, not just the tail: a wedged stream never reports ENDED, so the
+    // position is the only signal that playback died.
+    // Every pause we cause is missing its opposite: nothing ever resumes. Audio focus lost to a
+    // game, a noisy-route broadcast, a session pause — each one only stops the transport and then
+    // waits for a GAIN that may never come. This remembers an unrequested pause so it can resume.
+    private var pausedSince=0L
+    private var stuckTrackId=Long.MIN_VALUE
+    private var stuckPos=-1.0
+    private var stuckAt=0L
     private val appContext = context.applicationContext
     private var lastHistoryKey: String? = null
     private var statKey: String? = null
@@ -117,6 +126,8 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
                     }
                     repairFinishedTrack(result.first)
                     repairStalledTail(result.first)
+                    repairFrozenTransport(result.first)
+                    resumeUnaskedPause(result.first)
                     updateArtwork(result.first)
                     onSnapshot(result.first)
                     if (changed) invalidateState()
@@ -188,7 +199,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
         val stalledFor = if (tailAnchorAt == 0L) 0L else now - tailAnchorAt
         if (stalledFor < 2_500L) return
         tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L
-        if (repairing || !snapshot.hasNext) return
+        if (repairing || !hasQueuedTrack(snapshot)) return
         repairing = true
         Log.i(TAG, "audio clock stuck ${stalledFor}ms before the end; handing off")
         scope.launch {
@@ -200,6 +211,76 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "stalled tail handoff failed", e)
+            } finally {
+                repairing = false
+            }
+            refresh()
+        }
+    }
+
+    /**
+     * Resumes a pause the user never asked for. The transport carries no notion of "pause because
+     * something took the audio away" against "pause because the user pressed stop", so the only
+     * distinction is that a user pause always arrives through [handleSetPlayWhenReady].
+     */
+    private fun resumeUnaskedPause(snapshot: PlaybackSnapshot) {
+        val now = SystemClock.uptimeMillis()
+        val eligible = snapshot.state == TransportState.PAUSED && !snapshot.loading &&
+            now - lastPauseRequestAt >= 3_000L && snapshot.durationSeconds > 0.0
+        if (!eligible) { pausedSince = 0L; return }
+        if (pausedSince == 0L) { pausedSince = now; return }
+        if (now - pausedSince < 1_500L) return
+        pausedSince = 0L
+        AudioFocus.acquire(appContext, bridge)
+        Log.i(TAG, "resuming a pause nobody asked for at ${snapshot.positionSeconds}s")
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { calls.withLock { bridge.play() } }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "resume after unrequested pause failed", e)
+            }
+            refresh()
+        }
+    }
+
+    private fun hasQueuedTrack(snapshot: PlaybackSnapshot) =
+        snapshot.hasNext || snapshot.queueLength > 1 || snapshot.repeatMode != RepeatMode.OFF
+
+    /**
+     * Silence anywhere in the track is as fatal as silence at the tail: if the transport has not
+     * moved for eight seconds while playback is still wanted, hand off. Locked phones hit this
+     * when a stream stalls mid-song and the decoder never reports `Ended`.
+     */
+    private fun repairFrozenTransport(snapshot: PlaybackSnapshot) {
+        if (repairing) return
+        val movable = snapshot.state == TransportState.PLAYING || snapshot.state == TransportState.PAUSED
+        val now = SystemClock.uptimeMillis()
+        if (!movable || snapshot.loading || snapshot.durationSeconds <= 0.0 ||
+            now - lastPauseRequestAt < 6_000L) {
+            stuckTrackId = Long.MIN_VALUE; stuckPos = -1.0; stuckAt = 0L
+            return
+        }
+        if (snapshot.trackId != stuckTrackId) {
+            stuckTrackId = snapshot.trackId; stuckPos = snapshot.positionSeconds; stuckAt = now
+            return
+        }
+        if (kotlin.math.abs(snapshot.positionSeconds - stuckPos) > 0.05) {
+            stuckPos = snapshot.positionSeconds; stuckAt = now
+            return
+        }
+        if (stuckAt != 0L && now - stuckAt < 8_000L) return
+        stuckTrackId = Long.MIN_VALUE; stuckPos = -1.0; stuckAt = 0L
+        if (!hasQueuedTrack(snapshot)) return
+        repairing = true
+        Log.i(TAG, "transport frozen at ${snapshot.positionSeconds}s; handing off")
+        scope.launch {
+            try {
+                AudioFocus.acquire(appContext, bridge)
+                withContext(Dispatchers.IO) { calls.withLock { bridge.next(); bridge.play() } }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "frozen transport handoff failed", e)
             } finally {
                 repairing = false
             }
