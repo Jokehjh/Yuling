@@ -42,6 +42,12 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     // session may be the only thing still polling the queue.
     private var endedSince=0L
     private var repairing=false
+    // Tail watchdog: a track whose last two seconds never arrive keeps the queue frozen while the
+    // output plays silence. The Rust owner finishes such a tail itself; this is the second net for
+    // when this session is the only thing still polling (locked phone, game overlay).
+    private var tailTrackId=Long.MIN_VALUE
+    private var tailAnchorPos=-1.0
+    private var tailAnchorAt=0L
     private val appContext = context.applicationContext
     private var lastHistoryKey: String? = null
     private var statKey: String? = null
@@ -109,6 +115,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
                         statPosition = result.first.positionSeconds
                     }
                     repairFinishedTrack(result.first)
+                    repairStalledTail(result.first)
                     updateArtwork(result.first)
                     onSnapshot(result.first)
                     if (changed) invalidateState()
@@ -125,7 +132,11 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
      */
     private fun repairFinishedTrack(snapshot: PlaybackSnapshot) {
         if (repairing) return
-        if (snapshot.state != TransportState.ENDED || snapshot.loading || !snapshot.hasNext) {
+        // A queue with a track after this one always hands off. The old gate also required
+        // `hasNext`, which the bridge reports false for when repeat is off at the tail — but the
+        // real defect was waiting 1.2 s: a locked session showing ENDED just sat there.
+        val queued = snapshot.hasNext || snapshot.queueLength > 1
+        if (snapshot.state != TransportState.ENDED || snapshot.loading || !queued) {
             endedSince = 0L
             return
         }
@@ -134,7 +145,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             endedSince = now
             return
         }
-        if (now - endedSince < 1_200L) return
+        if (now - endedSince < 350L) return
         endedSince = 0L
         repairing = true
         Log.i(TAG, "queue did not advance at the end of a track; handing off")
@@ -144,6 +155,43 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "finished track handoff failed", e)
+            } finally {
+                repairing = false
+            }
+            refresh()
+        }
+    }
+
+    private fun repairStalledTail(snapshot: PlaybackSnapshot) {
+        val duration = snapshot.durationSeconds
+        val position = snapshot.positionSeconds
+        val nearTail = snapshot.state == TransportState.PLAYING && !snapshot.loading &&
+            duration > 0.0 && position + 2.0 >= duration
+        if (!nearTail) {
+            tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (snapshot.trackId != tailTrackId) {
+            tailTrackId = snapshot.trackId; tailAnchorPos = position; tailAnchorAt = now
+            return
+        }
+        if (kotlin.math.abs(position - tailAnchorPos) > 0.05) {
+            tailAnchorPos = position; tailAnchorAt = now
+            return
+        }
+        val stalledFor = if (tailAnchorAt == 0L) 0L else now - tailAnchorAt
+        if (stalledFor < 3_000L) return
+        tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L
+        if (repairing || !snapshot.hasNext) return
+        repairing = true
+        Log.i(TAG, "audio clock stuck ${stalledFor}ms before the end; handing off")
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { calls.withLock { bridge.next(); bridge.play() } }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "stalled tail handoff failed", e)
             } finally {
                 repairing = false
             }
