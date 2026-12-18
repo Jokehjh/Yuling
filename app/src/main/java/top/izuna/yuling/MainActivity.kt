@@ -287,6 +287,7 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         if (!AudioFocus.acquire(context, bridge)) {
             message = context.getString(R.string.focus_denied)
         } else {
+            PlaybackIntent.userPlaying()
             action { bridge.playLibrary(index) }
         }
     }
@@ -294,6 +295,7 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         val current = shell.playback
         if (current.state == TransportState.PLAYING || (current.loading && current.state != TransportState.PAUSED)) {
             action {
+                PlaybackIntent.userPaused()
                 AudioFocus.clearResume()
                 bridge.pause()
                 AudioFocus.abandon()
@@ -301,6 +303,7 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         } else if (!AudioFocus.acquire(context, bridge)) {
             message = context.getString(R.string.focus_denied)
         } else {
+            PlaybackIntent.userPlaying()
             action { bridge.play() }
         }
     }

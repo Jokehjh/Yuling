@@ -138,6 +138,7 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Match SalamPlayer: task dismissal pauses and checkpoints; ordinary backgrounding plays on.
         scope.launch {
+            PlaybackIntent.userPaused()
             withContext(Dispatchers.IO) {runCatching {FoliaApp.from(this@PlaybackService).bridge.pause()}}
             AudioFocus.clearResume();AudioFocus.abandon();pauseAllPlayersAndStopSelf()
         }

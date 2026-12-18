@@ -175,6 +175,8 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     }
 
     private fun repairStalledTail(snapshot: PlaybackSnapshot) {
+        // A pause the user pressed stays paused. Nothing here may override a finger on the button.
+        if (!PlaybackIntent.wantsPlay) { tailTrackId = Long.MIN_VALUE; tailAnchorPos = -1.0; tailAnchorAt = 0L; return }
         val duration = snapshot.durationSeconds
         val position = snapshot.positionSeconds
         // No state gate. A pause we did not ask for is exactly the failure: the transport stops at
@@ -224,6 +226,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
      * distinction is that a user pause always arrives through [handleSetPlayWhenReady].
      */
     private fun resumeUnaskedPause(snapshot: PlaybackSnapshot) {
+        if (!PlaybackIntent.wantsPlay) { pausedSince = 0L; return }
         val now = SystemClock.uptimeMillis()
         val eligible = snapshot.state == TransportState.PAUSED && !snapshot.loading &&
             now - lastPauseRequestAt >= 3_000L && snapshot.durationSeconds > 0.0
@@ -253,7 +256,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
      * when a stream stalls mid-song and the decoder never reports `Ended`.
      */
     private fun repairFrozenTransport(snapshot: PlaybackSnapshot) {
-        if (repairing) return
+        if (repairing || !PlaybackIntent.wantsPlay) return
         val movable = snapshot.state == TransportState.PLAYING || snapshot.state == TransportState.PAUSED
         val now = SystemClock.uptimeMillis()
         if (!movable || snapshot.loading || snapshot.durationSeconds <= 0.0 ||
@@ -330,7 +333,8 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if(playWhenReady&&!AudioFocus.acquire(appContext,bridge)) return Futures.immediateFailedFuture<Void>(IllegalStateException("Audio focus denied"))
-        if(!playWhenReady) {lastPauseRequestAt=SystemClock.uptimeMillis();AudioFocus.clearResume();AudioFocus.abandon()}
+        if(playWhenReady) PlaybackIntent.userPlaying()
+        else {PlaybackIntent.userPaused();lastPauseRequestAt=SystemClock.uptimeMillis();AudioFocus.clearResume();AudioFocus.abandon()}
         return runBridge {if(playWhenReady) bridge.play() else bridge.pause()}
     }
 

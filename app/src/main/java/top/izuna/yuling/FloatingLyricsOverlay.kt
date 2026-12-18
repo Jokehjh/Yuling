@@ -434,6 +434,7 @@ internal class FloatingLyricsController(private val app: FoliaApp) {
                 rescheduleHideControls()
                 val playingNow = lastSnapshot?.state == TransportState.PLAYING
                 scope.launch(Dispatchers.IO) {
+                    if (playingNow) PlaybackIntent.userPaused() else PlaybackIntent.userPlaying()
                     runCatching { if (playingNow) app.bridge.pause() else app.bridge.play() }
                     PlaybackService.requestRefresh()
                 }
