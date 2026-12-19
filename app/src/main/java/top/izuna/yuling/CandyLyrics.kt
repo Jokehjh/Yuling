@@ -88,6 +88,12 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var renderedOnce = false
     private var lastFailure: String? = null
     private var expectingLyrics = false
+    /**
+     * 页面上是不是还挂着能画的歌。舞台被挂回池里时 WebView 不会自己清场，
+     * 靠这个标记在「确实回到无曲目」时补一次清场，而不是在每次离场时都清 ——
+     * 离场就清会让页面报无词，把状态打成 2，回来后遮罩撤不掉。
+     */
+    private var pageHasSong = false
 
 
     /** 页面把状态与错误回抛给 Compose，界面文案仍由原生的那套提示负责。 */
@@ -238,7 +244,9 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
 
     fun update(owner: ArtworkOwner?, snapshot: PlaybackSnapshot, options: CandyOptions, active: Boolean) {
         if (released) return
-        if (owner != songOwner) {
+        // 第二个条件：舞台离场时 songOwner 被置空，但页面上的歌还在。此时再进「无曲目」
+        // 状态，owner 与 songOwner 都是 null，光比相等不会进场，上一首的词就一直挂着。
+        if (owner != songOwner || (owner == null && pageHasSong)) {
             val previous = songOwner
             songOwner = owner
             songJob?.cancel()
@@ -252,7 +260,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 // 不漏记的话「无封面歌 → 有封面歌」会一直卡在「暂无歌词」，因为新页面报的 1 被当成重复挡掉。
                 lastStatus = 2
                 onStatus(2)
-                clearSong()
+                if (pageHasSong) {
+                    clearSong()
+                    pageHasSong = false
+                } else pendingSong = null
             } else loadLines(owner, snapshot)
         }
         if (options != lastOptions) {
@@ -474,6 +485,7 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val payload = songJson(owner, snapshot, lines, pos.coerceAtLeast(0L))
         if (payload == null) {
             pendingSong = null
+            pageHasSong = false
             // 明确让引擎清场，别让上一首的词继续挂在屏幕上。
             push(JSONObject().apply {
                 put("k", "song")
@@ -488,7 +500,15 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             return
         }
         pendingSong = payload
+        pageHasSong = true
         push(payload)
+        // 宿主侧自己把状态拉回正常：不能指望页面回调 —— 页面在整个生命周期里
+        // 只在第一次出帧时报过 1，之后靠 setSong 补报；只要那一条没送到，
+        // 「无可用歌词」的遮罩就会盖住已经在画的糖果。这里兜一道底。
+        if (lastStatus != 1) {
+            lastStatus = 1
+            onStatus(1)
+        }
     }
 
     private data class Word(val text: String, val a: Long, val b: Long)
@@ -611,10 +631,9 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         songJob?.cancel()
         pendingSong = null
         expectingLyrics = false
-        // 必须把页面上的歌也清掉：songOwner 已经置空，下次若是在「没有曲目」的状态下进来，
-        // update() 里 owner == songOwner 成立、不会走清场分支，上一首的词就会一直挂在屏幕上，
-        // 时间轴还会被新推的 clock 拖着走 —— 看起来就是在放一首不相干的歌。
-        clearSong()
+        // 这里不再立刻清场：离场时清场会让页面报「无词」，把状态打成 2，
+        // 而页面在整个生命周期里只报过那一次 1，回来后遮罩就永远撤不掉。
+        // 页面上的歌留着，由 update() 在「确实回到无曲目」时再清（pageHasSong 负责记账）。
         if (pageReady) push(ACTIVE_OFF)
     }
 

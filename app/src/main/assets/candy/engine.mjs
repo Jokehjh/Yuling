@@ -400,6 +400,11 @@ function ec(i, t) {
   const e = Math.floor(t), n = t - e;
   return i[e].float ? 1 : n < 0.5 && i[e - 1]?.float ? 1 - pt(n * 2.6) : i[e + 1]?.float ? pt(1 - (1 - n) * 2.6) : 0;
 }
+/**
+ * @license
+ * Copyright 2010-2025 Three.js Authors
+ * SPDX-License-Identifier: MIT
+ */
 const Fo = "180", Mu = 0, nc = 1, yu = 2, pl = 1, Su = 2, On = 3, ui = 0, We = 1, zn = 2, ci = 0, cr = 1, ic = 2, rc = 3, sc = 4, Eu = 5, Ti = 100, bu = 101, Tu = 102, Au = 103, wu = 104, Ru = 200, Cu = 201, Pu = 202, Lu = 203, ka = 204, Ha = 205, Du = 206, Iu = 207, Uu = 208, Nu = 209, Fu = 210, Ou = 211, Bu = 212, zu = 213, ku = 214, Ga = 0, Va = 1, Wa = 2, ur = 3, Xa = 4, qa = 5, Ya = 6, $a = 7, ml = 0, Hu = 1, Gu = 2, li = 0, Vu = 1, Wu = 2, Xu = 3, qu = 4, Yu = 5, $u = 6, Ku = 7, gl = 300, hr = 301, fr = 302, Ka = 303, Za = 304, qs = 306, Ja = 1e3, wi = 1001, ks = 1002, Ze = 1003, Zu = 1004, cs = 1005, bn = 1006, na = 1007, Ri = 1008, Vn = 1009, _l = 1010, vl = 1011, Wr = 1012, Oo = 1013, Li = 1014, Tn = 1015, es = 1016, Bo = 1017, zo = 1018, Xr = 1020, xl = 35902, Ml = 35899, yl = 1021, Sl = 1022, Mn = 1023, qr = 1026, Yr = 1027, ko = 1028, Ho = 1029, El = 1030, Go = 1031, Vo = 1033, Ds = 33776, Is = 33777, Us = 33778, Ns = 33779, Qa = 35840, ja = 35841, to = 35842, eo = 35843, no = 36196, io = 37492, ro = 37496, so = 37808, ao = 37809, oo = 37810, co = 37811, lo = 37812, uo = 37813, ho = 37814, fo = 37815, po = 37816, mo = 37817, go = 37818, _o = 37819, vo = 37820, xo = 37821, Mo = 36492, yo = 36494, So = 36495, Eo = 36283, bo = 36284, To = 36285, Ao = 36286, Ju = 3200, Qu = 3201, ju = 0, th = 1, ii = "", He = "srgb", dr = "srgb-linear", Hs = "linear", ce = "srgb", Gi = 7680, ac = 519, eh = 512, nh = 513, ih = 514, bl = 515, rh = 516, sh = 517, ah = 518, oh = 519, oc = 35044, Fr = 35048, cc = "300 es", An = 2e3, Gs = 2001;
 class Mr {
   /**
@@ -10878,7 +10883,6 @@ class cf extends rn {
 function Pc(i, t, e, n) {
   const r = lf(n);
   switch (e) {
-    // https://registry.khronos.org/OpenGL-Refpages/es3.0/html/glTexImage2D.xhtml
     case yl:
       return i * t;
     case ko:
@@ -10895,27 +10899,23 @@ function Pc(i, t, e, n) {
       return i * t * 4 / r.components * r.byteLength;
     case Vo:
       return i * t * 4 / r.components * r.byteLength;
-    // https://registry.khronos.org/webgl/extensions/WEBGL_compressed_texture_s3tc_srgb/
     case Ds:
     case Is:
       return Math.floor((i + 3) / 4) * Math.floor((t + 3) / 4) * 8;
     case Us:
     case Ns:
       return Math.floor((i + 3) / 4) * Math.floor((t + 3) / 4) * 16;
-    // https://registry.khronos.org/webgl/extensions/WEBGL_compressed_texture_pvrtc/
     case ja:
     case eo:
       return Math.max(i, 16) * Math.max(t, 8) / 4;
     case Qa:
     case to:
       return Math.max(i, 8) * Math.max(t, 8) / 2;
-    // https://registry.khronos.org/webgl/extensions/WEBGL_compressed_texture_etc/
     case no:
     case io:
       return Math.floor((i + 3) / 4) * Math.floor((t + 3) / 4) * 8;
     case ro:
       return Math.floor((i + 3) / 4) * Math.floor((t + 3) / 4) * 16;
-    // https://registry.khronos.org/webgl/extensions/WEBGL_compressed_texture_astc/
     case so:
       return Math.floor((i + 3) / 4) * Math.floor((t + 3) / 4) * 16;
     case ao:
@@ -10944,12 +10944,10 @@ function Pc(i, t, e, n) {
       return Math.floor((i + 11) / 12) * Math.floor((t + 9) / 10) * 16;
     case xo:
       return Math.floor((i + 11) / 12) * Math.floor((t + 11) / 12) * 16;
-    // https://registry.khronos.org/webgl/extensions/EXT_texture_compression_bptc/
     case Mo:
     case yo:
     case So:
       return Math.ceil(i / 4) * Math.ceil(t / 4) * 16;
-    // https://registry.khronos.org/webgl/extensions/EXT_texture_compression_rgtc/
     case Eo:
     case bo:
       return Math.ceil(i / 4) * Math.ceil(t / 4) * 8;
@@ -10987,6 +10985,11 @@ typeof __THREE_DEVTOOLS__ < "u" && __THREE_DEVTOOLS__.dispatchEvent(new CustomEv
   revision: Fo
 } }));
 typeof window < "u" && (window.__THREE__ ? console.warn("WARNING: Multiple instances of Three.js being imported.") : window.__THREE__ = Fo);
+/**
+ * @license
+ * Copyright 2010-2025 Three.js Authors
+ * SPDX-License-Identifier: MIT
+ */
 function kl() {
   let i = null, t = !1, e = null, n = null;
   function r(s, a) {
@@ -16642,83 +16645,56 @@ function A0(i) {
   switch (i) {
     case 5126:
       return o0;
-    // FLOAT
     case 35664:
       return c0;
-    // _VEC2
     case 35665:
       return l0;
-    // _VEC3
     case 35666:
       return u0;
-    // _VEC4
     case 35674:
       return h0;
-    // _MAT2
     case 35675:
       return f0;
-    // _MAT3
     case 35676:
       return d0;
-    // _MAT4
     case 5124:
     case 35670:
       return p0;
-    // INT, BOOL
     case 35667:
     case 35671:
       return m0;
-    // _VEC2
     case 35668:
     case 35672:
       return g0;
-    // _VEC3
     case 35669:
     case 35673:
       return _0;
-    // _VEC4
     case 5125:
       return v0;
-    // UINT
     case 36294:
       return x0;
-    // _VEC2
     case 36295:
       return M0;
-    // _VEC3
     case 36296:
       return y0;
-    // _VEC4
     case 35678:
-    // SAMPLER_2D
     case 36198:
-    // SAMPLER_EXTERNAL_OES
     case 36298:
-    // INT_SAMPLER_2D
     case 36306:
-    // UNSIGNED_INT_SAMPLER_2D
     case 35682:
       return S0;
     case 35679:
-    // SAMPLER_3D
     case 36299:
-    // INT_SAMPLER_3D
     case 36307:
       return E0;
     case 35680:
-    // SAMPLER_CUBE
     case 36300:
-    // INT_SAMPLER_CUBE
     case 36308:
-    // UNSIGNED_INT_SAMPLER_CUBE
     case 36293:
       return b0;
     case 36289:
-    // SAMPLER_2D_ARRAY
     case 36303:
-    // INT_SAMPLER_2D_ARRAY
     case 36311:
-    // UNSIGNED_INT_SAMPLER_2D_ARRAY
     case 36292:
       return T0;
   }
@@ -16802,83 +16778,56 @@ function q0(i) {
   switch (i) {
     case 5126:
       return w0;
-    // FLOAT
     case 35664:
       return R0;
-    // _VEC2
     case 35665:
       return C0;
-    // _VEC3
     case 35666:
       return P0;
-    // _VEC4
     case 35674:
       return L0;
-    // _MAT2
     case 35675:
       return D0;
-    // _MAT3
     case 35676:
       return I0;
-    // _MAT4
     case 5124:
     case 35670:
       return U0;
-    // INT, BOOL
     case 35667:
     case 35671:
       return N0;
-    // _VEC2
     case 35668:
     case 35672:
       return F0;
-    // _VEC3
     case 35669:
     case 35673:
       return O0;
-    // _VEC4
     case 5125:
       return B0;
-    // UINT
     case 36294:
       return z0;
-    // _VEC2
     case 36295:
       return k0;
-    // _VEC3
     case 36296:
       return H0;
-    // _VEC4
     case 35678:
-    // SAMPLER_2D
     case 36198:
-    // SAMPLER_EXTERNAL_OES
     case 36298:
-    // INT_SAMPLER_2D
     case 36306:
-    // UNSIGNED_INT_SAMPLER_2D
     case 35682:
       return G0;
     case 35679:
-    // SAMPLER_3D
     case 36299:
-    // INT_SAMPLER_3D
     case 36307:
       return V0;
     case 35680:
-    // SAMPLER_CUBE
     case 36300:
-    // INT_SAMPLER_CUBE
     case 36308:
-    // UNSIGNED_INT_SAMPLER_CUBE
     case 36293:
       return W0;
     case 36289:
-    // SAMPLER_2D_ARRAY
     case 36303:
-    // INT_SAMPLER_2D_ARRAY
     case 36311:
-    // UNSIGNED_INT_SAMPLER_2D_ARRAY
     case 36292:
       return X0;
   }
@@ -17158,7 +17107,13 @@ function dm(i) {
 }
 function pm(i) {
   let t = "ENVMAP_MODE_REFLECTION";
-  return i.envMap && i.envMapMode === fr && (t = "ENVMAP_MODE_REFRACTION"), t;
+  if (i.envMap)
+    switch (i.envMapMode) {
+      case fr:
+        t = "ENVMAP_MODE_REFRACTION";
+        break;
+    }
+  return t;
 }
 function mm(i) {
   let t = "ENVMAP_BLENDING_NONE";
@@ -17180,7 +17135,7 @@ function gm(i) {
   const t = i.envMapCubeUVHeight;
   if (t === null) return null;
   const e = Math.log2(t) - 2, n = 1 / t;
-  return { texelWidth: 1 / (3 * Math.max(Math.pow(2, e), 112)), texelHeight: n, maxMip: e };
+  return { texelWidth: 1 / (3 * Math.max(Math.pow(2, e), 7 * 16)), texelHeight: n, maxMip: e };
 }
 function _m(i, t, e, n) {
   const r = i.getContext(), s = e.defines;
@@ -21978,7 +21933,11 @@ function Rg(i, t, e, n, r, s, a, o, c, l = 0, u) {
   const x = [];
   let A = T.reduce((D, O) => D + O.span + O.space, 0);
   const S = t > 1300 ? [7.4, 8.7, 6.5, 5.4, 7.2, 9][e % 6] : t > 800 ? 5.9 : 4.5, M = [14, 17, 18, 19, 21].includes(r) && d > 0 && A >= 4.6, R = [12, 16, 22, 23].includes(r), P = Math.min(
-    t < 900 ? 4 : 3,
+    // 上限放到 4（原来是宽屏 3、窄屏 4）：快歌两句被合并成一行时（32 字很常见），
+    // 3 行会把每行顶到 10 字以上、超出 max 行宽，字号被挤到看不清、最右侧的字贴出画面。
+    // 给到 4 行后由 em 的高度项接管，字明显变大，也不会溢出；再往上加行会让
+    // 单句字号反而不如整句成段的观感统一，所以封在 4。
+    4,
     Math.max(M ? 2 : 1, Math.ceil(A / (R && t > 1300 ? 9.7 : S)))
   );
   for (let D = 0; D < P && T.length; D++) {

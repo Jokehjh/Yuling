@@ -540,6 +540,10 @@ function setSong(data) {
   startEngine();
   // 立刻画一帧：从「冻住的上一帧」直接跳到新歌，不用等下一次 rAF 节流。
   paintStatic();
+  // 有词就必须把状态报回「正常」：reportReady 一辈子只报一次 1，页面一旦被清过场
+  // （切歌、换舞台、无曲目），status 会停在 2，宿主的「无可用歌词」遮罩就再也撤不掉，
+  // 画面明明在画却被一整块不透明底盖住。这里每次拿到能画的歌都补报一次。
+  tellStatus(1);
 }
 
 function setOptions(data) {
