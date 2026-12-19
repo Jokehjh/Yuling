@@ -43,7 +43,11 @@ internal object LyricStagePool {
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        runCatching { activity.addContentView(next, ViewGroup.LayoutParams(1, 1)) }
+        // 挂不上窗口（Activity 正在销毁、窗口已 detach）就直接放弃这次：
+        // 记下来当藏身处的话，舞台会被塞进一个不在窗口树里的容器，
+        // WebView 既拿不到可见性事件也不上屏，看起来就跟「卡住/不画」一样。
+        val attached = runCatching { activity.addContentView(next, ViewGroup.LayoutParams(1, 1)) }.isSuccess
+        if (!attached) return null
         host = next
         hostActivity = activity
         // 换了窗口（理论上只有重建 Activity 才会发生）：把还活着的舞台搬回新窗户里。

@@ -186,10 +186,14 @@ function frameOk() { frameErrors = 0; }
 // WebGL 上下文丢失（锁屏、后台被系统回收 GL 资源时很常见）以前是终局：
 // engineFailed 一置，画面永久黑掉，只能退出重进。现在丢掉旧引擎，隔一拍重建。
 let rebuilds = 0;
+let engineBoots = 0;
 function rebuildEngine() {
   if (rebuilds >= 3) { fail('webgl context lost'); return; }
   rebuilds += 1;
   engineFailed = false;
+  // 旧引擎必须 dispose：它会摘掉 webglcontextlost 监听、释放渲染器与纹理，
+  // 只把 canvas 从 DOM 摘掉的话，引擎对象和 GL 资源会一直挂着。
+  try { engine?.dispose?.(); } catch (_) { /* 上下文已经没了，dispose 失败无所谓 */ }
   engine = null;
   // 旧画布必须摘掉：createCandyEngine 会再 append 一个，两个 canvas 叠着会重复绘制、吃着两份显存。
   for (const stale of stage.querySelectorAll('canvas')) stale.remove();
@@ -202,6 +206,8 @@ function rebuildEngine() {
     startEngine();
     forcePaint = true;
     lastDrawnMs = -1;
+    // startEngine 里的 warmUp 会画一帧假词再清屏，这里必须马上用真歌补回来，否则会黑一帧。
+    paintStatic();
     if (!raf) raf = requestAnimationFrame(frame);
   }, 400);
 }
@@ -222,8 +228,10 @@ function startEngine() {
   try {
     engine = createCandyEngine(stage, { onContextLost: () => rebuildEngine() });
   } catch (error) {
-    engineFailed = true;
+    // 创建失败（GPU 进程刚被杀、上下文名额被占）多数是临时的：限次重试，不要一次就永久黑屏。
     tell('onError', error && error.message ? error.message : String(error));
+    if (engineBoots < 2) { engineBoots += 1; setTimeout(() => { engineFailed = false; startEngine(); }, 600); return; }
+    engineFailed = true;
     show('糖果派对引擎启动失败。');
     return;
   }
@@ -264,22 +272,48 @@ function clearStage() {
   const canvas = stage.querySelector('canvas');
   if (!canvas) return;
   let gl = null;
+  let prevFbo = null;
+  let prevView = null;
   try { gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); } catch (_) { return; }
   if (!gl) return;
   try {
+    // 引擎每帧自己切 framebuffer / scissor，这里必须显式回到默认帧缓冲、关掉裁剪，
+    // 否则 clear 擦的是引擎留下的某个离屏 FBO（或者只擦了屏幕一小块），
+    // 预热假词/上一首的最后一帧就留在屏幕上了。
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.disable(gl.SCISSOR_TEST);
+    prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    prevView = gl.getParameter(gl.VIEWPORT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.colorMask(true, true, true, true);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-  } catch (_) { /* 上下文丢了就算了，下一帧会自己重建 */ }
+    gl.flush();
+  } finally {
+    // 这一趟只是替引擎擦一下默认帧缓冲，引擎自己的 FBO/viewport 要还回去，
+    // 不然写在多遍后处理链路里的引擎可能把下一帧画到错误的缓冲上（黑屏或残影）。
+    try {
+      if (prevFbo) gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+      if (prevView) gl.viewport(prevView[0], prevView[1], prevView[2], prevView[3]);
+    } catch (_) { /* 上下文丢了就算了，下一帧会自己重建 */ }
+  }
 }
 
+let lastPaintAt = 0;
+// 11ms：120Hz 屏每两帧画一次（约 60fps），90Hz 屏仍然每帧画（约 90fps），都不掉观感。
+const MIN_PAINT_GAP_MS = 11;
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || document.hidden || !song || !engine || engineFailed) return;
   if (held && holdAt && now - holdAt > HOLD_TIMEOUT_MS) { held = false; holdAt = 0; forcePaint = true; lastDrawnMs = -1; }
+  // 时间必须每帧都推进，但「画」不必：90/120Hz 屏上满帧全量重绘（还带后处理）足以把 GPU 吃满。
+  // 限到约 60fps，界面观感没有任何区别，掉帧和发热会明显下降。强制重绘（切歌、旋转）不受此限。
   advance(now);
   sampleEnergy(now);
-  // 和原版一致：每个 vsync 都画一帧，只有「同一毫秒且没有强制重绘」才跳过。
-  // 播放时 time 一直在走，所以就是屏幕满帧（90/120Hz 也吃满）；暂停/冻结时自然停在 0 帧。
+  if (!forcePaint && now - lastPaintAt < MIN_PAINT_GAP_MS) return;
+  lastPaintAt = now;
+  // 即使通过了帧率限流，同一毫秒也不重复画：暂停/冻结时画面就停在那儿，不再空耗。
   const ms = held ? holdMs : clockPos;
   if (!forcePaint && ms === lastDrawnMs) return;
   forcePaint = false;
@@ -327,9 +361,12 @@ const BEAT_GAP_MS = 190;
 function detectBeat(now, bass, lowMid, power) {
   const mix = bass * 0.72 + lowMid * 0.22 + power * 0.06;
   const rise = mix - beatFloor;
-  beatFloor = beatFloor * 0.82 + mix * 0.18;
+  // 基线快抬慢降：鼓点过后基线立刻跟上，连击不会串成一片；安静下来再慢慢回落。
+  // 原来固定 0.18 的慢 EMA 在一直很响的流行歌里会把基线顶到 0.9，门限跟着涨到 0.25，
+  // 结果整首歌都踩不到点，动画看着就是「跟不上节奏」。
+  beatFloor = mix > beatFloor ? beatFloor * 0.55 + mix * 0.45 : beatFloor * 0.94 + mix * 0.06;
   if (now - beatAt < BEAT_GAP_MS) return;
-  if (rise < Math.max(0.035, beatFloor * 0.28)) return;
+  if (rise < Math.max(0.026, beatFloor * 0.11)) return;
   beatAt = now;
   // 冲击强度：涨幅越大越狠，短音不会一下子顶满。
   beatHit = clamp(Math.max(0.55, Math.min(1, rise / Math.max(0.08, beatFloor * 2.2))), 0, 1);
@@ -389,7 +426,9 @@ function toEngineWords(words, lineStart, lineEnd) {
     const b = Number(word.b);
     const startMs = Math.max(0, Number.isFinite(a) && word.a != null ? a : lineStart);
     const endMs = Math.max(startMs + 1, Number.isFinite(b) && word.b != null ? b : lineEnd);
-    out.push({ text, startMs, endMs, spaceBefore: pendingSpace || /^\s/.test(raw) });
+    // 第一个词不吃 spaceBefore：LRC 常见「] 歌词」这种行首空格，text 已 trim，
+    // 但空格词留下的 pendingSpace 还在，会让整行被推右一个字宽。
+    out.push({ text, startMs, endMs, spaceBefore: out.length > 0 && (pendingSpace || /^\s/.test(raw)) });
     pendingSpace = /\s+$/u.test(raw);
   }
   return out;
@@ -400,13 +439,23 @@ function evenWords(text, start, end) {
   const chars = Array.from(text);
   const span = Math.max(120, end - start);
   // 不再给每个字强塞 60ms：长句/快歌会被推出行尾，看着就是「后半句没唱」。
-  const step = Math.max(1, Math.floor(span / Math.max(1, chars.length)));
-  return chars.map((ch, index) => ({
-    text: ch,
-    startMs: Math.min(start + index * step, end),
-    endMs: Math.min(end, start + index * step + step),
-    spaceBefore: false,
-  }));
+  const visible = chars.filter((ch) => ch.trim() !== '');
+  const step = Math.max(1, Math.floor(span / Math.max(1, visible.length)));
+  const out = [];
+  let pendingSpace = false;
+  for (const ch of chars) {
+    if (ch.trim() === '') { pendingSpace = true; continue; }
+    const index = out.length;
+    out.push({
+      text: ch,
+      startMs: Math.min(start + index * step, end),
+      endMs: Math.min(end, start + index * step + step),
+      // 空格不该占一个时间片、也不该被画出来；但英文词距要留住，记进下一个字的 spaceBefore。
+      spaceBefore: pendingSpace,
+    });
+    pendingSpace = false;
+  }
+  return out;
 }
 
 function toEngineSong(data) {
@@ -460,8 +509,12 @@ function toEngineSong(data) {
 function setSong(data) {
   const next = toEngineSong(data);
   drawn = 0;
-  readyReported = false;
+  // readyReported 不能在这里重置：整个页面生命周期只报一次「就绪」。
+  // 每首歌都重报的话，宿主那边的 expectingLyrics 会被误清，切歌瞬间就会闪一下「暂无歌词」。
   held = false;
+  holdAt = 0;
+  pauseAligned = false;
+  frameErrors = 0;
   if (!next) {
     song = null;
     show('');
@@ -577,11 +630,21 @@ window.CandyHost = {
         break;
       case 'active':
         active = !!data.on;
-        if (!active) { advance(performance.now()); }
-        else {
-          // 回前台只重置自己的时钟基准。hostPos 是宿主最后报的「音乐在哪」，
-          // 拿画面位置去覆盖它等于把误差写进基准，接下来每一帧都在错的位置上追。
+        if (!active) {
+          // 进后台：把画面推进到此刻，并把「宿主位置」锚在这个位置。
+          // 后台期间宿主不再推 clock，hostAt 会停在进后台的那一刻；
+          // 回来后 target 会把整段后台时长都算进去（锁屏一小时就是 +3600000ms），第一帧直接飞掉。
+          advance(performance.now());
+          hostPos = clockPos;
+          hostAt = performance.now();
+        } else {
+          // 回前台：画面直接对齐到宿主最后报的位置（只许追上、不许退回），
+          // 然后把两个计时起点都归到「现在」。
+          // 不这么做的话，后台期间没有帧、clockAt 停在进后台那一刻，
+          // 回来第一帧的 dt 会被夹到 500ms —— 用户看到的就是「切回来歌词跳了半秒」。
+          if (hostPos > clockPos) clockPos = hostPos;
           clockAt = performance.now();
+          hostAt = clockAt;
           forcePaint = true; lastDrawnMs = -1;
           resize();
         }

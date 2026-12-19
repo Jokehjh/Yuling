@@ -77,7 +77,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var songJob: Job? = null
     private var lastClockAt = 0L
     private var lastStatus = -1
-    private var lastClockPayload: String? = null
     // 上一次「播放器真的上报了新位置」的时刻：位置只在引擎快照里变，隔 250ms 才更新一次。
     // 用「已知位置 + 距上次更新过了多久」补正，才是 unbiased 的真实位置；
     // 旧写法 max(raw, projected) 只许前进、从不回退，暂停时多推的那一截会被永久保留，
@@ -95,7 +94,9 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private val nativeBridge = CandyJsBridge(
         status = { code ->
             if (!released) {
-                if (code == 1) { renderedOnce = true; expectingLyrics = false }
+                // 注意只置 renderedOnce：expectingLyrics 属于「这首词的拉取」，
+                // 只能在 loadLines 自己结束时清。页面报就绪不代表词到了。
+                if (code == 1) renderedOnce = true
                 // 还在等这一首的词时，页面自己报的「无词」不算数，不然切歌会闪一下「暂无歌词」。
                 val ignored = code == 2 && expectingLyrics
                 if (!ignored && code != lastStatus) {
@@ -111,13 +112,26 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
             }
         },
+        scriptError = { message ->
+            // window.onerror / unhandledrejection 会把任何一次零星脚本异常送进来。
+            // 画面只要已经出过帧，引擎就是好的：这种错误只留痕，不能把整个舞台判失败，
+            // 否则一次偶发异常就永久黑屏，用户只能退出重进。
+            if (!released) {
+                lastFailure = message
+                if (!renderedOnce) {
+                    onFailure(message)
+                    if (lastStatus != 3) { lastStatus = 3; onStatus(3) }
+                }
+            }
+        },
         pageReady = {
             if (!released && !pageReady) {
                 pageReady = true
                 pendingSong?.let(::push)
                 lastOptions?.let { push(optionsJson(it)) }
                 lastActive?.let { push(if (it) ACTIVE_ON else ACTIVE_OFF) }
-                lastClockPayload?.let(::push)
+                // 不重放上一次的 clock：时钟是易失状态，几分钟前的旧位置会被页面当成「现在」，
+                // 先闪一下再等下一次推送纠正。歌曲本身已经带了 pos，够用了。
             }
         },
     )
@@ -233,7 +247,13 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             clockRaw = -1L; clockRawAt = 0L; clockSent = -1L
             // 先冻住上一帧：新歌词没到之前不空窗、也不让旧歌继续往前走。
             if (previous != null && owner != null && renderedOnce && pageReady) push(HOLD)
-            if (owner == null) { onStatus(2); clearSong() } else loadLines(owner, snapshot)
+            if (owner == null) {
+                // 这里必须同步 lastStatus：页面自己也会报状态，去重是按 lastStatus 比的，
+                // 不漏记的话「无封面歌 → 有封面歌」会一直卡在「暂无歌词」，因为新页面报的 1 被当成重复挡掉。
+                lastStatus = 2
+                onStatus(2)
+                clearSong()
+            } else loadLines(owner, snapshot)
         }
         if (options != lastOptions) {
             lastOptions = options
@@ -342,7 +362,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             put("playing", playing)
             if (seek) put("seek", true)
         }.toString()
-        lastClockPayload = payload
         push(payload)
     }
 
@@ -484,38 +503,28 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val valid = lines.filter { it.text.isNotBlank() }
         for ((lineIndex, line) in valid.withIndex()) {
             val nextStart = valid.getOrNull(lineIndex + 1)?.startMs ?: Long.MAX_VALUE
-            val words = wordsOf(line, nextStart)
+            val lineEnd = lineEndOf(line, nextStart)
+            val words = wordsOf(line, lineEnd)
             if (words.isEmpty()) continue
-            // 原版就是「一句一行、词交给引擎」，拆句/入场/镜头全归引擎编排。
-            // 只有一句宽过一屏（引擎的自动拆句赌不中时会丢半句）才在这里按原版的做法拆成多段摆。
-            val rows = splitRows(words)
-            for ((index, row) in rows.withIndex()) {
-                // 文字用原版口径：整句原文（line.text）。之前用 words 拼出来的字符串，
-                // 只要有一个词没落进 cover 的区间，拼出来的句子就少字 —— 那就是漏字。
-                // words 只负责时间，引擎会自己把词对齐到 text 上（找不到就按均分兜底）。
-                val text = if (rows.size == 1) line.text.trim() else row.joinToString("") { it.text }
-                val start = row.first().a.coerceAtLeast(0L)
-                // 原版的 endTime 就是「下一句开口」；这里照同口径：延到下一行起点，但不越过它。
-                val rawEnd = if (index == rows.lastIndex) max(row.last().b, line.lineEndMs) else row.last().b
-                val end = max(start + 20L, minOf(rawEnd, nextStart - 1L).coerceAtLeast(start + 20L))
-                payload.put(JSONObject().apply {
-                    put("t", start)
-                    put("e", end)
-                    put("s", text)
-                    if (index == rows.lastIndex) {
-                        line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
+            // 一句一行、词交给引擎：拆句 / 入场 / 镜头全归引擎编排，宿主不再自己拆。
+            // 曾经在这里按估算宽度拆句，结果引擎在句子中间就换镜头，后半句的字还没入场画面就走了 ——
+            // 那就是用户说的「漏字」。文字一律用整句原文，words 只负责时间（引擎对不上就按均分兜底）。
+            // 起点用第一个词的起点、行尾用 lineEnd，和 wordsOf 同一套口径，词不会跨进下一句。
+            payload.put(JSONObject().apply {
+                put("t", words.first().a.coerceAtLeast(0L))
+                put("e", lineEnd)
+                put("s", line.text.trim())
+                line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
+                put("w", JSONArray().apply {
+                    for (word in words) {
+                        put(JSONObject().apply {
+                            put("s", word.text)
+                            put("a", word.a.coerceAtLeast(0L))
+                            put("b", max(word.a + 1L, word.b))
+                        })
                     }
-                    put("w", JSONArray().apply {
-                        for (word in row) {
-                            put(JSONObject().apply {
-                                put("s", word.text)
-                                put("a", word.a.coerceAtLeast(0L))
-                                put("b", max(word.a + 1L, word.b))
-                            })
-                        }
-                    })
                 })
-            }
+            })
         }
         if (payload.length() == 0) return null
         val duration = snapshot.durationSeconds
@@ -531,19 +540,25 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     }
 
     /**
+     * 一句的行尾，只此一份口径：
+     * 自然长度是「最后一个词唱完」或 lineEndMs，但绝不越过下一句的起点 —— 否则这一句的词会跨进下一句。
+     * 同起点的两句（nextStart == startMs）也不能退回「不限长」，那样词会飞到很远。
+     */
+    private fun lineEndOf(line: MonetTickerLine, nextStart: Long): Long {
+        val natural = max(line.startMs + 300L, max(line.endMs, line.lineEndMs))
+        val capped = if (nextStart > line.startMs) minOf(natural, nextStart - 1L) else natural
+        return capped.coerceAtLeast(line.startMs + 20L)
+    }
+
+    /**
      * 逐词时间来自歌词；没有词级时间就按字数均分，保证逐字飞入不丢。
      * 最后统一交给 [LyricTiming.normalize]：起点单调、终点不越行尾 —— 快歌不会把后半句推到下一句。
      */
-    private fun wordsOf(line: MonetTickerLine, nextStart: Long): List<Word> {
+    private fun wordsOf(line: MonetTickerLine, lineEnd: Long): List<Word> {
         val codePoints = line.text.codePoints().toArray()
         if (codePoints.isEmpty()) return emptyList()
         val startMs = line.startMs
-        // 行尾必须和 songJson 里发给引擎的 end 用同一个数：词被 normalize 摊到 endMs，
-        // 如果 endMs 比行尾长，词就会跨到下一句去，引擎把它算进下一行的区间。
-        val endMs = minOf(
-            max(startMs + 300L, max(line.endMs, line.lineEndMs)),
-            if (nextStart > startMs) nextStart - 1L else Long.MAX_VALUE,
-        )
+        val endMs = lineEnd
         val spans = ArrayList<TimedWord>()
         var cursor = 0
         for (index in line.wordTimes.indices) {
@@ -580,17 +595,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         }
         return LyricTiming.normalize(spans, startMs, endMs).map { Word(it.text, it.a, it.b) }
     }
-
-    /**
-     * 一句宽过一屏才会被拆：按原版「长句拆两段摆」的做法均分（最多三段），
-     * 尽量落在标点后面，拆完仍是逐字入场，不合并成整块糖卡。
-     */
-    /**
-     * 一句一行，整句交给引擎。曾经在这里按估算宽度自己拆句，
-     * 结果是引擎在句子中间就换镜头、后半句的字还没入场画面就走了（用户看到的「漏字」）。
-     * 拆句是引擎的职责（splitChance/maxParts），宿主不再插手。
-     */
-    private fun splitRows(words: List<Word>): List<List<Word>> = listOf(words)
 
     /** 页面离开舞台：停掉电平和时钟推送，舞台本身留着（挂进池里），下次进来直接接着用。 */
     fun detachStage() {
@@ -722,6 +726,7 @@ internal fun CandyLyrics(
 class CandyJsBridge(
     private val status: (Int) -> Unit,
     private val failure: (String) -> Unit,
+    private val scriptError: (String) -> Unit,
     private val pageReady: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -733,7 +738,7 @@ class CandyJsBridge(
 
     @JavascriptInterface
     fun onError(message: String) {
-        main.post { failure(message.take(200)) }
+        main.post { scriptError(message.take(200)) }
     }
 
     @JavascriptInterface
