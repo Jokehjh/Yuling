@@ -58,6 +58,7 @@ let playing = false;
 let clockPos = 0;          // 画到哪
 let clockAt = performance.now();
 let clockRate = 1;         // 当前相对速度（诊断用）
+let pauseAligned = false;  // 暂停后是否已经做过那一次微对齐
 let hostPos = 0;           // 宿主最后一次报的位置
 let hostAt = performance.now();
 let active = false;
@@ -65,6 +66,8 @@ let scale = 1;
 let drawn = 0;
 let readyReported = false;
 let held = false;
+let holdAt = 0;
+const HOLD_TIMEOUT_MS = 2600;
 let holdMs = 0;
 let holdEnergy = 0.2;
 let warmed = false;
@@ -95,9 +98,16 @@ function advance(now) {
   const err = clockTarget(now) - clockPos;
   let rate;
   if (!playing) {
-    // 暂停：8ms 内直接冻住；超前的部分允许极缓地往回挪（0.2 秒走完 40ms，看不出是倒退）。
-    if (Math.abs(err) <= 8) rate = 0;
-    else rate = err > 0 ? Math.min(1.3, 1 + err / 200) : Math.max(-0.6, err / 200);
+    // 暂停：画面必须完全冻住。
+    // 旧版按 err 算一个速度（甚至 -0.6 倍速），只要宿主的暂停位置比画面小，
+    // 就会连续几十帧往回挪 —— 已唱亮的字一格一格退回灰色，是肉眼能看见的倒带。
+    // 现在只有在「刚进入暂停」时做一次 ≤40ms 的不可见微对齐，之后一位都不动。
+    if (!pauseAligned) {
+      pauseAligned = true;
+      const capped = clamp(err, -40, 40);
+      if (Math.abs(capped) > 8) clockPos += capped;
+    }
+    rate = 0;
   } else {
     // 播放：8ms 内等速，别让每帧抖动变成画面抖；出错就线性加点速/减点速。
     // 以前只敢 ±15%，宿主每 250ms 才刷一次位置，画面就长期落后两三百毫秒 ——
@@ -144,14 +154,24 @@ function paintStatic() {
   try {
     const ms = held ? holdMs : clockPos;
     engine.draw(song, ms + LEAD_MS, options, energy(), false, null);
+    frameOk();
     lastDrawnMs = ms;
     forcePaint = false;
     drawn += 1;
+    reportReady();
   } catch (error) { fail(error); }
 }
 
+/**
+ * 单帧异常不等于引擎死了：切歌瞬间、歌词数组正在被替换时，draw 抛一下很常见。
+ * 以前这里直接 engineFailed + 停掉 rAF，一次偶发异常就让糖果永久黑屏，只能退出重进。
+ * 现在只记连续失败次数，连续 30 帧（约半秒）都画不出来才判定引擎坏掉。
+ */
+let frameErrors = 0;
 function fail(error) {
   const text = error && error.message ? error.message : String(error || 'unknown');
+  frameErrors += 1;
+  if (frameErrors < 30) return;
   if (!engineFailed) {
     engineFailed = true;
     tell('onError', text);
@@ -160,10 +180,39 @@ function fail(error) {
   if (raf) { cancelAnimationFrame(raf); raf = 0; }
 }
 
+/** 画成功了就把连续失败清零，别让几次隔很久的偶发异常累计成「坏掉」。 */
+function frameOk() { frameErrors = 0; }
+
+// WebGL 上下文丢失（锁屏、后台被系统回收 GL 资源时很常见）以前是终局：
+// engineFailed 一置，画面永久黑掉，只能退出重进。现在丢掉旧引擎，隔一拍重建。
+let rebuilds = 0;
+function rebuildEngine() {
+  if (rebuilds >= 3) { fail('webgl context lost'); return; }
+  rebuilds += 1;
+  engineFailed = false;
+  engine = null;
+  // 旧画布必须摘掉：createCandyEngine 会再 append 一个，两个 canvas 叠着会重复绘制、吃着两份显存。
+  for (const stale of stage.querySelectorAll('canvas')) stale.remove();
+  warmed = false;
+  frameErrors = 0;
+  drawn = 0;
+  readyReported = false;
+  lastWidth = 0; lastHeight = 0;
+  setTimeout(() => {
+    startEngine();
+    forcePaint = true;
+    lastDrawnMs = -1;
+    if (!raf) raf = requestAnimationFrame(frame);
+  }, 400);
+}
+
 function startEngine() {
   if (engine || engineFailed) return;
   const probe = document.createElement('canvas');
-  if (!probe.getContext('webgl2') && !probe.getContext('webgl')) {
+  const probeGl = probe.getContext('webgl2') || probe.getContext('webgl');
+  // 探测用的画布也占一个 GL 上下文名额，探完必须主动丢掉（一些 WebView 只有 8~16 个名额）。
+  probe.width = 0; probe.height = 0;
+  if (!probeGl) {
     engineFailed = true;
     tell('onError', 'webgl unavailable');
     show('这台设备的系统 WebView 没有开启 WebGL，糖果派对无法渲染。');
@@ -171,7 +220,7 @@ function startEngine() {
   }
   lastWidth = 0; lastHeight = 0;
   try {
-    engine = createCandyEngine(stage, { onContextLost: () => fail('webgl context lost') });
+    engine = createCandyEngine(stage, { onContextLost: () => rebuildEngine() });
   } catch (error) {
     engineFailed = true;
     tell('onError', error && error.message ? error.message : String(error));
@@ -226,6 +275,7 @@ function clearStage() {
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (!active || document.hidden || !song || !engine || engineFailed) return;
+  if (held && holdAt && now - holdAt > HOLD_TIMEOUT_MS) { held = false; holdAt = 0; forcePaint = true; lastDrawnMs = -1; }
   advance(now);
   sampleEnergy(now);
   // 和原版一致：每个 vsync 都画一帧，只有「同一毫秒且没有强制重绘」才跳过。
@@ -236,13 +286,23 @@ function frame(now) {
   lastDrawnMs = ms;
   try {
     engine.draw(song, ms + LEAD_MS, options, energy(), false, null);
+    frameOk();
   } catch (error) { fail(error); return; }
   drawn += 1;
-  if (!readyReported && drawn >= 2) {
-    readyReported = true;
-    show('');
-    tellStatus(1);
-  }
+  reportReady();
+}
+
+/**
+ * 只要画面真的出过一帧就算就绪。
+ * 以前要求 drawn >= 2，但暂停进页面时 clockPos 不动，frame 每帧都因
+ * 「同一毫秒不重画」直接 return，drawn 永远停在 1 —— 宿主那边永远收不到就绪，
+ * 界面就一直停在「准备中」，直到用户手动点播放才恢复。
+ */
+function reportReady() {
+  if (readyReported || drawn < 1) return;
+  readyReported = true;
+  show('');
+  tellStatus(1);
 }
 
 /**
@@ -324,8 +384,11 @@ function toEngineWords(words, lineStart, lineEnd) {
       if (raw.length > 0) pendingSpace = true;
       continue;
     }
-    const startMs = Math.max(0, Number(word.a) || lineStart);
-    const endMs = Math.max(startMs + 1, Number(word.b) || lineEnd);
+    // 这里不能用 `|| 缺省`：词的起点合法就可能是 0，0 是 falsy，会被误判成「没给时间」。
+    const a = Number(word.a);
+    const b = Number(word.b);
+    const startMs = Math.max(0, Number.isFinite(a) && word.a != null ? a : lineStart);
+    const endMs = Math.max(startMs + 1, Number.isFinite(b) && word.b != null ? b : lineEnd);
     out.push({ text, startMs, endMs, spaceBefore: pendingSpace || /^\s/.test(raw) });
     pendingSpace = /\s+$/u.test(raw);
   }
@@ -372,7 +435,13 @@ function toEngineSong(data) {
   lines.sort((a, b) => a.timeMs - b.timeMs);
   // 同一毫秒起头的两句会让镜头原地抽搐，错开 1ms 就顺了。
   for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i].timeMs <= lines[i - 1].timeMs) lines[i].timeMs = lines[i - 1].timeMs + 1;
+    if (lines[i].timeMs <= lines[i - 1].timeMs) {
+      // 只挪行起点、不挪词，会让这一行的词早于本行开始，
+      // 引擎把它们算到上一行的区间里：入场顺序乱、镜头在半句中间跳。
+      const delta = lines[i - 1].timeMs + 1 - lines[i].timeMs;
+      lines[i].timeMs += delta;
+      for (const word of lines[i].words) { word.startMs += delta; word.endMs += delta; }
+    }
   }
 
   const duration = Number(data.dur) > 0 ? Number(data.dur) : lines[lines.length - 1].timeMs + 4000;
@@ -403,8 +472,10 @@ function setSong(data) {
     return;
   }
   if (song && song.trackKey !== next.trackKey) show('');
-  audio.smooth = 0.2;
   audio.at = 0;
+  audio.live = false;
+  // 上一首遗留的能量/拍点带到新歌上，第一帧会突然亮一下再掉回去。
+  energyValue = 0; energyAt = 0; beatHit = 0; beatFloor = 0; beatAt = -1e9;
   song = next;
   forcePaint = true;
   lastDrawnMs = -1;
@@ -445,7 +516,7 @@ function setOptions(data) {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 // 真实频谱（Rust FFT，20Hz 推送）：能量值直接吃它，不再假装呼吸。
-const audio = { power: 0, bass: 0, lowMid: 0, treble: 0, live: false, at: 0, smooth: 0.2, resumeAt: 0 };
+const audio = { power: 0, bass: 0, lowMid: 0, treble: 0, live: false, at: 0 };
 
 window.CandyHost = {
   apply(payload) {
@@ -464,10 +535,27 @@ window.CandyHost = {
         playing = !!data.playing;
         hostPos = host;
         hostAt = performance.now();
-        if (!!data.seek || Math.abs(clockTarget(hostAt) - clockPos) > 500) {
+        const target = clockTarget(hostAt);
+        if (!!data.seek) {
           // 拖动进度条/切段这类真正的跳转才硬切。
-          clockPos = clockTarget(hostAt);
-        } else if (wasPlaying && !playing) {
+          clockPos = target;
+          pauseAligned = false;
+        } else if (target - clockPos > 500) {
+          // 掉队太久（页面被系统冻住过、刚恢复）才直接跟上，只许追、不许退。
+          clockPos = target;
+        } else if (target - clockPos < -500) {
+          // 位置数字比画面还靠前一大截，最常见的原因是「暂停」那一刻宿主快照晚了半拍：
+          // 这里如果硬切回去，歌词会整体倒退几秒，已经唱亮的字全部变灰。
+          // 真倒带一定带 seek，走上面那条分支；这条只保持不动，交给 advance 做 ±40ms 微对齐。
+        }
+        if (wasPlaying && !playing) {
+          pauseAligned = false;
+          forcePaint = true;
+          lastDrawnMs = -1;
+        } else if (!wasPlaying && playing) {
+          // 从暂停恢复：clockAt 还停在暂停那一刻，不重置的话第一帧的 dt 会是整段暂停时长
+          // （被夹到 500ms），画面先跳半秒再被拉回来，就是那一下「卡」。
+          clockAt = performance.now();
           forcePaint = true;
           lastDrawnMs = -1;
         }
@@ -483,17 +571,17 @@ window.CandyHost = {
       case 'audio': setAudio(data); break;
       case 'hold':
         // 切歌时先冻住当前帧，等新歌歌词到了再走，避免空窗和旧歌串味。
-        if (song) { holdMs = nowMs(); holdEnergy = energy(); held = true; }
+        // 必须带超时：新歌的词若一直取不到（弱网/无词），这个 held 没有任何人负责解开，
+        // 画面就永久停在上一首的最后一帧，看起来就是「卡死」。
+        if (song) { holdMs = nowMs(); holdEnergy = energy(); held = true; holdAt = performance.now(); }
         break;
       case 'active':
         active = !!data.on;
-        if (!active) { advance(performance.now()); hostPos = clockPos; hostAt = performance.now(); }
+        if (!active) { advance(performance.now()); }
         else {
-          // 回前台时把时间基准和目标一起对齐到当前画面：
-          // 否则第一帧会用「后台待了多久」的 elapsed 直接跳到后面，等宿主 clock 再拉回来就是那一下抖动。
+          // 回前台只重置自己的时钟基准。hostPos 是宿主最后报的「音乐在哪」，
+          // 拿画面位置去覆盖它等于把误差写进基准，接下来每一帧都在错的位置上追。
           clockAt = performance.now();
-          hostPos = clockPos;
-          hostAt = clockAt;
           forcePaint = true; lastDrawnMs = -1;
           resize();
         }

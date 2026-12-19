@@ -39,7 +39,6 @@ import top.izuna.yuling.bridge.PlaybackSnapshot
 import top.izuna.yuling.bridge.TransportState
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import kotlin.math.ceil
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
@@ -79,8 +78,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
     private var lastClockAt = 0L
     private var lastStatus = -1
     private var lastClockPayload: String? = null
-    private var clockStampUptime = 0L
-    private var clockPosition = 0L
     // 上一次「播放器真的上报了新位置」的时刻：位置只在引擎快照里变，隔 250ms 才更新一次。
     // 用「已知位置 + 距上次更新过了多久」补正，才是 unbiased 的真实位置；
     // 旧写法 max(raw, projected) 只许前进、从不回退，暂停时多推的那一截会被永久保留，
@@ -233,10 +230,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             songJob?.cancel()
             expectingLyrics = false
             pendingSong = null
-            clockStampUptime = 0L; clockRaw = -1L; clockRawAt = 0L; clockSent = -1L
+            clockRaw = -1L; clockRawAt = 0L; clockSent = -1L
             // 先冻住上一帧：新歌词没到之前不空窗、也不让旧歌继续往前走。
             if (previous != null && owner != null && renderedOnce && pageReady) push(HOLD)
-            if (owner == null) onStatus(2) else loadLines(owner, snapshot)
+            if (owner == null) { onStatus(2); clearSong() } else loadLines(owner, snapshot)
         }
         if (options != lastOptions) {
             lastOptions = options
@@ -309,6 +306,20 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         }.toString()
     }
 
+    /** 明确让引擎清场：没歌的时候上一首的最后一帧会一直贴着屏幕。 */
+    private fun clearSong() {
+        pendingSong = null
+        push(JSONObject().apply {
+            put("k", "song")
+            put("key", "none")
+            put("title", "")
+            put("artist", "")
+            put("dur", 0L)
+            put("pos", 0L)
+            put("lines", JSONArray())
+        }.toString())
+    }
+
     private fun pushClock(snapshot: PlaybackSnapshot) {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastClockAt < CLOCK_PUSH_MS) return
@@ -324,8 +335,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         val position = (raw + age).coerceAtLeast(0L)
         // 真正的跳转（拖动进度条、切段）才让画面硬切，普通抖动交给页面自己的平滑时钟吸收。
         val seek = clockSent >= 0 && abs(position - clockSent) > SEEK_DRIFT_MS
-        clockStampUptime = now
-        clockPosition = position
         clockSent = position
         val payload = JSONObject().apply {
             put("k", "clock")
@@ -470,9 +479,12 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         positionMs: Long,
     ): String? {
         val payload = JSONArray()
-        for ((lineIndex, line) in lines.withIndex()) {
-            if (line.text.isBlank()) continue
-            val words = wordsOf(line)
+        // 先剔掉空行：间奏的空行如果还留在 nextStart 里，上一句的行尾会被截到空行的位置，
+        // 最后几个字刚到点、行就结束 —— 用户看到的就是「字没演完画面就走了」。
+        val valid = lines.filter { it.text.isNotBlank() }
+        for ((lineIndex, line) in valid.withIndex()) {
+            val nextStart = valid.getOrNull(lineIndex + 1)?.startMs ?: Long.MAX_VALUE
+            val words = wordsOf(line, nextStart)
             if (words.isEmpty()) continue
             // 原版就是「一句一行、词交给引擎」，拆句/入场/镜头全归引擎编排。
             // 只有一句宽过一屏（引擎的自动拆句赌不中时会丢半句）才在这里按原版的做法拆成多段摆。
@@ -484,7 +496,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
                 val text = if (rows.size == 1) line.text.trim() else row.joinToString("") { it.text }
                 val start = row.first().a.coerceAtLeast(0L)
                 // 原版的 endTime 就是「下一句开口」；这里照同口径：延到下一行起点，但不越过它。
-                val nextStart = lines.getOrNull(lineIndex + 1)?.startMs ?: Long.MAX_VALUE
                 val rawEnd = if (index == rows.lastIndex) max(row.last().b, line.lineEndMs) else row.last().b
                 val end = max(start + 20L, minOf(rawEnd, nextStart - 1L).coerceAtLeast(start + 20L))
                 payload.put(JSONObject().apply {
@@ -523,11 +534,16 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
      * 逐词时间来自歌词；没有词级时间就按字数均分，保证逐字飞入不丢。
      * 最后统一交给 [LyricTiming.normalize]：起点单调、终点不越行尾 —— 快歌不会把后半句推到下一句。
      */
-    private fun wordsOf(line: MonetTickerLine): List<Word> {
+    private fun wordsOf(line: MonetTickerLine, nextStart: Long): List<Word> {
         val codePoints = line.text.codePoints().toArray()
         if (codePoints.isEmpty()) return emptyList()
         val startMs = line.startMs
-        val endMs = max(startMs + 300L, max(line.endMs, line.lineEndMs))
+        // 行尾必须和 songJson 里发给引擎的 end 用同一个数：词被 normalize 摊到 endMs，
+        // 如果 endMs 比行尾长，词就会跨到下一句去，引擎把它算进下一行的区间。
+        val endMs = minOf(
+            max(startMs + 300L, max(line.endMs, line.lineEndMs)),
+            if (nextStart > startMs) nextStart - 1L else Long.MAX_VALUE,
+        )
         val spans = ArrayList<TimedWord>()
         var cursor = 0
         for (index in line.wordTimes.indices) {
@@ -537,9 +553,14 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             if (wordEnd <= cursor) continue
             val word = String(codePoints, cursor, wordEnd - cursor)
             cursor = wordEnd
-            if (word.isBlank()) continue
             val wordStart = line.wordTimes[index].coerceIn(startMs, endMs)
             val next = line.wordTimes.getOrNull(index + 1) ?: endMs
+            // 空白本身必须留下：宿主靠 wordBeforeSpace 还原英文词间距。
+            // 以前这里直接 continue，把空格词扔掉，于是 "Way Back Home" 变成 "WayBackHome"。
+            if (word.isBlank()) {
+                spans += TimedWord(" ", wordStart, next.coerceIn(wordStart, endMs))
+                continue
+            }
             spans += TimedWord(word, wordStart, next.coerceIn(wordStart, endMs))
         }
         // 兜底：词级时间只覆盖前半句时，把剩余字符补成一个词（起点接在已有时刻后面）。
@@ -564,41 +585,12 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
      * 一句宽过一屏才会被拆：按原版「长句拆两段摆」的做法均分（最多三段），
      * 尽量落在标点后面，拆完仍是逐字入场，不合并成整块糖卡。
      */
-    private fun splitRows(words: List<Word>): List<List<Word>> {
-        // 不拆：原版就是「一句一行、整句交给引擎」。这里自己按宽度拆，会让引擎在句中间就换镜头，
-        // 字还没演完画面就走了 —— 看着像漏字。长句交给引擎自己的自动拆句（splitChance）处理。
-        if (LINE_ROW_WIDTH > 0) return listOf(words)
-        val total = words.sumOf { widthOf(it.text) }
-        if (total <= LINE_ROW_WIDTH || words.size <= 4) return listOf(words)
-        val target = ceil(total / (LINE_ROW_WIDTH - 4.0)).toInt().coerceIn(2, 3)
-        val per = ceil(words.size.toDouble() / target).toInt().coerceAtLeast(2)
-        val rows = ArrayList<List<Word>>()
-        var index = 0
-        while (index < words.size) {
-            var end = minOf(words.size, index + per)
-            if (end < words.size) {
-                // 标点收尾更好看：在 per-2..per+2 的范围里找最近的句读。
-                for (probe in end - 2..minOf(words.size - 1, end + 2)) {
-                    if (probe > index && words[probe - 1].text.any { it in LINE_BREAKS }) { end = probe; break }
-                }
-            }
-            rows += words.subList(index, end)
-            index = end
-        }
-        return rows
-    }
-
-    private fun widthOf(text: String): Double {
-        var total = 0.0
-        for (ch in text) {
-            total += when {
-                ch == ' ' || ch == '\u3000' -> 0.35
-                ch.code < 0x2E80 -> 0.55
-                else -> 1.0
-            }
-        }
-        return total
-    }
+    /**
+     * 一句一行，整句交给引擎。曾经在这里按估算宽度自己拆句，
+     * 结果是引擎在句子中间就换镜头、后半句的字还没入场画面就走了（用户看到的「漏字」）。
+     * 拆句是引擎的职责（splitChance/maxParts），宿主不再插手。
+     */
+    private fun splitRows(words: List<Word>): List<List<Word>> = listOf(words)
 
     /** 页面离开舞台：停掉电平和时钟推送，舞台本身留着（挂进池里），下次进来直接接着用。 */
     fun detachStage() {
@@ -661,9 +653,6 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         // 后退跳转要认，但不能把抓帧抖动当跳转：600ms 以内一律当作时延。
         const val SEEK_BACK_MS = 600L
         const val SOFT_WAIT_MS = 1_600L
-        // 一屏大约放得下 11 到 13 个全宽字；超过 16 就拆，别让后半句被挤出画面。
-        const val LINE_ROW_WIDTH = 16.0
-        const val LINE_BREAKS = "，。？！、；：,.?!;:~～"
         const val COLD_WAIT_MS = 4_500L
         /** 快轮询结束后继续等词的总时长 / 间隔 / 催词节点。 */
         const val LATE_WAIT_MS = 45_000L

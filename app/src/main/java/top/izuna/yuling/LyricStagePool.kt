@@ -74,7 +74,8 @@ internal object LyricStagePool {
         if (stages.containsKey(key)) return
         val holder = ensureHost(context) ?: return
         if (stages.containsKey(key)) return
-        val view = create()
+        // 预热是后台自己跑的，WebView 创建失败（内核异常、内存不足）不能把整个 App 拖崩。
+        val view = runCatching { create() }.getOrNull() ?: return
         stages[key] = view
         runCatching { holder.addView(view, ViewGroup.LayoutParams(1, 1)) }
     }
