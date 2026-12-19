@@ -351,7 +351,9 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             clockRawAt = now
         }
         // 位置每 250ms 才刷新一次，这里补上「距上次刷新过了多久」，得到当前真实位置。
-        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 200L) else 0L
+        // 上限必须盖过一整轮快照（250ms）：原来卡在 200ms，每轮最后 50ms 位置就停住不再长，
+        // 页面算出来永远是「画面超前 50ms」，整首歌系统性偏慢半拍。
+        val age = if (playing && clockRawAt != 0L) (now - clockRawAt).coerceIn(0L, 260L) else 0L
         val position = (raw + age).coerceAtLeast(0L)
         // 真正的跳转（拖动进度条、切段）才让画面硬切，普通抖动交给页面自己的平滑时钟吸收。
         val seek = clockSent >= 0 && abs(position - clockSent) > SEEK_DRIFT_MS
@@ -510,8 +512,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
             // 曾经在这里按估算宽度拆句，结果引擎在句子中间就换镜头，后半句的字还没入场画面就走了 ——
             // 那就是用户说的「漏字」。文字一律用整句原文，words 只负责时间（引擎对不上就按均分兜底）。
             // 起点用第一个词的起点、行尾用 lineEnd，和 wordsOf 同一套口径，词不会跨进下一句。
+            // 但不能直接拿词起点当行起点：词级时间戳整体偏晚（第三方歌词常见）时，这一行会被推后
+            // 上千毫秒才入场，看着就是「前奏唱完了词还没出来」。取两者更早的那个。
             payload.put(JSONObject().apply {
-                put("t", words.first().a.coerceAtLeast(0L))
+                put("t", minOf(line.startMs, words.first().a).coerceAtLeast(0L))
                 put("e", lineEnd)
                 put("s", line.text.trim())
                 line.translation?.takeIf { it.isNotBlank() }?.let { put("tr", it) }
@@ -607,6 +611,10 @@ internal class CandyLyricsView(context: Context, private val bridge: FoliaBridge
         songJob?.cancel()
         pendingSong = null
         expectingLyrics = false
+        // 必须把页面上的歌也清掉：songOwner 已经置空，下次若是在「没有曲目」的状态下进来，
+        // update() 里 owner == songOwner 成立、不会走清场分支，上一首的词就会一直挂在屏幕上，
+        // 时间轴还会被新推的 clock 拖着走 —— 看起来就是在放一首不相干的歌。
+        clearSong()
         if (pageReady) push(ACTIVE_OFF)
     }
 

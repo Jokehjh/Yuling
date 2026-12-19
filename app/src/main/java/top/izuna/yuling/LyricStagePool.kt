@@ -69,8 +69,19 @@ internal object LyricStagePool {
     /** 页面离开了：舞台挂回角落，不销毁。 */
     fun stash(key: String, view: View) {
         (view.parent as? ViewGroup)?.removeView(view)
-        val holder = host ?: return
-        runCatching { holder.addView(view, ViewGroup.LayoutParams(1, 1)) }
+        // 没有藏身处（Activity 正在销毁、addContentView 失败过）时不能就这么走人：
+        // 这时 view 已经离开页面，又没人收留，就成了游离对象 —— 还在池里，但不在任何窗口树里，
+        // WebView 拿不到可见性与尺寸事件，下次 obtain 搬回页面就是一块不画的死画布（用户看到黑屏），
+        // 而且 context 是 Activity，Activity 一销毁就整块泄漏。宁可真拆，下次重新建。
+        val holder = host
+        val placed = holder != null && runCatching { holder.addView(view, ViewGroup.LayoutParams(1, 1)) }.isSuccess
+        if (!placed) {
+            stages.remove(key)
+            when (view) {
+                is CandyLyricsView -> view.release()
+                is HanabiLyricsView -> view.release()
+            }
+        }
     }
 
     /** 启动后空闲时预热：还没建过就把台子搭起来，页面自己加载、起引擎、编着色器。 */
@@ -97,7 +108,9 @@ internal object LyricStagePool {
 
     /** Activity 真销毁时才真拆：不然 WebView 会跟着窗口一起泄漏。 */
     fun releaseAll(activity: Activity) {
-        if (hostActivity !== activity) return
+        // host 已经被拆掉（hostActivity 为 null）时也要继续往下清：早期版本里 stash 没能安置的舞台
+        // 会留在 stages 里没有父容器，如果这里因为 hostActivity 是 null 就 return，它们永远不会被释放。
+        if (hostActivity != null && hostActivity !== activity) return
         stages.values.toList().forEach { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             when (view) {

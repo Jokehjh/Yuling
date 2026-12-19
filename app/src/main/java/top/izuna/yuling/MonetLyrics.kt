@@ -227,7 +227,9 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                             status == 5 -> bridge.t("playlist.loadFailed").replace("{{error}}", bridge.t("localMusic.lyrics"))
                             else -> bridge.t("home.loading")
                         }, color = if (effectiveDark) Color(0xFFB8B8BD) else Color(0xFF8C7F92), fontSize = 15.sp)
-                        if (source != null && (status == 3 || status == 5)) {
+                        // 重试按钮只对原生海报有效：糖果舞台的重试走引擎自己的启动重试与上下文重建，
+                        // 而 posterView 在糖果模式下从来不会被创建（是 null），点这个按钮什么都不会发生。
+                        if (source != null && (status == 3 || status == 5) && !candyStage) {
                             TextButton(onClick = { posterView?.retryLyrics() }) { Text(bridge.t("search.retry")) }
                         }
                     }
