@@ -1,0 +1,786 @@
+/**
+ * 窗口尺寸自适应：首页内容宽度上限 + 居中 + 网格/卡片随窗口宽度变化。
+ *
+ * 背景：窗口可以被拉到 1960×897 / 3218×1303 / 3440×1440，也可以进迷你模式。
+ * 原来 .ui-page 只有固定 padding，首页在超宽窗口里被整幅摊开（卡片内部大面积留白、
+ * 歌单横向滚动只填到屏幕一半）。这里给首页加一个可读宽度上限并居中，所有尺寸都从
+ * clamp()/minmax() 里算，不写死某一档宽度。
+ *
+ * 只覆盖首页与通用页面外壳，不动歌词相关样式（见 lyrics.ts / app.css 的歌词段）。
+ */
+
+:root {
+  /* 首页内容最大宽度：随窗口增长（带鱼屏铺开），但保留一个上限避免卡片被拉成超宽空白。 */
+  --home-max-w: clamp(1640px, 78vw, 2560px);
+  --home-gutter: clamp(10px, 1.8vw, 34px);
+}
+
+/* ---- 首页：内容居中 + 两侧自适应留白 ---- */
+.home-host .ui-page.home {
+  padding-left: max(var(--home-gutter), calc((100% - var(--home-max-w)) / 2));
+  padding-right: max(var(--home-gutter), calc((100% - var(--home-max-w)) / 2));
+}
+
+/* 推荐卡并排时按可用宽度收敛：窄于一屏时自动单列，宽屏时两张等分。 */
+.home .home-daily-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: clamp(12px, 1.1vw, 18px);
+}
+
+@media (min-width: 1500px) {
+  .home-daily-row .daily-deck {
+    width: 148px;
+    height: 148px;
+  }
+}
+
+/* 歌单横排：卡片宽度跟着窗口走，超宽屏不会「12 张之后一片空白」。 */
+.home .ui-scroller {
+  grid-auto-columns: clamp(132px, 9.2vw, 172px);
+  gap: clamp(12px, 0.9vw, 16px);
+}
+
+/* 收藏卡 + 最近播放：最近播放列宽有上限，收藏卡吃掉剩余空间。 */
+.home .home-row {
+  gap: clamp(14px, 1.2vw, 20px);
+}
+
+.home .home-row > .home-recent {
+  flex: 0 0 clamp(280px, 24vw, 360px);
+}
+
+.home .recent-strip {
+  height: clamp(200px, 17vw, 236px);
+  max-height: clamp(200px, 17vw, 236px);
+}
+
+/* ---- 中窄窗口：内容顶到边距，卡片与标题缩小一档 ---- */
+@media (max-width: 1240px) {
+  .home .home-row {
+    display: block;
+  }
+
+  .home .home-row > .home-recent {
+    width: 100%;
+    margin-top: 18px;
+  }
+
+  .home .recent-strip {
+    max-width: 620px;
+    height: 200px;
+    max-height: 200px;
+  }
+}
+
+@media (max-width: 980px) {
+  :root {
+    --home-gutter: 12px;
+  }
+
+  .home-daily-row .daily-card {
+    gap: 18px;
+    padding: 16px 18px;
+  }
+
+  .home-daily-row .daily-deck {
+    width: 118px;
+    height: 118px;
+    margin-right: 8px;
+  }
+
+  .home .ui-section {
+    margin-top: 26px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --home-gutter: 10px;
+  }
+
+  .home .ui-section-title {
+    font-size: 16px;
+  }
+
+  .home-daily-row .daily-card {
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .home-daily-row .daily-deck {
+    width: 96px;
+    height: 96px;
+    margin-right: 6px;
+  }
+
+  .home .home-collections {
+    flex-direction: column;
+  }
+
+  .home .ui-scroller {
+    grid-auto-columns: clamp(120px, 34vw, 150px);
+  }
+}
+
+/* ---- 宽屏卡片：内容横向铺开、操作按钮靠右，避免卡片内部右侧一大块空白 ----
+ * 卡片结构是 .daily-card > .daily-deck + .daily-body(kicker/title/meta/actions)。
+ * 宽屏时把 body 拆成网格列（display:contents），标题区吃中间剩余宽度，
+ * 按钮组贴右边缘，卡片看起来是「封面 | 信息 | 操作」三段，而不是左对齐的一小撮内容。
+ */
+@media (min-width: 1240px) {
+  .home .home-daily-row .daily-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    align-content: center;
+    column-gap: clamp(20px, 2vw, 34px);
+    row-gap: 2px;
+  }
+
+  .home .home-daily-row .daily-card > .daily-deck {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: center;
+    margin-right: 0;
+  }
+
+  .home .home-daily-row .daily-card > .daily-body {
+    display: contents;
+  }
+
+  .home .home-daily-row .daily-kicker {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+
+  .home .home-daily-row .daily-title {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  /* 元信息在标题与按钮下方通栏一行，避免长文案在窄信息列里折出半个字。 */
+  .home .home-daily-row .daily-meta {
+    grid-column: 2 / -1;
+    grid-row: 3;
+  }
+
+  .home .home-daily-row .daily-actions {
+    grid-column: 3;
+    grid-row: 2;
+    margin-top: 0;
+    align-self: center;
+  }
+}
+
+@media (min-width: 1600px) {
+  .home .home-row .home-collections .daily-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    align-content: center;
+    column-gap: clamp(18px, 1.6vw, 28px);
+    row-gap: 2px;
+  }
+
+  .home .home-row .home-collections .daily-card > .daily-deck {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: center;
+    /* 叠放封面会向右溢出约 44px（悬停 52px）：margin-right 不能清零，
+       否则文字列只剩 column-gap，宽屏下会被最外层封面压住。 */
+    margin-right: clamp(30px, 2vw, 42px);
+  }
+
+  .home .home-row .home-collections .daily-card > .daily-body {
+    display: contents;
+  }
+
+  .home .home-row .home-collections .daily-kicker {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+
+  .home .home-row .home-collections .daily-title {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .home .home-row .home-collections .daily-meta {
+    grid-column: 2 / -1;
+    grid-row: 3;
+  }
+
+  .home .home-row .home-collections .daily-actions {
+    grid-column: 3;
+    grid-row: 2;
+    margin-top: 0;
+    align-self: center;
+  }
+}
+
+/* 超宽屏（3440 档）：首页已经居中，只把播放条悬停展开宽度收一点，避免贴满整屏。 */
+@media (min-width: 2400px) {
+  .playerbar:hover,
+  .playerbar:focus-within {
+    width: min(1180px, 62vw);
+  }
+}
+
+/* Desktop home reference: keep page colors and geometry local to the scrolling content. */
+.home-host .ui-page.home {
+  --home-card: linear-gradient(155deg, #fff 22%, color-mix(in srgb, var(--accent) 20%, white));
+  --home-border: #dfe8ed;
+  --text: #101820;
+  --muted: #65717f;
+  color: var(--text);
+  background: transparent;
+  padding-inline: max(clamp(14px, 2.35vw, 40px), calc((100% - var(--home-max-w)) / 2));
+}
+.home-host .home .daily-card {
+  background: var(--home-card);
+  border: 1px solid var(--home-border);
+  box-shadow: none;
+  border-radius: 18px;
+}
+.home-host .home .daily-cover:not(.daily-cover-0):not(.is-ghost) { display: none; }
+/* 「我喜欢的音乐」保留叠放封面：只藏不属于收藏卡的层叠，收藏卡照常展开/悬停。 */
+.home-host .home .home-collections > .home-liked .daily-cover:not(.daily-cover-0):not(.is-ghost) { display: block; }
+.home-host .home .daily-cover-0 {
+  border-radius: 13px;
+  box-shadow: 0 3px 9px #24413925;
+}
+.home-host .home .daily-kicker { color: color-mix(in srgb, var(--accent) 76%, #172127); }
+.home-host .home .daily-actions .ui-btn {
+  background: #fff;
+  color: #263239;
+  border: 1px solid #d7dfe1;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.home-host .home .daily-actions .ui-btn--primary {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 88%, white), var(--accent));
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
+.home-host .home .home-daily-row .daily-card {
+  min-height: clamp(136px, 9.7vw, 166px);
+  padding: 14px clamp(15px, 1.3vw, 22px);
+  column-gap: clamp(16px, 1.8vw, 30px);
+}
+.home-host .home .home-daily-row .daily-deck {
+  width: clamp(90px, 8.1vw, 138px);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0;
+}
+.home-host .home .home-row { margin-top: 22px; }
+.home-host .home .home-row .home-collections > .home-liked .daily-card {
+  display: flex;
+  gap: clamp(14px, 1.55vw, 26px);
+  padding: 15px 18px;
+  min-height: 154px;
+}
+.home-host .home .home-row .home-collections > .home-liked .daily-card > .daily-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.home-host .home .home-collections > .home-liked .daily-card > .daily-deck {
+  flex: none;
+  width: clamp(76px, 6.1vw, 104px);
+  height: auto;
+  aspect-ratio: 1;
+  /* 给向右展开的叠放封面留位置，文字列不会被封面压住。 */
+  margin: 0 28px 0 0;
+}
+.home-host .home .home-row .home-recent .recent-strip {
+  height: 160px;
+  max-height: 160px;
+  gap: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.home-host .home .home-recent .recent-item { min-height: 32px; padding: 1px 4px; }
+.home-host .home .home-recent .recent-thumb { width: 29px; height: 29px; }
+.home-host .home > .home-provider { margin-top: 20px; }
+.home-host .home .home-provider > .ui-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: clamp(12px, 2vw, 34px);
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+/* 首页推荐行的切换器直接用全站统一的分段控件（.seg / .seg-sm，白色滑块由 app.ts 注入），
+   这里只补这一行的排布：折行时不撑破标题行。 */
+.home-provider-tabs {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.home-provider-tab { flex: 0 0 auto; }
+
+/* 换 tab 时的交叉：旧内容脱离文档流叠在原位往上走，新内容在原位浮入，
+   两块重叠 260ms，看起来是同一块区域在换内容（与 switchStageLayer 同一套语言）。 */
+.home-provider-body { position: relative; }
+.home-provider-panel { position: relative; z-index: 1; }
+.home-provider-body > .is-provider-leaving {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.home-provider .ui-section-more { margin-left: auto; }
+.home-host .home .ui-tile-meta { display: none; }
+.home-provider select { margin-bottom: 10px; }
+
+/* 「风格分类」的题材下拉：原生 <select> 的列表由系统绘制，圆角/配色/动效改不动，
+   深色主题下尤其突兀。换成自定义下拉——触发器与列表都用**首页自己的浅色卡片语言**
+   （父级 `.home-host .ui-page.home` 已把 --text 改成 #101820 深字、--home-border 改成浅边），
+   这样和旁边的 tab、歌单卡片是一套，而不是半透明深面板压在白卡中间（那样文字会深字压深底）。 */
+.home-cat-picker { position: relative; display: inline-block; margin-bottom: 12px; }
+.home-cat-trigger {
+  font: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 132px;
+  padding: 7px 14px 7px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--home-border);
+  /* 与 .home-host .home .daily-card 同一个底色：白胶囊，和 tab 并排不打架。 */
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    background var(--motion-quick) var(--ease),
+    border-color var(--motion-quick) var(--ease),
+    box-shadow var(--motion-quick) var(--ease),
+    color var(--motion-quick) var(--ease);
+}
+.home-cat-trigger:hover { border-color: color-mix(in srgb, var(--text) 26%, transparent); }
+.home-cat-trigger:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.home-cat-trigger[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.home-cat-trigger > svg { flex: none; opacity: .56; transition: transform var(--motion-fast) var(--ease); }
+.home-cat-trigger[aria-expanded='true'] > svg { transform: rotate(180deg); }
+.home-cat-current { white-space: nowrap; }
+
+.home-cat-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 8px);
+  left: 0;
+  width: max(100%, 176px);
+  max-height: 272px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--home-border);
+  /* 实色白 + 柔和投影：首页卡片不用毛玻璃，弹层跟它保持一致。 */
+  background: #fff;
+  box-shadow: 0 18px 44px rgb(16 24 32 / .16);
+  display: grid;
+  gap: 2px;
+  transform-origin: top left;
+  /* 入场：淡入 + 轻微下落；出场沿同一条轨迹反向收回，中途再点触发器也能从当前值往回走。 */
+  opacity: 0;
+  transform: translateY(-6px) scale(.98);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-quick) var(--ease),
+    transform var(--motion-fast) var(--ease),
+    visibility 0s linear var(--motion-fast);
+}
+.home-cat-picker.is-open .home-cat-menu {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--motion-quick) var(--ease),
+    transform var(--motion-fast) var(--ease),
+    visibility 0s linear 0s;
+}
+.home-cat-menu::-webkit-scrollbar { width: 6px; }
+.home-cat-menu::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.home-cat-option {
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--motion-instant) var(--ease),
+    color var(--motion-instant) var(--ease);
+}
+.home-cat-option:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.home-cat-option:focus-visible { outline: none; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.home-cat-option[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.home-host .home .home-provider .home-collections .daily-card {
+  min-height: 124px;
+  gap: clamp(15px, 1.6vw, 28px);
+  padding: 9px 16px;
+}
+.home-host .home .ui-scroller {
+  grid-auto-columns: clamp(116px, 8.15vw, 160px);
+  gap: clamp(12px, 1.45vw, 24px);
+}
+.home-host .home .ui-tile-cover { aspect-ratio: 1.18; box-shadow: none; }
+.home-host .home .ui-tile-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.35;
+}
+@media (max-width: 760px) {
+  .home-host .home .home-daily-row .daily-actions { flex-wrap: wrap; }
+}
+.home-host .home .home-daily-row .daily-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Let home cards scroll behind the fixed header while preserving their initial position. */
+.app:not(.is-mg-mode) .stage:has(> .home-host:not(.is-hidden) .ui-page.home) {
+  overflow: visible;
+}
+.app:not(.is-mg-mode) .stage > .home-host:has(.ui-page.home) {
+  top: calc(-1 * var(--topbar-total));
+}
+.app:not(.is-mg-mode) .stage > .home-host:not(.is-hidden) .ui-page.home::before {
+  content: '';
+  flex: 0 0 var(--topbar-total);
+  pointer-events: none;
+}
+
+.app:not(.is-mg-mode):has(.home-host:not(.is-hidden)) > .topbar:not(.is-peek) {
+  z-index: 30;
+}
+.app:not(.is-mg-mode,.is-search-open):has(.home-host:not(.is-hidden) .home-search-away) > .topbar .topbar-center {
+  opacity: 0;
+  transform: translateY(-14px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity var(--motion-quick) var(--ease), transform var(--motion-fast) var(--ease), visibility 0s var(--motion-fast);
+}
+.app:not(.is-mg-mode):has(.home-host:not(.is-hidden) .home-scrolled) > .topbar .topbar-left {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 所有内容页沿用首页那套顶栏隐退：滚过顶部收起品牌，向下滚再收起搜索框（向上滚立刻放回）。
+   类由 app.ts 的 installContentScrollState() 在 .stage 捕获阶段统一加减。 */
+.app:not(.is-mg-mode).is-content-scrolled > .topbar .topbar-left {
+  opacity: 0;
+  pointer-events: none;
+}
+.app:not(.is-mg-mode,.is-search-open).is-search-away > .topbar .topbar-center {
+  opacity: 0;
+  transform: translateY(-14px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity var(--motion-quick) var(--ease), transform var(--motion-fast) var(--ease), visibility 0s var(--motion-fast);
+}
+
+/* 内容页（墙面：全部歌曲 / 歌单 / 喜欢 / 本地库 / 探索 …）和首页一样能滚到窗口最顶：
+   滚动容器向上探过顶栏，多出来的那段用 padding 补回去，首屏位置不变；
+   滚起来内容就从顶栏下层穿过，而不是被压在顶栏下沿。 */
+.app:not(.is-mg-mode) .stage:has(> .wall:not(.is-hidden)) {
+  overflow: visible;
+}
+.app:not(.is-mg-mode) .stage > .wall:not(.is-hidden) {
+  top: calc(-1 * var(--topbar-total));
+  padding-top: calc(var(--topbar-total) + 4px);
+}
+/* 标题条不再吸顶：容器上探后内容能穿到窗口最上沿，吸顶会让标题停在 84px
+   被滚上来的卡片压住（维护者看到的「标题和控件错位向下」）。
+   改成随内容一起滚出去，回到顶部时自然复位，和首页的滚动手感一致。 */
+.app:not(.is-mg-mode) .stage > .wall:not(.is-hidden) .wall-head {
+  position: static;
+}
+
+/* 动态壁纸页同理：整页向上探过顶栏，工具栏跟内容一起滚（不吸顶，理由同上）。 */
+.app:not(.is-mg-mode) .stage:has(> .wallpaper-host:not(.is-hidden)) {
+  overflow: visible;
+}
+.app:not(.is-mg-mode) .stage > .wallpaper-host:not(.is-hidden) .wallpaper-page {
+  top: calc(-1 * var(--topbar-total));
+  padding-top: calc(var(--topbar-total) + 6px);
+}
+.app:not(.is-mg-mode) .stage > .wallpaper-host:not(.is-hidden) .wp-toolbar {
+  position: static;
+}
+
+/* 搜索激活（`openSearchDock()` 给 .app 加的 `is-search-open`）时把导航条收起来：
+   搜索弹层就铺在它右上方，导航条露着既抢视线，也常常接住本该落在弹层上的点击。
+   类挂在 .app 上，所以不分界面——首页、歌单、全部歌曲、壁纸页同一套。
+   淡出/淡入是同一条透明度轨迹的正反；中途关掉搜索，CSS 过渡会从当前值往回走，
+   不需要先收尾再重开（打断天然成立）。 */
+.rail.nav-dock {
+  transition:
+    opacity var(--motion-quick) var(--ease),
+    visibility 0s linear 0s;
+}
+/* pinned 是首页常驻（`.rail.nav-dock.is-pinned` 用 !important 强留），这里要盖过它，
+   所以把选择器写到同等以上强度——搜索一开，常驻也得让位。 */
+.app.is-search-open > .rail.nav-dock,
+.app.is-search-open > .rail.nav-dock.is-pinned {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-quick) var(--ease),
+    visibility 0s linear var(--motion-quick);
+}
+
+/* 封面作为画格，栏目签、网点和裁切星芒随整卡进退场。 */
+.home-host .home .daily-card {
+  --print-color: #60bfa8;
+  --print-ink: #23464b;
+  position: relative;
+  isolation: isolate;
+  border-color: color-mix(in srgb, var(--print-color) 38%, white);
+  border-radius: 5px 20px 5px 16px;
+  background:
+    linear-gradient(126deg, transparent 75%, color-mix(in srgb, var(--print-color) 14%, transparent) 75% 78%, transparent 78.2%),
+    var(--home-card);
+}
+.home-host .home .radar-card { --print-color: #a08bc9; --print-ink: #46385d; }
+.home-host .home .home-provider .daily-card { --print-color: #83acce; --print-ink: #304d61; }
+.home-host .home .home-collections > :nth-child(2) .daily-card { --print-color: #d693a8; --print-ink: #664254; }
+.home-host .home .daily-card::before,
+.home-host .home .daily-card::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+}
+.home-host .home .daily-card::before {
+  inset: 0 0 0 auto;
+  width: 32%;
+  border-radius: inherit;
+  background: radial-gradient(circle, var(--print-color) 1px, transparent 1.3px) right bottom / 5px 5px;
+  mask-image: linear-gradient(120deg, transparent 40%, #0008);
+}
+.home-host .home .daily-card::after {
+  top: 6px;
+  right: 12px;
+  width: 26px;
+  height: 32px;
+  background: var(--print-color);
+  clip-path: polygon(51% 0, 60% 36%, 99% 46%, 62% 58%, 48% 100%, 39% 62%, 0 53%, 38% 40%);
+}
+.home-host .home .daily-kicker {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 12px 3px 7px;
+  color: var(--print-ink);
+  background: color-mix(in srgb, var(--print-color) 23%, white);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+.home-host .home .daily-title { color: #202e39; font-weight: 800; }
+.home-host .home .daily-deck .daily-cover-0 {
+  border: 3px solid white;
+  border-radius: 4px 10px 4px 8px;
+  box-shadow: 1px 1px 0 1px var(--print-ink), 4px 5px 0 var(--print-color);
+}
+/* 根据实际显示的收藏卡分栏，最近播放缺席时由收藏占满整行。 */
+.home-host .home .home-row:is([data-collection-count="1"], [data-collection-count="2"]) > .home-collections {
+  margin-top: 0;
+}
+@media (min-width: 761px) {
+  .home-host .home .home-row[data-collection-count="1"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-host .home .home-row[data-collection-count="1"]:has(> .home-recent) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .home-host .home .home-row[data-collection-count="1"] .home-recent {
+    margin: 0;
+  }
+  .home-host .home .home-row[data-collection-count="1"] .recent-strip {
+    max-width: none;
+  }
+  .home-host .home .home-row[data-collection-count="1"] .daily-card > .daily-deck {
+    width: clamp(100px, 9vw, 148px);
+  }
+  .home-host .home .home-row[data-collection-count="1"] .daily-title {
+    font-size: clamp(20px, 1.65vw, 28px);
+  }
+}
+@media (min-width: 1100px) {
+  .home-host .home .home-row[data-collection-count="2"]:has(> .home-recent) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+  .home-host .home .home-row[data-collection-count="2"] .home-recent {
+    margin: 0;
+  }
+}
+@media (min-width: 761px) and (max-width: 1099px) {
+  .home-host .home .home-row[data-collection-count="2"] .recent-strip {
+    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 34px;
+    align-content: start;
+    height: auto;
+    max-height: 136px;
+  }
+}
+
+/* Printed corner ornaments, clipped to the existing decorative surface. */
+.home-host .home .daily-card::before {
+  background:
+    repeating-radial-gradient(circle at 100% 100%, transparent 0 14px, var(--print-color) 15px 16px, transparent 17px 23px),
+    radial-gradient(circle, var(--print-color) 1px, transparent 1.4px) right bottom / 6px 6px;
+}
+.home-host .home .radar-card::before {
+  background:
+    repeating-conic-gradient(from 12deg at 100% 100%, transparent 0 16deg, var(--print-color) 16deg 17deg, transparent 17deg 25deg),
+    repeating-radial-gradient(circle at 100% 100%, transparent 0 16px, var(--print-color) 17px 18px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-host .home .daily-card::before { animation: corner-print 6s ease-in-out infinite alternate; }
+  .home-host .home .daily-card::after { animation: corner-star 4s ease-in-out infinite alternate; }
+  .home-host .home :nth-child(even) > .daily-card::after { animation-delay: -2s; }
+}
+@keyframes corner-print {
+  /* 原来动的是 background-position，每帧都要重画整块渐变底（16 张卡片 = 每秒几十次大面重绘）。
+     改成整体位移：图案一次性画好，动画只走合成层，视觉上仍是「网点在轻微移动」。 */
+  from { translate: 0 0; }
+  to { translate: -8px 5px; }
+}
+@keyframes corner-star {
+  from { rotate: -14deg; scale: .82; }
+  to { rotate: 35deg; scale: 1.06; }
+}
+
+.home-host .home .daily-card {
+  border-radius: 2px 14px 2px 2px;
+  border-bottom: 2px solid var(--print-ink);
+  background:
+    linear-gradient(112deg, transparent 76%, var(--print-color) 76% 76.6%, transparent 76.6% 78%, color-mix(in srgb,var(--print-color) 23%,transparent) 78%),
+    var(--home-card);
+}
+.home-host .home .daily-deck .daily-cover-0 {
+  border-radius: 1px;
+  box-shadow: 1px 1px 0 2px var(--print-ink), 6px 6px 0 var(--print-color);
+}
+.home-host .home .daily-card::after {
+  width: 36px;
+  height: 12px;
+  top: 10px;
+  right: 9px;
+  background: repeating-linear-gradient(115deg,var(--print-ink) 0 2px,transparent 2px 5px);
+  clip-path: polygon(16% 0,100% 0,84% 100%,0 100%);
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-host .home .daily-card::after { animation: print-register 5s ease-in-out infinite alternate; }
+}
+@keyframes print-register { to { translate: -6px 0; } }
+
+/* 卡片右上角的网点/印花两条无限动画只在「鼠标悬停这张卡」时跑：
+   首页 16 张卡各 2 条（alternate + 无限），在 200Hz 屏上等于空闲时也有 30 多条合成层在动。
+   静止态与动画首帧一致，视觉上只有「悬停时才开始轻微移动」。 */
+@media (prefers-reduced-motion: no-preference) {
+  .home-host .home .daily-card::before,
+  .home-host .home .daily-card::after {
+    animation-play-state: paused;
+  }
+  .home-host .home .daily-card:hover::before,
+  .home-host .home .daily-card:hover::after,
+  .home-host .home .daily-card:focus-visible::before,
+  .home-host .home .daily-card:focus-visible::after {
+    animation-play-state: running;
+  }
+}
+
+/* Four libraries share the space left by Recent. Size the decks against
+   the card, since the same window can have several sidebar widths. */
+.home-host .home .home-row[data-collection-count="4"] > .home-collections {
+  container: libraries / inline-size;
+  flex: 1 1 0;
+  display: flex;
+  flex-flow: row wrap;
+  gap: 14px;
+}
+.home-host .home .home-row[data-collection-count="4"] .home-collections > .home-liked {
+  container: library / inline-size;
+  flex: 1 1 calc(25% - 11px);
+}
+@container libraries (width < 1066px) {
+  .home-host .home .home-row[data-collection-count="4"] .home-collections > .home-liked {
+    flex-basis: calc(50% - 7px);
+  }
+}
+@container libraries (width < 526px) {
+  .home-host .home .home-row[data-collection-count="4"] .home-collections > .home-liked {
+    flex-basis: 100%;
+  }
+}
+@container library (width < 350px) {
+  .home-host .home .home-row .home-collections > .home-liked .daily-card {
+    gap: 10px;
+    padding: 14px 12px;
+  }
+  .home-host .home .home-row .home-collections > .home-liked .daily-card > .daily-deck {
+    width: clamp(66px, 29cqi, 96px);
+    margin-right: 27px;
+  }
+  .home-host .home .home-row .home-collections > .home-liked .daily-title {
+    font-size: clamp(15px, 5.8cqi, 18px);
+    white-space: nowrap;
+  }
+  .home-host .home .home-row .home-collections > .home-liked .daily-meta {
+    max-width: 100%;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .home-host .home .home-row .home-collections > .home-liked .daily-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@container library (width < 250px) {
+  .home-host .home .home-row .home-collections > .home-liked .daily-card { flex-direction: column; }
+}
