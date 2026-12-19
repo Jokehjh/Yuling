@@ -9,7 +9,7 @@ import { labelOf, translate } from './i18n.mjs';
 
 /** key -> { zh, min, max, step, value, kind }。kind 只用于面板显示（百分比 / 毫秒 / 段数）。 */
 export const SLIDERS = {
-    splitChance: { zh: '自动拆句概率', min: 0, max: 1, step: 0.05, value: 0.55, kind: 'percent' },
+    splitChance: { zh: '自动拆句概率', min: 0, max: 1, step: 0.05, value: 0.15, kind: 'percent' },
     maxParts: { zh: '每句最多', min: 2, max: 5, step: 1, value: 3, kind: 'parts' },
     flightSpeed: { zh: '穿梭速度', min: 0.55, max: 1.2, step: 0.05, value: 0.8, kind: 'percent' },
     expression: { zh: '唱词演绎', min: 0, max: 1.3, step: 0.05, value: 1, kind: 'percent' },
