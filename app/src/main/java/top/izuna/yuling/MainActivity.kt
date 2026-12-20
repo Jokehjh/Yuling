@@ -86,14 +86,18 @@ class MainActivity : ComponentActivity() {
         RenderCompat.init(this)
         configureSystemBars(FoliaApp.from(this).displaySettings.dark(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
         setContent {
-            // 屏幕常亮跟着设置走。只设 view.keepScreenOn 不够稳：那个标记要经过 view 树
-            // 传给窗口，一旦之后有别的地方重设窗口属性（刷新率、沉浸式全屏）就可能被丢掉，
-            // 表现就是「开关是开的，屏幕照熄」。这里直接改窗口 flag，view 上那份留着兜底。
+            // 屏幕常亮跟着设置走。两个坑都要避开：
+            // 一、只设 view.keepScreenOn 不稳，那个标记要沿视图树传给窗口，中途被刷新率
+            //     和沉浸式全屏重设窗口属性时会被冲掉 —— 所以直接落在窗口 flag 上。
+            // 二、开关的值必须在这里读一次再交给 SideEffect。Compose 只追踪组合体里的
+            //     状态读取，写在 SideEffect 里读的值不建立依赖，开关怎么切都不会重新执行，
+            //     表现就是「开着不生效、关掉也不熄」。
             val display = FoliaApp.from(this).displaySettings
+            val keepScreenOn = display.keepScreenOn
             val windowView = LocalView.current
             SideEffect {
-                windowView.keepScreenOn = display.keepScreenOn
-                applyKeepScreenOn(display.keepScreenOn)
+                windowView.keepScreenOn = keepScreenOn
+                applyKeepScreenOn(keepScreenOn)
             }
             // Grey Material ripple is replaced app-wide by spring press feedback on each control.
             val noRipple = androidx.compose.material3.ripple(color = androidx.compose.ui.graphics.Color.Transparent)
