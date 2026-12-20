@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -85,10 +86,15 @@ class MainActivity : ComponentActivity() {
         RenderCompat.init(this)
         configureSystemBars(FoliaApp.from(this).displaySettings.dark(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
         setContent {
-            // 屏幕常亮跟着设置走：view 上的 keepScreenOn 会自己传到窗口，切换开关立刻生效。
+            // 屏幕常亮跟着设置走。只设 view.keepScreenOn 不够稳：那个标记要经过 view 树
+            // 传给窗口，一旦之后有别的地方重设窗口属性（刷新率、沉浸式全屏）就可能被丢掉，
+            // 表现就是「开关是开的，屏幕照熄」。这里直接改窗口 flag，view 上那份留着兜底。
             val display = FoliaApp.from(this).displaySettings
             val windowView = LocalView.current
-            SideEffect { windowView.keepScreenOn = display.keepScreenOn }
+            SideEffect {
+                windowView.keepScreenOn = display.keepScreenOn
+                applyKeepScreenOn(display.keepScreenOn)
+            }
             // Grey Material ripple is replaced app-wide by spring press feedback on each control.
             val noRipple = androidx.compose.material3.ripple(color = androidx.compose.ui.graphics.Color.Transparent)
             CompositionLocalProvider(LocalIndication provides noRipple) {
@@ -128,6 +134,8 @@ class MainActivity : ComponentActivity() {
         app.inForeground = true
         app.floatingLyrics?.sync()
         applyPeakRefreshRate()
+        // 回到前台把常亮重新按上：窗口在后台被回收重建后，flag 不一定还在。
+        applyKeepScreenOn(app.displaySettings.keepScreenOn)
         resumed.intValue += 1
     }
 
@@ -150,6 +158,17 @@ class MainActivity : ComponentActivity() {
  * Locks the window to the highest refresh mode the panel reports, and asks the system for a
  * variable-rate hint so animations stay at that rate instead of dropping to 60 Hz.
  */
+/**
+ * 屏幕常亮。直接落在窗口上，而不是只依赖 view 的 keepScreenOn：
+ * 后者要沿 view 树把标记传给 ViewRootImpl，中途任何一次窗口属性重设都可能把它冲掉。
+ */
+private fun ComponentActivity.applyKeepScreenOn(on: Boolean) {
+    runCatching {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+}
+
 private fun ComponentActivity.applyPeakRefreshRate() {
     runCatching {
         val modes = display?.supportedModes ?: return
