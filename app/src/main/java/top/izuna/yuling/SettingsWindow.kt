@@ -301,7 +301,7 @@ private fun QualitySnapSlider(value: String,options: List<Pair<String,String>>,d
             labelColor=if(dark) Color(0xB3DCE4F8) else ink.copy(alpha=.55f),
             activeLabelColor=if(dark) Color.White else ink,
             contentDescription="在线播放音质",
-            modifier=Modifier.fillMaxWidth().padding(top=2.dp),
+            modifier=Modifier.padding(top=6.dp,bottom=4.dp),
             onSelect={i-> options.getOrNull(i)?.first?.let(onSelect) },
         )
     }

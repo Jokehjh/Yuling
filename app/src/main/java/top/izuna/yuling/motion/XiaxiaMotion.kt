@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -44,9 +47,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.CornerRadius
@@ -777,8 +779,11 @@ fun MagnetSnapSlider(
 
     Canvas(
         modifier
-            .fillMaxWidth()
-            .aspectRatio(SNAP_SPAN / (SNAP_UNIT_H + 10f))
+            // 固定 200 × 62dp：原片 310 单位的滑程按 0.645 缩放，换成 dp 就这么多。
+            // 不能交给 fillMaxWidth —— 设置卡是实测约束的，铺满会拿到 0 宽度。
+            .width(200.dp)
+            .height(62.dp)
+            .clipToBounds()
             .semantics {
                 if (contentDescription != null) this.contentDescription = contentDescription
                 progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..steps.toFloat())
@@ -826,11 +831,12 @@ fun MagnetSnapSlider(
     ) {
         val u = size.width / SNAP_SPAN
         val oy = 30f * u           // 滑轨落在画布 y=0 的位置
+        val cx = size.width / 2f   // 原点必须挪到画布中心，否则整条轨会向左溢出半个宽度
         val half = SNAP_SPAN / 2f
         val tx = lerp(-half, half, clamp01(pos.floatValue)) * u
         val current = (pos.floatValue * steps).roundToInt().coerceIn(0, steps)
 
-        translate(0f, oy) {
+        translate(cx, oy) {
             // 握柄后的青色雾光
             drawOval(
                 brush = Brush.radialGradient(
@@ -896,7 +902,7 @@ fun MagnetSnapSlider(
                 val isCur = i == current
                 val style = TextStyle(
                     color = if (isCur) activeLabelColor else labelColor,
-                    fontSize = ((if (isCur) 17.5f else 14.5f) * u).toSp(),
+                    fontSize = ((if (isCur) 18.5f else 16f) * u).toSp(),
                     fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -993,7 +999,7 @@ object LikeBurst {
 }
 
 @Composable
-fun LikeBurstHost() {
+fun LikeBurstLayer(modifier: Modifier = Modifier, yOffset: Dp = 0.dp) {
     val rev by LikeBurst.revision
     if (rev == 0) return
     var alive by remember(rev) { mutableStateOf(true) }
@@ -1002,11 +1008,8 @@ fun LikeBurstHost() {
         alive = false
     }
     if (!alive) return
-    Popup(
-        alignment = Alignment.Center,
-        properties = PopupProperties(focusable = false, dismissOnClickOutside = false, dismissOnBackPress = false),
-    ) {
-        LikeBurstPill(count = LikeBurst.value.intValue)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        LikeBurstPill(count = LikeBurst.value.intValue, modifier = Modifier.offset(y = yOffset))
     }
 }
 
