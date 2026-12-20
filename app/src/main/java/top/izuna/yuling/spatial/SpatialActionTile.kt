@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +22,16 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.izuna.yuling.R
+
+/** 21 期心动胶囊里那颗心（24 号画布、以原点为中心）。 */
+private fun heartGlyph(): Path = Path().apply {
+    moveTo(0f, 8f)
+    cubicTo(-13f, -1f, -8f, -11f, -2f, -6f)
+    lineTo(0f, -4f)
+    lineTo(2f, -6f)
+    cubicTo(9f, -11f, 13f, -1f, 0f, 8f)
+    close()
+}
 
 /** DailySpatialActionTile drawing port. Pose/alpha belong exclusively to the original Rust frame. */
 @Composable
@@ -71,7 +82,16 @@ internal fun SpatialActionTile(action: Int,label: String,collection: Boolean,fav
             drawContext.canvas.nativeCanvas.drawText(label,left+34.dp.toPx()+textWidth/2,cy-(text.ascent()+text.descent())/2,text)
         } else {
             val top=cy-(edge+7.dp.toPx()+text.fontSpacing*lines.size)/2
-            translate(cx-edge/2,top) {
+            if(action==2) {
+                // 21 期原版心形：未收藏是描边，收藏后换成四段渐变的实心。
+                translate(cx,top+edge/2f) { scale(edge/24f,edge/24f,Offset.Zero) {
+                    val heart=heartGlyph()
+                    if(favorite) drawPath(heart,brush=Brush.linearGradient(
+                        listOf(Color(0xFFFFA486),Color(0xFFFA83A9),Color(0xFFB2A0F6),Color(0xFF82E6FB)),
+                        start=Offset(-4f,-8f),end=Offset(6f,8f)))
+                    else drawPath(heart,color=ink,style=Stroke(width=1.55f,cap=StrokeCap.Round,join=StrokeJoin.Round))
+                } }
+            } else translate(cx-edge/2,top) {
                 if(action==0&&collection) scale(edge/24,edge/24,Offset.Zero) {drawSceneGlyph(SceneGlyph.Open,ink)}
                 else with(icon) {draw(Size(edge,edge),colorFilter=ColorFilter.tint(ink))}
             }

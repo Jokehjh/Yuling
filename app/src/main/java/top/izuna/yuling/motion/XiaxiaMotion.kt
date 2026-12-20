@@ -779,9 +779,8 @@ fun MagnetSnapSlider(
 
     Canvas(
         modifier
-            // 固定 200 × 62dp：原片 310 单位的滑程按 0.645 缩放，换成 dp 就这么多。
-            // 不能交给 fillMaxWidth —— 设置卡是实测约束的，铺满会拿到 0 宽度。
-            .width(200.dp)
+            // 宽度跟着卡片内容走：写死 200dp 会顶出卡片右边界，握柄在末档被切掉一半。
+            .fillMaxWidth()
             .height(62.dp)
             .clipToBounds()
             .semantics {
@@ -829,9 +828,12 @@ fun MagnetSnapSlider(
                 }
             }
     ) {
-        val u = size.width / SNAP_SPAN
+        // 左右各留 12dp：握柄（半宽 18 单位）在两端时不至于被画布边缘切掉。
+        val inset = 12.dp.toPx()
+        val span = (size.width - inset * 2f).coerceAtLeast(1f)
+        val u = span / SNAP_SPAN
         val oy = 30f * u           // 滑轨落在画布 y=0 的位置
-        val cx = size.width / 2f   // 原点必须挪到画布中心，否则整条轨会向左溢出半个宽度
+        val cx = size.width / 2f   // 原点挪到画布中心，否则整条轨会向左溢出半个宽度
         val half = SNAP_SPAN / 2f
         val tx = lerp(-half, half, clamp01(pos.floatValue)) * u
         val current = (pos.floatValue * steps).roundToInt().coerceIn(0, steps)
@@ -902,12 +904,20 @@ fun MagnetSnapSlider(
                 val isCur = i == current
                 val style = TextStyle(
                     color = if (isCur) activeLabelColor else labelColor,
-                    fontSize = ((if (isCur) 18.5f else 16f) * u).toSp(),
+                    // 画布宽度随卡片变化，字号给个下限，免得 4 个字的音质名缩成看不清。
+                    fontSize = ((if (isCur) 18.5f else 16f) * u)
+                        .coerceAtLeast(if (isCur) 10.dp.toPx() else 9.dp.toPx()).toSp(),
                     fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
                     fontFamily = FontFamily.Monospace,
                 )
                 val lay = measurer.measure(labels.getOrElse(i) { "" }, style)
-                drawText(lay, topLeft = Offset(sx - lay.size.width / 2f, 44f * u - lay.size.height / 2f))
+                // 这一段仍在 translate(cx, oy) 里，坐标都是相对画布中心的。
+                val lx = when (i) {
+                    0 -> -cx
+                    steps -> cx - lay.size.width
+                    else -> sx - lay.size.width / 2f
+                }
+                drawText(lay, topLeft = Offset(lx, 44f * u - lay.size.height / 2f))
             }
 
             // 握柄：接触时纵向压扁、横向撑开（原片 0.072 / 0.073）
