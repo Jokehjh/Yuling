@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
+import top.izuna.yuling.motion.JellySwitch
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -276,7 +276,7 @@ private fun SettingsToggle(title: String,detail: String?,checked: Boolean,dark: 
             WindowText(title,ink,15,FontWeight.Medium,lineHeight=22)
             if(detail!=null) WindowText(detail,ink.copy(alpha=.55f),12,lineHeight=18)
         }
-        Switch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
+        JellySwitch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
     }
 }
 

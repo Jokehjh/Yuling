@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
@@ -41,6 +40,7 @@ import top.izuna.yuling.bridge.ScanSnapshot
 import top.izuna.yuling.spatial.SceneGlyph
 import top.izuna.yuling.spatial.drawSceneGlyph
 import top.izuna.yuling.spatial.sceneInk
+import top.izuna.yuling.motion.LiquidProgressBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -368,17 +368,14 @@ private fun ScanProgressCard(scan: ScanSnapshot, dark: Boolean, ink: Color, acce
                     }
                     WindowText(title, accent, 14, FontWeight.SemiBold, lineHeight = 20, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     if (readingStage) {
-                        LinearProgressIndicator(
-                            progress = { ratio },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                            color = accent,
-                            trackColor = ink.copy(alpha = 0.10f),
+                        LiquidProgressBar(
+                            progress = ratio,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
                         )
                     } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                            color = accent,
-                            trackColor = ink.copy(alpha = 0.10f),
+                        LiquidProgressBar(
+                            progress = null,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
                         )
                     }
                     val metrics = buildString {
@@ -410,11 +407,9 @@ private fun ScanProgressCard(scan: ScanSnapshot, dark: Boolean, ink: Color, acce
                         "扫描完成 · 共收录 ${scan.total} 首歌曲"
                     }
                     WindowText(headline, accent, 14, FontWeight.SemiBold, lineHeight = 20)
-                    LinearProgressIndicator(
-                        progress = { 1f },
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                        color = accent,
-                        trackColor = ink.copy(alpha = 0.10f),
+                    LiquidProgressBar(
+                        progress = 1f,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
                     )
                     val summary = if (scan.stage == "cancelled") {
                         "已遍历 ${scan.dirsScanned} 个目录"
