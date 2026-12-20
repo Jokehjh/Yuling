@@ -292,8 +292,6 @@ fun SpatialMap(
         }
         if (camera?.entering != true) Box(Modifier.fillMaxSize().zIndex(if (returning) 2f else 0f)) {
             MapActionsOverlay(controller,frame,shownItems,dark)
-            // 收藏成功的心动胶囊，和操作面板同窗口同层，必定盖在卡片之上。
-            top.izuna.yuling.motion.LikeBurstLayer(Modifier.fillMaxSize(), yOffset = (-96).dp)
         }
         if(chrome && camera?.entering != true && controller.entry?.openRequested != true) {
             if(controller.rhineScene) Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)).padding(start=16.dp,top=84.dp,end=16.dp,bottom=8.dp)) {
