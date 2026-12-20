@@ -331,6 +331,8 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         }
     }
     FoliaTheme(bridge,dark,shell.playback) {
+    // 收藏成功时的全息胶囊（21 期原版），用 Popup 挂在根上，不参与任何布局。
+    top.izuna.yuling.motion.LikeBurstHost()
     val playerFrost=rememberFrostBackdrop()
     val bubbleLyrics = rememberBubbleLyrics()
     val playerProgress=remember(route) { androidx.compose.runtime.mutableFloatStateOf(0f) }

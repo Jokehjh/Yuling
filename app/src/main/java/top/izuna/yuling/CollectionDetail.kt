@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import top.izuna.yuling.bridge.CollectionPage as CollectionSnapshot
 import top.izuna.yuling.bridge.*
 import top.izuna.yuling.spatial.*
+import top.izuna.yuling.motion.LikeBurst
 
 /** The contents of a collection are another native spatial world, never a list page. */
 @Composable
@@ -114,8 +115,10 @@ internal fun CollectionDetail(bridge: FoliaBridge, cache: CollectionCache, item:
             isFavorite={ cell -> identity(page.tracks[catalogue.getValue(cell)]) in favorites },
             onFavorite={ cell ->
                 val id=identity(page.tracks[catalogue.getValue(cell)])
-                favorites=if(id in favorites) favorites-id else favorites+id
+                val adding = id !in favorites
+                favorites=if(adding) favorites+id else favorites-id
                 store.edit().putStringSet("favorites",favorites).apply()
+                if(adding) LikeBurst.fire(favorites.size)
             },
             onDislike={ cell ->
                 hidden=hidden+identity(page.tracks[catalogue.getValue(cell)])

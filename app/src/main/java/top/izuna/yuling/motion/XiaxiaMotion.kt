@@ -9,15 +9,46 @@ package top.izuna.yuling.motion
  */
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -41,6 +72,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -686,3 +718,496 @@ fun StreamRing(modifier: Modifier = Modifier) {
 
 private fun onCurve(s: Float, at: Float, span: Float): Float =
     smoothstep(at - span, at, s) * (1f - smoothstep(at, at + span * 0.4f, s))
+
+/* ====================== 33 期 · 磁吸档位（横向五档磁吸滑块） ====================== */
+
+private const val SNAP_SPAN = 310f      // 原片有效滑程
+private const val SNAP_UNIT_H = 90f     // 画布高（滑轨以下留给刻度文字）
+
+/**
+ * 磁吸档位。原片 drawSL05_MagneticDetent 的画布坐标：滑轨 310 × 8、五个档位点、
+ * 36 × 50 的握柄（内含三根 2.1 宽的指示条）、命中时 0.34s 的扩散环。
+ * 手指拖动时在档位附近有 0.09 的吸附带，松手弹到最近的档位。
+ */
+@Composable
+fun MagnetSnapSlider(
+    index: Int,
+    labels: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    labelColor: Color = Color(0xB3DCE4F8),
+    activeLabelColor: Color = Color.White,
+    contentDescription: String? = null,
+) {
+    val steps = (labels.size - 1).coerceAtLeast(1)
+    val pos = remember { mutableFloatStateOf(index.toFloat() / steps) }
+    val raw = remember { mutableFloatStateOf(pos.floatValue) }
+    val dragging = remember { mutableStateOf(false) }
+    val hitIndex = remember { mutableIntStateOf(-1) }
+    val hitAge = remember { mutableFloatStateOf(9f) }
+    val hitTick = remember { mutableIntStateOf(0) }
+    val measurer = rememberTextMeasurer()
+    val scope = rememberCoroutineScope()
+
+    // 外部改档（比如从别处恢复设置）时跟随，拖拽中不打断手指。
+    LaunchedEffect(index) {
+        val target = index.toFloat() / steps
+        if (!dragging.value && abs(target - pos.floatValue) > 0.001f) {
+            val from = pos.floatValue
+            val begin = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val dt = (now - begin) / 1_000_000_000f
+                pos.floatValue = from + (target - from) * springEval(dt, 320f, 17f)
+                if (dt > 0.42f) { pos.floatValue = target; break }
+            }
+        }
+    }
+
+    LaunchedEffect(hitTick.intValue) {
+        if (hitTick.intValue == 0) return@LaunchedEffect
+        val begin = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            hitAge.floatValue = (now - begin) / 1_000_000_000f
+            if (hitAge.floatValue > 0.34f) break
+        }
+        hitAge.floatValue = 9f
+    }
+
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(SNAP_SPAN / (SNAP_UNIT_H + 10f))
+            .semantics {
+                if (contentDescription != null) this.contentDescription = contentDescription
+                progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..steps.toFloat())
+                setProgress { want ->
+                    val next = want.roundToInt().coerceIn(0, steps)
+                    if (next != index) onSelect(next)
+                    true
+                }
+            }
+            .pointerInput(steps) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragging.value = true
+                        raw.floatValue = pos.floatValue
+                    },
+                    onDragEnd = {
+                        dragging.value = false
+                        val target = (raw.floatValue * steps).roundToInt().coerceIn(0, steps)
+                        val targetU = target.toFloat() / steps
+                        scope.launch {
+                            val from = pos.floatValue
+                            val begin = withFrameNanos { it }
+                            while (true) {
+                                val now = withFrameNanos { it }
+                                val dt = (now - begin) / 1_000_000_000f
+                                pos.floatValue = from + (targetU - from) * springEval(dt, 320f, 17f)
+                                if (dt > 0.42f) { pos.floatValue = targetU; break }
+                            }
+                            hitIndex.intValue = target
+                            hitTick.intValue++
+                            onSelect(target)
+                        }
+                    },
+                    onDragCancel = { dragging.value = false },
+                ) { change, delta ->
+                    change.consume()
+                    raw.floatValue = clamp01(raw.floatValue + delta / size.width.toFloat())
+                    // 档位附近有吸附带：越靠近吸得越紧，手感与原片一致。
+                    val nearest = (raw.floatValue * steps).roundToInt().toFloat() / steps
+                    val dist = abs(raw.floatValue - nearest)
+                    val pull = if (dist < 0.09f) (1f - dist / 0.09f) * 0.45f else 0f
+                    pos.floatValue = lerp(raw.floatValue, nearest, pull)
+                }
+            }
+    ) {
+        val u = size.width / SNAP_SPAN
+        val oy = 30f * u           // 滑轨落在画布 y=0 的位置
+        val half = SNAP_SPAN / 2f
+        val tx = lerp(-half, half, clamp01(pos.floatValue)) * u
+        val current = (pos.floatValue * steps).roundToInt().coerceIn(0, steps)
+
+        translate(0f, oy) {
+            // 握柄后的青色雾光
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x3860E0FF), Color(0x2260E0FF), Color(0x0960E0FF), Color(0x0060E0FF),
+                    ),
+                    center = Offset(tx, 0f),
+                    radius = 125f * u,
+                ),
+                topLeft = Offset(tx - 125f * u, -68f * u),
+                size = Size(250f * u, 136f * u),
+            )
+
+            // 滑轨底 + 已滑过的一段（#38BDF8 → #818CF8）
+            drawRoundRect(
+                color = Color(0x1FFFFFFF),
+                topLeft = Offset(-half * u, -4f * u),
+                size = Size(SNAP_SPAN * u, 8f * u),
+                cornerRadius = CornerRadius(4f * u, 4f * u),
+            )
+            val fillW = (tx + half * u).coerceAtLeast(8f * u)
+            drawRoundRect(
+                brush = lin(
+                    listOf(0f to Color(0xFF38BDF8), 1f to Color(0xFF818CF8)),
+                    Offset(-half * u, 0f), Offset(half * u, 0f),
+                ),
+                topLeft = Offset(-half * u, -4f * u),
+                size = Size(fillW, 8f * u),
+                cornerRadius = CornerRadius(4f * u, 4f * u),
+            )
+
+            // 五个档位点 + 命中扩散环
+            val age = hitAge.floatValue
+            for (i in 0..steps) {
+                val sx = lerp(-half, half, i.toFloat() / steps) * u
+                val passed = i <= current
+                val isCur = i == current
+                drawCircle(
+                    color = if (passed) Color(0xFF7DD3FC) else Color(0xFF262A38),
+                    radius = (if (isCur) 8f else 5.5f) * u,
+                    center = Offset(sx, 0f),
+                )
+                drawCircle(
+                    color = if (passed) Color.White else Color(0x38FFFFFF),
+                    radius = (if (isCur) 8f else 5.5f) * u,
+                    center = Offset(sx, 0f),
+                    style = Stroke(width = 1.4f * u),
+                )
+                if (i == hitIndex.intValue && age in 0f..0.34f) {
+                    val rp = age / 0.34f
+                    drawCircle(
+                        color = Color(0xC77DD3FC).copy(alpha = (1f - rp) * 0.78f),
+                        radius = (14f + rp * 34f) * u,
+                        center = Offset(sx, 0f),
+                        style = Stroke(width = (2.2f * (1f - rp) + 0.5f) * u),
+                    )
+                }
+            }
+
+            // 刻度文字
+            for (i in 0..steps) {
+                val sx = lerp(-half, half, i.toFloat() / steps) * u
+                val isCur = i == current
+                val style = TextStyle(
+                    color = if (isCur) activeLabelColor else labelColor,
+                    fontSize = ((if (isCur) 17.5f else 14.5f) * u).toSp(),
+                    fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                    fontFamily = FontFamily.Monospace,
+                )
+                val lay = measurer.measure(labels.getOrElse(i) { "" }, style)
+                drawText(lay, topLeft = Offset(sx - lay.size.width / 2f, 44f * u - lay.size.height / 2f))
+            }
+
+            // 握柄：接触时纵向压扁、横向撑开（原片 0.072 / 0.073）
+            val contact = if (dragging.value) 1f else 0f
+            translate(tx, 0f) {
+                scale(1f - 0.072f * contact, 1f + 0.073f * contact, pivot = Offset.Zero) {
+                    drawRoundRect(
+                        color = Color(0x54048CFB),
+                        topLeft = Offset(-18f * u, -24f * u),
+                        size = Size(36f * u, 50f * u),
+                        cornerRadius = CornerRadius(13f * u, 13f * u),
+                    )
+                    drawRoundRect(
+                        brush = lin(
+                            listOf(
+                                0f to Color(0xFFF6FFFF), 0.33f to Color(0xFFCCEDFF),
+                                0.66f to Color(0xFF689FCD), 1f to Color(0xFFD3EFFF),
+                            ),
+                            Offset(-18f * u, -24f * u), Offset(18f * u, 24f * u),
+                        ),
+                        topLeft = Offset(-18f * u, -25f * u),
+                        size = Size(36f * u, 50f * u),
+                        cornerRadius = CornerRadius(13f * u, 13f * u),
+                    )
+                    drawRoundRect(
+                        color = Color(0xEDF6FEFF),
+                        topLeft = Offset(-18f * u, -25f * u),
+                        size = Size(36f * u, 50f * u),
+                        cornerRadius = CornerRadius(13f * u, 13f * u),
+                        style = Stroke(width = 0.93f * u),
+                    )
+                    drawRoundRect(
+                        brush = lin(
+                            listOf(0f to Color.White, 1f to Color(0xFFE2F5FF)),
+                            Offset(0f, -23f * u), Offset(0f, 23f * u),
+                        ),
+                        topLeft = Offset(-15f * u, -23f * u),
+                        size = Size(30f * u, 44f * u),
+                        cornerRadius = CornerRadius(10f * u, 10f * u),
+                    )
+                    drawRoundRect(
+                        color = Color(0xD3FFFFFF),
+                        topLeft = Offset(-15f * u, -23f * u),
+                        size = Size(30f * u, 44f * u),
+                        cornerRadius = CornerRadius(10f * u, 10f * u),
+                        style = Stroke(width = 0.8f * u),
+                    )
+                    for (d in -1..1) {
+                        val barH = 18f - 4f * abs(d)
+                        drawRoundRect(
+                            color = Color(0xFF1584B6),
+                            topLeft = Offset((4.8f * d - 1.05f) * u, (-9.6f + 2f * abs(d)) * u),
+                            size = Size(2.1f * u, barH * u),
+                            cornerRadius = CornerRadius(1.05f * u, 1.05f * u),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ===================== 21 期 · 心动反馈（全息描边胶囊 + 心跳爆发） ===================== */
+
+private val LIKE_PALETTE = listOf(
+    Color(0xFFFFBF71), Color(0xFFFF6792), Color(0xFFAC70FC), Color(0xFF5F94FF),
+    Color(0xFF6CEBF6), Color(0xFFF9E6AE), Color(0xFFFFBF71),
+)
+
+private fun spectrumAt(u: Float): Color {
+    val m = ((u % 1f) + 1f) % 1f
+    val p = m * 6f
+    val i = p.toInt().coerceIn(0, 5)
+    return mixColor(LIKE_PALETTE[i], LIKE_PALETTE[i + 1], smoothstep(0f, 1f, p - i))
+}
+
+private fun spectrumStops(angleShift: Float): Array<Pair<Float, Color>> =
+    Array(13) { j -> (j / 12f) to spectrumAt(j / 12f + angleShift) }
+
+/** 全局「心动反馈」触发点：收藏成功时 fire 一次，胶囊浮在屏幕正中。 */
+object LikeBurst {
+    internal val revision = mutableIntStateOf(0)
+    internal val value = mutableIntStateOf(0)
+
+    fun fire(count: Int) {
+        value.intValue = count
+        revision.intValue++
+    }
+}
+
+@Composable
+fun LikeBurstHost() {
+    val rev by LikeBurst.revision
+    if (rev == 0) return
+    var alive by remember(rev) { mutableStateOf(true) }
+    LaunchedEffect(rev) {
+        delay(1800)
+        alive = false
+    }
+    if (!alive) return
+    Popup(
+        alignment = Alignment.Center,
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = false, dismissOnBackPress = false),
+    ) {
+        LikeBurstPill(count = LikeBurst.value.intValue)
+    }
+}
+
+/**
+ * 原片 like()：210 × 71、圆角 35 的全息玻璃胶囊，心形 35 号；
+ * 命中时胶囊 1+0.032/1+0.055 抖动、心口一圈 0.42s 光谱环、12 颗火星 0.48s 散开。
+ */
+@Composable
+fun LikeBurstPill(count: Int, modifier: Modifier = Modifier) {
+    val age = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val begin = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            age.floatValue = (now - begin) / 1_000_000_000f
+            if (age.floatValue > 1.8f) break
+        }
+    }
+    val a = age.floatValue
+    val enter = smoothstep(0f, 0.15f, a)
+    val leave = 1f - smoothstep(1.30f, 1.66f, a)
+    val hit = if (a < 1.2f) exp(-a * 7.4f) * sin(a * 17f) else 0f
+    val grow = 0.88f + 0.12f * springEval(a, 320f, 18f)
+
+    Box(
+        modifier
+            .size(262.dp, 132.dp)
+            .graphicsLayer {
+                scaleX = grow * (1f + 0.032f * hit)
+                scaleY = grow * (1f + 0.055f * hit)
+                alpha = (enter * leave).coerceIn(0f, 1f)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val u = size.width / 262f
+            val w = 210f * u
+            val h = 71f * u
+            val r = 35f * u
+            val left = -w / 2f
+            val top = -h / 2f
+            val power = 0.92f
+            val phase = 0.07f
+            val hue = 0.037f * a
+
+            translate(size.width / 2f, size.height / 2f) {
+                // 背后的弥散光
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            spectrumAt(phase + hue + 0.17f).copy(alpha = 0.13f + 0.16f * power),
+                            spectrumAt(phase + hue + 0.17f).copy(alpha = 0.05f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(-w * 0.16f, 0f),
+                        radius = w * 0.5f,
+                    ),
+                    topLeft = Offset(-w * 0.66f, -h * 0.53f - 8f * u),
+                    size = Size(w * 1.0f, (h * 1.06f + 16f * u)),
+                )
+
+                // 外发光：13 / 7 / 3.4 三层光谱描边
+                val glowLayers = listOf(13f to 0.024f, 7f to 0.055f, 3.4f to 0.11f)
+                for ((lw, alpha) in glowLayers) {
+                    drawRoundRect(
+                        brush = Brush.sweepGradient(
+                            *spectrumStops(0.1f + phase + 0.23f * a),
+                            center = Offset.Zero,
+                        ),
+                        topLeft = Offset(left, top),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = lw * u * (0.55f + power)),
+                        alpha = alpha * (0.55f + power),
+                    )
+                }
+
+                // 玻璃底：深灰斜向渐变
+                drawRoundRect(
+                    brush = lin(
+                        listOf(
+                            0f to Color(0xFF222227), 0.22f to Color(0xFF19191E),
+                            0.58f to Color(0xFF111115), 1f to Color(0xFF08090C),
+                        ),
+                        Offset(left, top), Offset(left + w * 0.23f, top + h * 0.56f),
+                    ),
+                    topLeft = Offset(left, top),
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                // 玻璃内部的两团色雾
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            spectrumAt(0.79f + phase * 0.13f).copy(alpha = 0.085f + 0.035f * power),
+                            Color.Transparent,
+                        ),
+                        center = Offset(-w * 0.2f, -h * 0.48f),
+                        radius = w * 0.4f,
+                    ),
+                    topLeft = Offset(-w * 0.55f, -h * 0.74f),
+                    size = Size(w * 0.7f, h * 0.55f),
+                )
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            spectrumAt(0.34f + phase * 0.16f).copy(alpha = 0.06f + 0.028f * power),
+                            Color.Transparent,
+                        ),
+                        center = Offset(w * 0.4f, h * 0.44f),
+                        radius = w * 0.3f,
+                    ),
+                    topLeft = Offset(w * 0.12f, h * 0.06f),
+                    size = Size(w * 0.56f, h * 0.7f),
+                )
+
+                // 内圈细边
+                drawRoundRect(
+                    color = Color(0xFFECEEFF).copy(alpha = 0.12f),
+                    topLeft = Offset(left + 0.8f * u, top + 0.8f * u),
+                    size = Size(w - 1.6f * u, h - 1.6f * u),
+                    cornerRadius = CornerRadius(r - 0.8f * u, r - 0.8f * u),
+                    style = Stroke(width = 1.25f * u),
+                )
+                // 主描边：随时间流动的光谱
+                drawRoundRect(
+                    brush = Brush.sweepGradient(
+                        *spectrumStops(0.1f + phase + 0.23f * a + 0.23f * a),
+                        center = Offset.Zero,
+                    ),
+                    topLeft = Offset(left, top),
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = (1.11f + 0.36f * power) * u),
+                    alpha = (0.28f + 0.52f * power).coerceIn(0f, 1f),
+                )
+
+                // 心口爆发环
+                if (a < 0.42f) {
+                    val p = clamp01(a / 0.42f)
+                    val rr = (11f + 13f * (1f - (1f - p) * (1f - p))) * u
+                    drawCircle(
+                        brush = Brush.sweepGradient(*spectrumStops(-0.28f), center = Offset(-60f * u, 0f)),
+                        radius = rr,
+                        center = Offset(-60f * u, 0f),
+                        style = Stroke(width = 1.65f * u),
+                        alpha = Math.pow((1f - p).toDouble(), 1.6).toFloat() * 0.94f,
+                    )
+                }
+
+                // 心形：填充态用四段渐变的实心
+                val hs = 35f / 24f * (1f + 0.24f * hit)
+                val heart = Path().apply {
+                    moveTo(0f, 8f * hs)
+                    cubicTo(-13f * hs, -1f * hs, -8f * hs, -11f * hs, -2f * hs, -6f * hs)
+                    lineTo(0f, -4f * hs)
+                    lineTo(2f * hs, -6f * hs)
+                    cubicTo(9f * hs, -11f * hs, 13f * hs, -1f * hs, 0f, 8f * hs)
+                    close()
+                }
+                translate(-60f * u, 0f) {
+                    drawPath(
+                        heart,
+                        brush = lin(
+                            listOf(
+                                0f to Color(0xFFFFA486), 0.32f to Color(0xFFFA83A9),
+                                0.65f to Color(0xFFB2A0F6), 1f to Color(0xFF82E6FB),
+                            ),
+                            Offset(-4f * hs, -8f * hs), Offset(6f * hs, 8f * hs),
+                        ),
+                    )
+                }
+
+                // 12 颗火星
+                if (a < 0.48f) {
+                    val k = a / 0.48f
+                    for (i in 0 until 12) {
+                        val angle = TAU * i / 12f - 0.45f
+                        val reach = 16f + (i % 3) * 3.5f + 15f * (1f - (1f - k) * (1f - k))
+                        drawCircle(
+                            color = spectrumAt(i / 12f - 0.08f).copy(alpha = 1f - k),
+                            radius = (if (i % 3 == 0) 2.15f else 1.45f) * (1f - k) * u,
+                            center = Offset(-60f * u + reach * cos(angle) * u, reach * sin(angle) * u + 4f * k * k * u),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 计数：原片在心形右侧 15 单位处，26 号字
+        Text(
+            text = String.format(java.util.Locale.ROOT, "%,d", count),
+            style = TextStyle(
+                color = Color(0xFFF1F1F3),
+                fontSize = 26.sp,
+                fontWeight = FontWeight(550),
+                fontFamily = FontFamily.SansSerif,
+            ),
+            modifier = Modifier.align(Alignment.Center).offset(x = 15.dp),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}

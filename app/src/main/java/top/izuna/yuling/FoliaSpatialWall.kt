@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.izuna.yuling.motion.LikeBurst
 
 @Composable
 internal fun FoliaSpatialWall(bridge: FoliaBridge,items: List<WallItem>,shell: Shell,
@@ -180,8 +181,12 @@ internal fun FoliaSpatialWall(bridge: FoliaBridge,items: List<WallItem>,shell: S
                     } catch(error: Exception) { action { throw error } }
                 } },
                 isFavorite={ it.key in favorites },
-                onFavorite={ item -> favorites=if(item.key in favorites) favorites-item.key else favorites+item.key
-                    store.edit().putStringSet("favorites",favorites).apply() },
+                onFavorite={ item ->
+                    val adding = item.key !in favorites
+                    favorites=if(adding) favorites+item.key else favorites-item.key
+                    store.edit().putStringSet("favorites",favorites).apply()
+                    if(adding) LikeBurst.fire(favorites.size)
+                },
                 onDislike={ item -> hidden=hidden+item.key;store.edit().putStringSet("hidden",hidden).apply() },
                 onRename={ item ->
                     val target = lookup.value[item.key]

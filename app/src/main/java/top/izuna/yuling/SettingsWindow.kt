@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import top.izuna.yuling.motion.JellySwitch
+import top.izuna.yuling.motion.MagnetSnapSlider
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -108,10 +109,8 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                 }
                 "playback" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     WindowGroup(null,dark) {
-                        SettingsDropdown("在线播放音质",quality,qualities,dark,menu=="quality"&&interactive,
-                            onOpen={menu="quality"},onDismiss={menu=null}) {id->
+                        QualitySnapSlider(quality,qualities,dark) {id->
                             if(id!=quality) {bridge.setAudioQuality(id);quality=id}
-                            menu=null
                         }
                         SettingsDropdown("默认下载音质",downloadQuality,downloadQualities,dark,menu=="dl_quality"&&interactive,
                             onOpen={menu="dl_quality"},onDismiss={menu=null}) {id->
@@ -284,6 +283,28 @@ private fun SettingsToggle(title: String,detail: String?,checked: Boolean,dark: 
 internal fun SettingsDropdownRow(title: String,value: String,options: List<Pair<String,String>>,dark: Boolean,
     expanded: Boolean,onOpen: ()->Unit,onDismiss: ()->Unit,onSelect: (String)->Unit) {
     SettingsDropdown(title,value,options,dark,expanded,onOpen,onDismiss,onSelect)
+}
+
+/** 在线音质：五档磁吸滑块（33 期原版），档位与 bridge 的音质 id 一一对应。 */
+@Composable
+private fun QualitySnapSlider(value: String,options: List<Pair<String,String>>,dark: Boolean,onSelect: (String)->Unit) {
+    val ink=sceneInk(dark)
+    val idx=options.indexOfFirst {it.first==value}.coerceAtLeast(0)
+    Column(Modifier.fillMaxWidth().padding(top=12.dp,bottom=2.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            WindowText("在线播放音质",ink,15,FontWeight.Medium,lineHeight=22,modifier=Modifier.weight(1f))
+            WindowText(options.getOrNull(idx)?.second?:value,ink.copy(alpha=.58f),13,lineHeight=19)
+        }
+        MagnetSnapSlider(
+            index=idx,
+            labels=options.map {it.second},
+            labelColor=if(dark) Color(0xB3DCE4F8) else ink.copy(alpha=.55f),
+            activeLabelColor=if(dark) Color.White else ink,
+            contentDescription="在线播放音质",
+            modifier=Modifier.fillMaxWidth().padding(top=2.dp),
+            onSelect={i-> options.getOrNull(i)?.first?.let(onSelect) },
+        )
+    }
 }
 
 @Composable
