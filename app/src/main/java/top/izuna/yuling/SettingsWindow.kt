@@ -25,7 +25,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import top.izuna.yuling.motion.GlowSlider
-import top.izuna.yuling.motion.JellySwitch
+import top.izuna.yuling.motion.GlassSwitch
 import top.izuna.yuling.motion.MagnetSnapSlider
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
@@ -286,7 +286,7 @@ private fun SettingsToggle(title: String,detail: String?,checked: Boolean,dark: 
             WindowText(title,ink,15,FontWeight.Medium,lineHeight=22)
             if(detail!=null) WindowText(detail,ink.copy(alpha=.55f),12,lineHeight=18)
         }
-        JellySwitch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
+        GlassSwitch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
     }
 }
 

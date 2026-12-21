@@ -379,6 +379,144 @@ private fun DrawScope.drawJellyBlob(
     }
 }
 
+/* ======================== 26 期 04 · 液态玻璃开关 ======================== */
+/*
+ * 原版 drawSw_glass 的 mini 分支：580 × 264 的玻璃胶囊（圆角 132），
+ * 内部一颗 248 × 216 的玻璃球（圆角 108），球随数值在 24 边距内滑动；
+ * 拨动时按速度横向拉长、纵向压扁，松手回弹。轨道是青→白→品红的斜向渐变，
+ * 球体是径向渐变（白 92% → 青 42% → 品类 34% → 白 75%）加青蓝辉光。
+ */
+private const val GLASS_TW = 580f
+private const val GLASS_TH = 264f
+
+@Composable
+fun GlassSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val pos = remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+    val vel = remember { mutableFloatStateOf(0f) }
+    val interaction = remember { MutableInteractionSource() }
+
+    LaunchedEffect(checked) {
+        val start = pos.floatValue
+        val target = if (checked) 1f else 0f
+        if (abs(start - target) < 0.001f) {
+            pos.floatValue = target
+            vel.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val begin = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = (now - begin) / 1_000_000_000f
+            val e = springEval(dt, 320f, 22f)
+            val eNext = springEval(dt + 0.016f, 320f, 22f)
+            pos.floatValue = start + (target - start) * e
+            vel.floatValue = abs(eNext - e) / 0.016f
+            if (dt > 1.0f) {
+                pos.floatValue = target
+                vel.floatValue = 0f
+                break
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .size(52.dp, 24.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { onCheckedChange?.invoke(it) },
+                interactionSource = interaction,
+                indication = null,
+            ),
+    ) {
+        val k = size.width / GLASS_TW
+        val on = clamp01(pos.floatValue)
+        val speed = vel.floatValue
+        translate(size.width / 2f, size.height / 2f) {
+            scale(k, k, pivot = Offset.Zero) {
+                val tw = GLASS_TW
+                val th = GLASS_TH
+                val tr = th / 2f
+                // 速度拉长：横向最多 +68，纵向最多 −26（原版 68 / 26）
+                val dropW = 248f + min(68f, speed * 95f)
+                val dropH = 216f - min(26f, speed * 32f)
+                val dropCx = lerp(-tw / 2f + 24f + dropW / 2f, tw / 2f - 24f - dropW / 2f, pos.floatValue.coerceIn(-0.03f, 1.03f))
+
+                // 轨道：青 → 白 → 品红的斜向渐变，开关越开颜色越实
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color(0xFF78E6FF).copy(alpha = 0.22f + 0.30f * on),
+                            Color.White.copy(alpha = 0.16f + 0.16f * on),
+                            Color(0xFFFF73D7).copy(alpha = 0.22f + 0.26f * on),
+                        ),
+                        start = Offset(-tw / 2f, -th / 2f),
+                        end = Offset(tw / 2f, th / 2f),
+                    ),
+                    topLeft = Offset(-tw / 2f, -th / 2f),
+                    size = Size(tw, th),
+                    cornerRadius = CornerRadius(tr),
+                )
+                // 浅色卡片上要有边界：先一道极淡的暗描边，再压白描边
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.055f),
+                    topLeft = Offset(-tw / 2f, -th / 2f),
+                    size = Size(tw, th),
+                    cornerRadius = CornerRadius(tr),
+                    style = Stroke(3.2f),
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.72f),
+                    topLeft = Offset(-tw / 2f + 3.2f, -th / 2f + 3.2f),
+                    size = Size(tw - 6.4f, th - 6.4f),
+                    cornerRadius = CornerRadius(tr - 3.2f),
+                    style = Stroke(4f),
+                )
+
+                // 球外那层青蓝辉光（原版 shadowColor rgba(110,240,255,.45) / blur 24）
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0x556EF0FF), Color.Transparent),
+                        center = Offset(dropCx, 0f),
+                        radius = dropW * 0.72f,
+                    ),
+                    radius = dropW * 0.72f,
+                    center = Offset(dropCx, 0f),
+                )
+
+                // 玻璃球：径向渐变 + 白描边，左上偏一点做高光
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        0f to Color.White.copy(alpha = 0.94f),
+                        0.45f to Color(0xFF9BEBFF).copy(alpha = 0.46f),
+                        0.85f to Color(0xFFD79BFF).copy(alpha = 0.36f),
+                        1f to Color.White.copy(alpha = 0.78f),
+                        center = Offset(dropCx - 30f, -36f),
+                        radius = dropW * 0.65f,
+                    ),
+                    topLeft = Offset(dropCx - dropW / 2f, -dropH / 2f),
+                    size = Size(dropW, dropH),
+                    cornerRadius = CornerRadius(dropH / 2f),
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.92f),
+                    topLeft = Offset(dropCx - dropW / 2f, -dropH / 2f),
+                    size = Size(dropW, dropH),
+                    cornerRadius = CornerRadius(dropH / 2f),
+                    style = Stroke(4f),
+                )
+            }
+        }
+    }
+}
+
 /* ============================ 27 期 01 · 液态玻璃管进度条 ============================ */
 
 private const val TUBE_W = 840f
