@@ -19,7 +19,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -1254,7 +1253,7 @@ fun LikeBurstPill(count: Int, modifier: Modifier = Modifier) {
  * 胶囊 332 : 86；左内边距 5.1%、右 7.1%；太阳 12.5%、间距 3.5%、读数固定 13.1%；
  * 刻度 49 根，基准高 4.8%，每 6 根 +1.7%，滑柄附近再叠 4.2%·exp(-d²·0.26)；
  * 已过 α .93 / 未过 α .27；滑柄 1.26% × 10.1% 白条带辉光；
- * 玻璃底 #09070B + 77%/99% 冰川背光（rgb 44,200,240）+ 3.2s 呼吸；
+ * 玻璃底 #09070B + 77%/99% 冰川背光（rgb 44,200,240）+ 常驻流光；
  * 原版那层玻璃是 WebGL 实时流动的（Glass 的 phase / speed / mirror），这里用
  * 「实色椭圆 + 高斯模糊 + 一条横扫柔光」还原流动感，也避免径向渐变在深底上出色阶硬边。
  */
@@ -1285,13 +1284,11 @@ fun GlowSlider(
     contentDescription: String? = null,
 ) {
     var local by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
-    var lastOn by remember { mutableFloatStateOf(if (local > 0f) local else 0.72f) }
     var widthPx by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(value) {
         val v = value.coerceIn(0f, 1f)
         if (abs(v - local) > 0.0002f) local = v
     }
-    if (local > 0f) lastOn = local
 
     val view = LocalView.current
     fun tick() {
@@ -1317,13 +1314,8 @@ fun GlowSlider(
         if (lw <= 0f) return local
         return ((x - levelLeft(w)) / lw).coerceIn(0f, 1f)
     }
-    fun readoutLeft(w: Float) = w - 0.071f * w - 0.131f * w
 
-    val breath by rememberInfiniteTransition(label = "glowBreath").animateFloat(
-        initialValue = 0.45f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "glowBreathAlpha",
-    )
+    // 背光常驻，不做明暗起伏（原版是「一直在动的光」，不是一暗一亮）
     val flow by rememberInfiniteTransition(label = "glowFlow").animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(5600, easing = LinearEasing), RepeatMode.Restart),
@@ -1342,28 +1334,15 @@ fun GlowSlider(
                 progressBarRangeInfo = ProgressBarRangeInfo(local, 0f..1f)
                 setProgress { want -> commit(want); true }
             }
+            // 只认拖动：点一下不会跳到别处，避免误触把强度一按就顶到满格
             .pointerInput(enabled, widthPx) {
                 if (!enabled || widthPx <= 0f) return@pointerInput
                 val w = widthPx
-                val sunEdge = 0.051f * w + 0.125f * w + 0.0175f * w
-                val rightEdge = readoutLeft(w)
-                detectTapGestures { off ->
-                    when {
-                        // 点太阳：归零 / 回到上一次的非零值（原版行为）
-                        off.x <= sunEdge -> commit(if (local > 0f) 0f else lastOn)
-                        // 读数区不响应点击，避免误触直接跳到满格
-                        off.x < rightEdge -> commit(fracAt(w, off.x))
-                    }
-                }
-            }
-            .pointerInput(enabled, widthPx) {
-                if (!enabled || widthPx <= 0f) return@pointerInput
-                val w = widthPx
-                val sunEdge = 0.051f * w + 0.125f * w + 0.0175f * w
+                val iconEdge = 0.051f * w + 0.125f * w + 0.0175f * w
                 detectHorizontalDragGestures(
-                    onDragStart = { off -> if (off.x > sunEdge) commit(fracAt(w, off.x)) },
+                    onDragStart = { off -> if (off.x > iconEdge) commit(fracAt(w, off.x)) },
                     onHorizontalDrag = { change, _ ->
-                        if (change.position.x > sunEdge) commit(fracAt(w, change.position.x))
+                        if (change.position.x > iconEdge) commit(fracAt(w, change.position.x))
                     },
                 )
             },
@@ -1375,46 +1354,53 @@ fun GlowSlider(
         ) {
             Canvas(Modifier.matchParentSize()) { drawRect(GLOW_BASE) }
 
-            // 呼吸的青蓝背光：实色椭圆交给高斯模糊软化，比径向渐变更接近原版玻璃
+            // 常驻的青蓝背光：实色椭圆交给高斯模糊软化，比径向渐变更接近原版玻璃
             Box(
                 Modifier.matchParentSize()
-                    .blur(18.dp, BlurredEdgeTreatment.Unbounded)
-                    .graphicsLayer { alpha = breath },
+                    .blur(18.dp, BlurredEdgeTreatment.Unbounded),
             ) {
                 Canvas(Modifier.matchParentSize()) {
                     val w = size.width
                     val h = size.height
+                    // 底部光池：渐变从透明起步，椭圆顶边不会留一道硬接缝
                     drawOval(
                         brush = Brush.verticalGradient(
-                            listOf(GLOW_RGB.copy(alpha = 0.95f), GLOW_RGB.copy(alpha = 0.42f)),
+                            0f to Color.Transparent,
+                            0.35f to GLOW_RGB.copy(alpha = 0.55f),
+                            0.72f to GLOW_RGB.copy(alpha = 0.92f),
+                            1f to GLOW_RGB.copy(alpha = 0.92f),
                         ),
-                        topLeft = Offset(-0.04f * w, 0.44f * h),
-                        size = Size(1.08f * w, 0.95f * h),
+                        topLeft = Offset(-0.02f * w, 0.30f * h),
+                        size = Size(1.04f * w, 1.10f * h),
                     )
+                    // 右上的一点浮光
                     drawOval(
-                        color = GLOW_RGB.copy(alpha = 0.30f),
-                        topLeft = Offset(0.56f * w, -0.62f * h),
-                        size = Size(0.8f * w, 1.0f * h),
+                        color = GLOW_RGB.copy(alpha = 0.20f),
+                        topLeft = Offset(0.60f * w, -0.70f * h),
+                        size = Size(0.72f * w, 0.95f * h),
                     )
                 }
             }
 
-            // 流动的玻璃高光：一条斜向柔光带从左扫到右
+            // 流动的玻璃高光：两条相位错开的斜向柔光带不停扫过，任何时刻都有光在动
             Canvas(Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
                 rotate(10f, pivot = Offset(w / 2f, h / 2f)) {
                     val bandW = 0.34f * w
-                    val cx = (-0.55f + 1.55f * flow) * w
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = 0.085f), Color.Transparent),
-                            startX = cx - bandW / 2f,
-                            endX = cx + bandW / 2f,
-                        ),
-                        topLeft = Offset(0f, -0.3f * h),
-                        size = Size(w, 1.6f * h),
-                    )
+                    for (k in 0 until 2) {
+                        val ph = (flow + k * 0.5f) % 1f
+                        val cx = (-0.65f + 1.7f * ph) * w
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = 0.09f), Color.Transparent),
+                                startX = cx - bandW / 2f,
+                                endX = cx + bandW / 2f,
+                            ),
+                            topLeft = Offset(0f, -0.3f * h),
+                            size = Size(w, 1.6f * h),
+                        )
+                    }
                 }
             }
 
@@ -1452,21 +1438,33 @@ fun GlowSlider(
             val sunD = 0.125f * w
             val iconEdge = 0.076f * w
             val sunCx = padL + sunD / 2f
-            // 太阳图标：24 空间里的 r=4.35 圆心 + 8 根 45° 短辐条，整体随数值转 0→90°
-            rotate(frac * 90f, pivot = Offset(sunCx, cy)) {
+            // 原版这颗是「太阳」（它是亮度控件）；用在这里是低频增压强度，换成喇叭才不别扭。
+            // 24 空间里画：喇叭箱体 + 两道声波，透明度仍随数值 0.52→0.99。
+            run {
                 val u = iconEdge / 24f
                 val tint = GLOW_INK.copy(alpha = 0.52f + 0.47f * frac)
-                drawCircle(tint, radius = 4.35f * u, center = Offset(sunCx, cy), style = Stroke(1.74f * u))
-                for (k in 0 until 8) {
-                    rotate(k * 45f, pivot = Offset(sunCx, cy)) {
-                        drawLine(
-                            tint,
-                            start = Offset(sunCx, cy - 10.55f * u),
-                            end = Offset(sunCx, cy - 8f * u),
-                            strokeWidth = 1.74f * u,
-                            cap = StrokeCap.Round,
-                        )
-                    }
+                fun px(x: Float) = sunCx - 12f * u + x * u
+                fun py(y: Float) = cy - 12f * u + y * u
+                val horn = Path().apply {
+                    moveTo(px(3.2f), py(9.2f))
+                    lineTo(px(6.4f), py(9.2f))
+                    lineTo(px(10.2f), py(5.2f))
+                    lineTo(px(10.2f), py(18.8f))
+                    lineTo(px(6.4f), py(14.8f))
+                    lineTo(px(3.2f), py(14.8f))
+                    close()
+                }
+                drawPath(horn, tint)
+                for (r in listOf(4.6f, 7.6f)) {
+                    drawArc(
+                        color = tint,
+                        startAngle = -52f,
+                        sweepAngle = 104f,
+                        useCenter = false,
+                        topLeft = Offset(px(10.2f) - r * u, cy - r * u),
+                        size = Size(r * u * 2f, r * u * 2f),
+                        style = Stroke(1.7f * u, cap = StrokeCap.Round),
+                    )
                 }
             }
 
