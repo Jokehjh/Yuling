@@ -448,70 +448,146 @@ fun GlassSwitch(
                 val dropW = 248f + min(68f, speed * 95f)
                 val dropH = 216f - min(26f, speed * 32f)
                 val dropCx = lerp(-tw / 2f + 24f + dropW / 2f, tw / 2f - 24f - dropW / 2f, pos.floatValue.coerceIn(-0.03f, 1.03f))
+                val top = -th / 2f
 
-                // 轨道：青 → 白 → 品红的斜向渐变，开关越开颜色越实
+                // ---- 轨道：冷色玻璃。青 → 近白 → 淡紫，越开色越实 ----
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         listOf(
-                            Color(0xFF78E6FF).copy(alpha = 0.22f + 0.30f * on),
-                            Color.White.copy(alpha = 0.16f + 0.16f * on),
-                            Color(0xFFFF73D7).copy(alpha = 0.22f + 0.26f * on),
+                            Color(0xFF7FE6FF).copy(alpha = 0.34f + 0.26f * on),
+                            Color.White.copy(alpha = 0.16f + 0.12f * on),
+                            Color(0xFFB98CFF).copy(alpha = 0.26f + 0.20f * on),
                         ),
-                        start = Offset(-tw / 2f, -th / 2f),
-                        end = Offset(tw / 2f, th / 2f),
+                        start = Offset(-tw / 2f, top),
+                        end = Offset(tw / 2f, -top),
                     ),
-                    topLeft = Offset(-tw / 2f, -th / 2f),
+                    topLeft = Offset(-tw / 2f, top),
                     size = Size(tw, th),
                     cornerRadius = CornerRadius(tr),
                 )
-                // 浅色卡片上要有边界：先一道极淡的暗描边，再压白描边
+                // 轨道底部压深一点，做出玻璃的厚度
                 drawRoundRect(
-                    color = Color.Black.copy(alpha = 0.055f),
-                    topLeft = Offset(-tw / 2f, -th / 2f),
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.62f to Color.Transparent,
+                        1f to Color(0xFF1E5C86).copy(alpha = 0.16f),
+                    ),
+                    topLeft = Offset(-tw / 2f, top),
                     size = Size(tw, th),
                     cornerRadius = CornerRadius(tr),
-                    style = Stroke(3.2f),
+                )
+                // 外圈冷光
+                for (i in 1..2) {
+                    val g = 4f * i
+                    drawRoundRect(
+                        color = Color(0xFF7FE6FF).copy(alpha = 0.10f / i),
+                        topLeft = Offset(-tw / 2f - g, top - g),
+                        size = Size(tw + g * 2f, th + g * 2f),
+                        cornerRadius = CornerRadius(tr + g),
+                        style = Stroke(3f),
+                    )
+                }
+                // 描边：外侧淡暗线定边界，内侧白线做玻璃壁
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.05f),
+                    topLeft = Offset(-tw / 2f, top),
+                    size = Size(tw, th),
+                    cornerRadius = CornerRadius(tr),
+                    style = Stroke(3.4f),
                 )
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.72f),
-                    topLeft = Offset(-tw / 2f + 3.2f, -th / 2f + 3.2f),
-                    size = Size(tw - 6.4f, th - 6.4f),
-                    cornerRadius = CornerRadius(tr - 3.2f),
-                    style = Stroke(4f),
+                    color = Color.White.copy(alpha = 0.62f),
+                    topLeft = Offset(-tw / 2f + 3.4f, top + 3.4f),
+                    size = Size(tw - 6.8f, th - 6.8f),
+                    cornerRadius = CornerRadius(tr - 3.4f),
+                    style = Stroke(3f),
+                )
+                // 轨道顶部的一道窄高光
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.55f),
+                        1f to Color.Transparent,
+                    ),
+                    topLeft = Offset(-tw / 2f + tr * 0.9f, top + 6f),
+                    size = Size(tw - tr * 1.8f, th * 0.34f),
+                    cornerRadius = CornerRadius(th * 0.17f),
                 )
 
-                // 球外那层青蓝辉光（原版 shadowColor rgba(110,240,255,.45) / blur 24）
+                // ---- 玻璃球 ----
+                // 外辉光
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(Color(0x556EF0FF), Color.Transparent),
+                        listOf(Color(0x4D6EF0FF), Color(0x1A6EF0FF), Color.Transparent),
                         center = Offset(dropCx, 0f),
-                        radius = dropW * 0.72f,
+                        radius = dropW * 0.78f,
                     ),
-                    radius = dropW * 0.72f,
+                    radius = dropW * 0.78f,
                     center = Offset(dropCx, 0f),
                 )
-
-                // 玻璃球：径向渐变 + 白描边，左上偏一点做高光
+                val knobRect = Offset(dropCx - dropW / 2f, -dropH / 2f)
+                val knobSize = Size(dropW, dropH)
+                val knobR = CornerRadius(dropH / 2f)
+                // 球体：冷白高光 → 冰蓝 → 边缘略深（模拟球体边缘的密度）
                 drawRoundRect(
                     brush = Brush.radialGradient(
-                        0f to Color.White.copy(alpha = 0.94f),
-                        0.45f to Color(0xFF9BEBFF).copy(alpha = 0.46f),
-                        0.85f to Color(0xFFD79BFF).copy(alpha = 0.36f),
-                        1f to Color.White.copy(alpha = 0.78f),
-                        center = Offset(dropCx - 30f, -36f),
-                        radius = dropW * 0.65f,
+                        0f to Color(0xF2FFFFFF),
+                        0.34f to Color(0xCCE4FAFF),
+                        0.62f to Color(0x8CB8EBFF),
+                        0.86f to Color(0x66307FB4),
+                        1f to Color(0x99DCF6FF),
+                        center = Offset(dropCx - dropW * 0.14f, -dropH * 0.22f),
+                        radius = dropW * 0.62f,
                     ),
-                    topLeft = Offset(dropCx - dropW / 2f, -dropH / 2f),
-                    size = Size(dropW, dropH),
-                    cornerRadius = CornerRadius(dropH / 2f),
+                    topLeft = knobRect,
+                    size = knobSize,
+                    cornerRadius = knobR,
+                )
+                // 色散：左边偏暖、右边偏青的两道极细弧线（原版 fringing）
+                drawRoundRect(
+                    color = Color(0x59FF6FB0),
+                    topLeft = Offset(knobRect.x + 1.6f, knobRect.y + 1.6f),
+                    size = Size(knobSize.width - 3.2f, knobSize.height - 3.2f),
+                    cornerRadius = CornerRadius(knobR.x - 1.6f),
+                    style = Stroke(1.6f),
                 )
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.92f),
-                    topLeft = Offset(dropCx - dropW / 2f, -dropH / 2f),
-                    size = Size(dropW, dropH),
-                    cornerRadius = CornerRadius(dropH / 2f),
-                    style = Stroke(4f),
+                    color = Color(0x6680F0FF),
+                    topLeft = Offset(knobRect.x + 4.6f, knobRect.y + 4.6f),
+                    size = Size(knobSize.width - 9.2f, knobSize.height - 9.2f),
+                    cornerRadius = CornerRadius(knobR.x - 4.6f),
+                    style = Stroke(1.6f),
                 )
+                // 玻璃壁：白色描边 + 底部回弹的亮边
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.85f),
+                    topLeft = knobRect,
+                    size = knobSize,
+                    cornerRadius = knobR,
+                    style = Stroke(3f),
+                )
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.55f to Color(0x33FFFFFF),
+                        1f to Color(0xB3FFFFFF),
+                    ),
+                    topLeft = Offset(knobRect.x + 5f, knobRect.y + 5f),
+                    size = Size(knobSize.width - 10f, knobSize.height - 10f),
+                    cornerRadius = CornerRadius(knobR.x - 5f),
+                    style = Stroke(5f),
+                )
+                // 左上角的高光月牙（玻璃球最抓眼的一笔）
+                rotate(-18f, pivot = Offset(dropCx, 0f)) {
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.92f),
+                        startAngle = 196f,
+                        sweepAngle = 96f,
+                        useCenter = false,
+                        topLeft = Offset(dropCx - dropW * 0.40f, -dropH * 0.40f),
+                        size = Size(dropW * 0.80f, dropH * 0.80f),
+                        style = Stroke(9f, cap = StrokeCap.Round),
+                    )
+                }
             }
         }
     }
