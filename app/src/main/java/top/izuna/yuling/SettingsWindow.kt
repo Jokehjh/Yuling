@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import top.izuna.yuling.motion.GlowSlider
 import top.izuna.yuling.motion.JellySwitch
 import top.izuna.yuling.motion.MagnetSnapSlider
 import androidx.activity.compose.BackHandler
@@ -101,11 +102,19 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     SettingsToggle("智能强度","随系统音量自动调整",prefs.smart,dark) {
                         settings.update(settings.value.copy(smart=it))
                     }
-                    SettingsAdjustment(
-                        title="增强强度",display=if(prefs.smart) "自动" else String.format(Locale.ROOT,"%.1f",prefs.strength),
-                        value=prefs.strength/30f,range=30f,enabled=!prefs.smart,dark=dark,
-                        start="0",end="30",
-                    ) {settings.update(settings.value.copy(strength=it*30f))}
+                    // 第 32 期「亮度滑杆」：0–30 的强度按比例映射，读数是百分比，点太阳回零。
+                    Column(Modifier.fillMaxWidth().padding(top=12.dp,bottom=2.dp)) {
+                        WindowText("增强强度",sceneInk(dark).copy(alpha=if(prefs.smart) .42f else 1f),14,
+                            FontWeight.Medium,lineHeight=22,modifier=Modifier.padding(start=3.dp))
+                        GlowSlider(
+                            value=prefs.strength/30f,
+                            enabled=!prefs.smart,
+                            readout=if(prefs.smart) "自动" else null,
+                            contentDescription="增强强度",
+                            modifier=Modifier.padding(top=6.dp),
+                            onValueChange={p->settings.update(settings.value.copy(strength=((p*30f)*10f).roundToInt()/10f))},
+                        )
+                    }
                 }
                 "playback" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     WindowGroup(null,dark) {

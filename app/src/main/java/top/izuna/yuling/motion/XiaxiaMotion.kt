@@ -1,5 +1,8 @@
 package top.izuna.yuling.motion
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+
 /*
  * 以下三个控件按「夏夏的AI灵感 · 动效源码库」（MIT）的原版画布坐标重写：
  *  - JellySwitch        第 26 期 02 果冻弹跳开关（564 × 276 原坐标）
@@ -8,8 +11,15 @@ package top.izuna.yuling.motion
  * 绘制数值、渐变停靠点、缓动与弹簧参数均取自原 effect.js。
  */
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -36,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -1222,5 +1234,231 @@ fun LikeBurstPill(count: Int, modifier: Modifier = Modifier) {
             maxLines = 1,
             softWrap = false,
         )
+    }
+}
+
+/*
+ * 第 32 期 01「亮度滑杆」（浮光 UI · 冰川配色）——按原版 effect.js 的 cqw 比例重写。
+ * 胶囊 332 : 86；左内边距 5.1%、右 7.1%；太阳 12.5%、间距 3.5%、读数固定 13.1%；
+ * 刻度 49 根，基准高 4.8%，每 6 根 +1.7%，滑柄附近再叠 4.2%·exp(-d²·0.26)；
+ * 已过 α .93 / 未过 α .27；滑柄 1.26% × 10.1% 白条带辉光；
+ * 玻璃底 #09070B + 77% / 99% 处径向背光（冰川 rgb 44,200,240）+ 3.2s 呼吸。
+ */
+private val GLOW_BASE = Color(0xFF09070B)
+private val GLOW_RGB = Color(0xFF2CC8F0)
+private val GLOW_INK = Color(0xFFFFF9FE)
+private const val GLOW_ASPECT = 332f / 86f
+
+/** 原版背光是椭圆模糊光，这里用径向渐变按椭圆半径压扁绘制。 */
+private fun DrawScope.ellipseGlow(cx: Float, cy: Float, rx: Float, ry: Float, stops: List<Pair<Float, Color>>) {
+    if (rx <= 0f || ry <= 0f) return
+    withTransform({ scale(1f, ry / rx, pivot = Offset(cx, cy)) }) {
+        drawRect(Brush.radialGradient(*stops.toTypedArray(), center = Offset(cx, cy), radius = rx))
+    }
+}
+
+@Composable
+fun GlowSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readout: String? = null,
+    contentDescription: String? = null,
+) {
+    val target = (value.coerceIn(0f, 1f) * 100f).roundToInt()
+    var pct by remember { mutableIntStateOf(target) }
+    var lastOn by remember { mutableIntStateOf(if (target > 0) target else 72) }
+    var widthPx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(target) { if (target != pct) pct = target }
+    if (pct > 0) lastOn = pct
+
+    val view = LocalView.current
+    fun tick() {
+        val code = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK
+        else HapticFeedbackConstants.CLOCK_TICK
+        view.performHapticFeedback(code)
+    }
+    fun commit(next: Int) {
+        val c = next.coerceIn(0, 100)
+        if (c / 10 != pct / 10) tick()
+        if (c != pct) { pct = c; onValueChange(c / 100f) }
+    }
+
+    // 轨道起点/宽度只跟画布宽度有关，指针回调里要用，所以按尺寸算一份。
+    fun levelLeft(w: Float) = 0.051f * w + 0.125f * w + 0.035f * w
+    fun levelWidth(w: Float) = w - 0.051f * w - 0.125f * w - 0.035f * w * 2f - 0.131f * w - 0.071f * w
+    fun percentAt(w: Float, x: Float): Int {
+        val l = levelLeft(w); val lw = levelWidth(w)
+        if (lw <= 0f) return pct
+        return ((x - l) / lw * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    val breath by rememberInfiniteTransition(label = "glowBreath").animateFloat(
+        initialValue = 0.16f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glowBreathAlpha",
+    )
+    val measurer = rememberTextMeasurer()
+
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(GLOW_ASPECT)
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .graphicsLayer { alpha = if (enabled) 1f else 0.48f }
+            .semantics {
+                if (contentDescription != null) this.contentDescription = contentDescription
+                progressBarRangeInfo = ProgressBarRangeInfo(pct / 100f, 0f..1f)
+                setProgress { want -> commit((want * 100f).roundToInt()); true }
+            }
+            .pointerInput(enabled, widthPx) {
+                if (!enabled || widthPx <= 0f) return@pointerInput
+                val sunEdge = 0.051f * widthPx + 0.125f * widthPx + 0.0175f * widthPx
+                detectTapGestures { off ->
+                    if (off.x <= sunEdge) commit(if (pct > 0) 0 else lastOn)
+                    else commit(percentAt(widthPx, off.x))
+                }
+            }
+            .pointerInput(enabled, widthPx) {
+                if (!enabled || widthPx <= 0f) return@pointerInput
+                val sunEdge = 0.051f * widthPx + 0.125f * widthPx + 0.0175f * widthPx
+                detectHorizontalDragGestures(
+                    onDragStart = { off -> if (off.x > sunEdge) commit(percentAt(widthPx, off.x)) },
+                    onHorizontalDrag = { change, _ ->
+                        if (change.position.x > sunEdge) commit(percentAt(widthPx, change.position.x))
+                    },
+                )
+            },
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val frac = pct / 100f
+        val radius = CornerRadius(min(h / 2f, 0.115f * w))
+
+        // 外发光：原版是 0 8px 27px -12px 的彩色投影，这里用三层叠加近似。
+        for (i in 1..3) {
+            val grow = 0.012f * w * i
+            drawRoundRect(
+                color = GLOW_RGB.copy(alpha = 0.09f / i),
+                topLeft = Offset(-grow, -grow + 0.02f * w),
+                size = Size(w + grow * 2f, h + grow * 2f),
+                cornerRadius = CornerRadius(radius.x + grow),
+            )
+        }
+        // 玻璃底 + 背光：原版的背光是模糊后的椭圆光斑，这里用椭圆径向渐变近似。
+        val rr = RoundRect(0f, 0f, w, h, radius)
+        clipPath(Path().apply { addRoundRect(rr) }) {
+            drawRect(GLOW_BASE)
+            // 底部背光（77% / 99%，椭圆 72% × 88%）
+            ellipseGlow(
+                w * 0.77f, h * 0.99f, w * 0.72f, h * 0.88f,
+                listOf(
+                    0f to GLOW_RGB.copy(alpha = 0.72f),
+                    0.42f to GLOW_RGB.copy(alpha = 0.26f),
+                    1f to Color.Transparent,
+                ),
+            )
+            // 右上淡光（92% / 8%）
+            ellipseGlow(
+                w * 0.92f, h * 0.08f, w * 0.52f, h * 0.52f,
+                listOf(0f to GLOW_RGB.copy(alpha = 0.15f), 1f to Color.Transparent),
+            )
+            // 3.2s 呼吸（49% / 99%，35% × 34%）
+            ellipseGlow(
+                w * 0.49f, h * 0.99f, w * 0.35f, h * 0.34f,
+                listOf(0f to GLOW_RGB.copy(alpha = 0.30f * breath), 1f to Color.Transparent),
+            )
+        }
+        // 内高光与描边（inset 1px 高光 / 20px 内发光）
+        drawRoundRect(
+            color = Color(0x3DFFE6F5),
+            topLeft = Offset(0.5f, 0.5f), size = Size(w - 1f, h - 1f), cornerRadius = radius,
+            style = Stroke(1f),
+        )
+        // 内发光（原版 inset 0 0 20px #ffffff10，用两道低透明度描边近似）
+        for (i in 0..1) {
+            val inset = 1.5f + i * 2.5f
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.055f),
+                topLeft = Offset(inset, inset),
+                size = Size(w - inset * 2f, h - inset * 2f),
+                cornerRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f)),
+                style = Stroke(2.2f),
+            )
+        }
+
+        val cy = h / 2f
+        val padL = 0.051f * w
+        val sunD = 0.125f * w
+        val iconEdge = 0.076f * w
+        val sunCx = padL + sunD / 2f
+        // 太阳图标：24 空间里的 r=4.35 圆心 + 8 根 45° 短辐条，整体随数值转 0→90°
+        rotate(frac * 90f, pivot = Offset(sunCx, cy)) {
+            val u = iconEdge / 24f
+            val tint = GLOW_INK.copy(alpha = 0.52f + 0.47f * frac)
+            drawCircle(tint, radius = 4.35f * u, center = Offset(sunCx, cy), style = Stroke(1.74f * u))
+            for (k in 0 until 8) {
+                rotate(k * 45f, pivot = Offset(sunCx, cy)) {
+                    drawLine(
+                        tint,
+                        start = Offset(sunCx, cy - 10.55f * u),
+                        end = Offset(sunCx, cy - 8f * u),
+                        strokeWidth = 1.74f * u,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+
+        val levelL = levelLeft(w)
+        val levelW = levelWidth(w)
+        // 49 根刻度
+        val tickW = (0.0046f * w).coerceAtLeast(1.1f)
+        for (i in 0..48) {
+            val d = i - 48f * frac
+            val th = 0.048f * w + (if (i % 6 == 0) 0.017f * w else 0f) + 0.042f * w * exp(-d * d * 0.26f)
+            val x = levelL + levelW * i / 48f
+            drawRoundRect(
+                color = GLOW_INK.copy(alpha = if (d < 0f) 0.93f else 0.27f),
+                topLeft = Offset(x - tickW / 2f, cy - th / 2f),
+                size = Size(tickW, th),
+                cornerRadius = CornerRadius(tickW / 2f),
+            )
+        }
+
+        // 滑柄：白条 + 辉光
+        val hx = levelL + levelW * frac
+        val hh = 0.101f * w
+        val hw = 0.0126f * w
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to Color.White.copy(alpha = 0.55f),
+                0.45f to Color.White.copy(alpha = 0.18f),
+                1f to Color.Transparent,
+                center = Offset(hx, cy), radius = 0.085f * w,
+            ),
+            radius = 0.085f * w, center = Offset(hx, cy),
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(hx - hw / 2f, cy - hh / 2f),
+            size = Size(hw, hh),
+            cornerRadius = CornerRadius(hw / 2f),
+        )
+
+        // 读数：原版是等宽数字的百分比，智能强度时换成“自动”
+        val label = readout ?: (pct.toString() + "%")
+        val lay = measurer.measure(
+            label,
+            TextStyle(
+                color = GLOW_INK,
+                fontSize = (0.0452f * w).toSp(),
+                fontWeight = FontWeight.Normal,
+                fontFamily = FontFamily.Monospace,
+            ),
+        )
+        drawText(lay, topLeft = Offset(w - 0.071f * w - lay.size.width, cy - lay.size.height / 2f))
     }
 }
