@@ -102,12 +102,13 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     SettingsToggle("智能强度","随系统音量自动调整",prefs.smart,dark) {
                         settings.update(settings.value.copy(smart=it))
                     }
-                    // 第 32 期「亮度滑杆」：0–30 的强度按比例映射，读数是百分比，点太阳回零。
+                    // 第 32 期「亮度滑杆」：位置对应 0–30 的强度，右侧直接读强度数值，点太阳回零。
                     Column(Modifier.fillMaxWidth().padding(top=12.dp,bottom=2.dp)) {
                         WindowText("增强强度",sceneInk(dark).copy(alpha=if(prefs.smart) .42f else 1f),14,
                             FontWeight.Medium,lineHeight=22,modifier=Modifier.padding(start=3.dp))
                         GlowSlider(
                             value=prefs.strength/30f,
+                            maxValue=30f,
                             enabled=!prefs.smart,
                             readout=if(prefs.smart) "自动" else null,
                             contentDescription="增强强度",

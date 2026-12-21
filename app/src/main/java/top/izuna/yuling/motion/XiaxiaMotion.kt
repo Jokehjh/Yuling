@@ -81,6 +81,15 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.LinearEasing
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -653,6 +662,8 @@ fun StreamRing(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val t = clock.floatValue
         val k = size.minDimension / 2f / DISC_R
+        // 原片以画布左上角为原点绘制，这里先把原点挪到中心，否则整圈会偏到右下角外溢。
+        translate(size.width / 2f, size.height / 2f) {
         scale(k, k, pivot = Offset.Zero) {
             // 底盘
             drawCircle(
@@ -726,6 +737,7 @@ fun StreamRing(modifier: Modifier = Modifier) {
             val hy = sin(ha) * RING_R
             drawCircle(Color(0x57FFAF4D), 77f, Offset(hx, hy))
             drawCircle(Color(0xFFFFFAFA.toInt()), 14f, Offset(hx, hy))
+        }
         }
     }
 }
@@ -1242,19 +1254,24 @@ fun LikeBurstPill(count: Int, modifier: Modifier = Modifier) {
  * 胶囊 332 : 86；左内边距 5.1%、右 7.1%；太阳 12.5%、间距 3.5%、读数固定 13.1%；
  * 刻度 49 根，基准高 4.8%，每 6 根 +1.7%，滑柄附近再叠 4.2%·exp(-d²·0.26)；
  * 已过 α .93 / 未过 α .27；滑柄 1.26% × 10.1% 白条带辉光；
- * 玻璃底 #09070B + 77% / 99% 处径向背光（冰川 rgb 44,200,240）+ 3.2s 呼吸。
+ * 玻璃底 #09070B + 77%/99% 冰川背光（rgb 44,200,240）+ 3.2s 呼吸；
+ * 原版那层玻璃是 WebGL 实时流动的（Glass 的 phase / speed / mirror），这里用
+ * 「实色椭圆 + 高斯模糊 + 一条横扫柔光」还原流动感，也避免径向渐变在深底上出色阶硬边。
  */
 private val GLOW_BASE = Color(0xFF09070B)
 private val GLOW_RGB = Color(0xFF2CC8F0)
 private val GLOW_INK = Color(0xFFFFF9FE)
 private const val GLOW_ASPECT = 332f / 86f
 
-/** 原版背光是椭圆模糊光，这里用径向渐变按椭圆半径压扁绘制。 */
-private fun DrawScope.ellipseGlow(cx: Float, cy: Float, rx: Float, ry: Float, stops: List<Pair<Float, Color>>) {
-    if (rx <= 0f || ry <= 0f) return
-    withTransform({ scale(1f, ry / rx, pivot = Offset(cx, cy)) }) {
-        drawRect(Brush.radialGradient(*stops.toTypedArray(), center = Offset(cx, cy), radius = rx))
-    }
+/** 圆角取 min(h/2, 0.115w)，与原版 --ag-radius 一致（比标准胶囊略扁一点）。 */
+private val GlowPill = object : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(
+            RoundRect(
+                0f, 0f, size.width, size.height,
+                CornerRadius(min(size.height / 2f, 0.115f * size.width)),
+            ),
+        )
 }
 
 @Composable
@@ -1263,15 +1280,18 @@ fun GlowSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    maxValue: Float = 30f,
     readout: String? = null,
     contentDescription: String? = null,
 ) {
-    val target = (value.coerceIn(0f, 1f) * 100f).roundToInt()
-    var pct by remember { mutableIntStateOf(target) }
-    var lastOn by remember { mutableIntStateOf(if (target > 0) target else 72) }
+    var local by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
+    var lastOn by remember { mutableFloatStateOf(if (local > 0f) local else 0.72f) }
     var widthPx by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(target) { if (target != pct) pct = target }
-    if (pct > 0) lastOn = pct
+    LaunchedEffect(value) {
+        val v = value.coerceIn(0f, 1f)
+        if (abs(v - local) > 0.0002f) local = v
+    }
+    if (local > 0f) lastOn = local
 
     val view = LocalView.current
     fun tick() {
@@ -1279,29 +1299,39 @@ fun GlowSlider(
         else HapticFeedbackConstants.CLOCK_TICK
         view.performHapticFeedback(code)
     }
-    fun commit(next: Int) {
-        val c = next.coerceIn(0, 100)
-        if (c / 10 != pct / 10) tick()
-        if (c != pct) { pct = c; onValueChange(c / 100f) }
+    // 0..1 → 按 0.1 档量化（增强强度本身就是 0~30 的一位小数）
+    fun commit(f: Float) {
+        val c = f.coerceIn(0f, 1f)
+        val stepped = ((c * maxValue * 10f).roundToInt() / 10f) / maxValue
+        if ((stepped * 10f).toInt() != (local * 10f).toInt()) tick()
+        if (abs(stepped - local) > 0.00001f) {
+            local = stepped
+            onValueChange(stepped)
+        }
     }
 
-    // 轨道起点/宽度只跟画布宽度有关，指针回调里要用，所以按尺寸算一份。
     fun levelLeft(w: Float) = 0.051f * w + 0.125f * w + 0.035f * w
     fun levelWidth(w: Float) = w - 0.051f * w - 0.125f * w - 0.035f * w * 2f - 0.131f * w - 0.071f * w
-    fun percentAt(w: Float, x: Float): Int {
-        val l = levelLeft(w); val lw = levelWidth(w)
-        if (lw <= 0f) return pct
-        return ((x - l) / lw * 100f).roundToInt().coerceIn(0, 100)
+    fun fracAt(w: Float, x: Float): Float {
+        val lw = levelWidth(w)
+        if (lw <= 0f) return local
+        return ((x - levelLeft(w)) / lw).coerceIn(0f, 1f)
     }
+    fun readoutLeft(w: Float) = w - 0.071f * w - 0.131f * w
 
     val breath by rememberInfiniteTransition(label = "glowBreath").animateFloat(
-        initialValue = 0.16f, targetValue = 1f,
+        initialValue = 0.45f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "glowBreathAlpha",
     )
+    val flow by rememberInfiniteTransition(label = "glowFlow").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(5600, easing = LinearEasing), RepeatMode.Restart),
+        label = "glowFlowX",
+    )
     val measurer = rememberTextMeasurer()
 
-    Canvas(
+    Box(
         modifier
             .fillMaxWidth()
             .aspectRatio(GLOW_ASPECT)
@@ -1309,156 +1339,190 @@ fun GlowSlider(
             .graphicsLayer { alpha = if (enabled) 1f else 0.48f }
             .semantics {
                 if (contentDescription != null) this.contentDescription = contentDescription
-                progressBarRangeInfo = ProgressBarRangeInfo(pct / 100f, 0f..1f)
-                setProgress { want -> commit((want * 100f).roundToInt()); true }
+                progressBarRangeInfo = ProgressBarRangeInfo(local, 0f..1f)
+                setProgress { want -> commit(want); true }
             }
             .pointerInput(enabled, widthPx) {
                 if (!enabled || widthPx <= 0f) return@pointerInput
-                val sunEdge = 0.051f * widthPx + 0.125f * widthPx + 0.0175f * widthPx
+                val w = widthPx
+                val sunEdge = 0.051f * w + 0.125f * w + 0.0175f * w
+                val rightEdge = readoutLeft(w)
                 detectTapGestures { off ->
-                    if (off.x <= sunEdge) commit(if (pct > 0) 0 else lastOn)
-                    else commit(percentAt(widthPx, off.x))
+                    when {
+                        // 点太阳：归零 / 回到上一次的非零值（原版行为）
+                        off.x <= sunEdge -> commit(if (local > 0f) 0f else lastOn)
+                        // 读数区不响应点击，避免误触直接跳到满格
+                        off.x < rightEdge -> commit(fracAt(w, off.x))
+                    }
                 }
             }
             .pointerInput(enabled, widthPx) {
                 if (!enabled || widthPx <= 0f) return@pointerInput
-                val sunEdge = 0.051f * widthPx + 0.125f * widthPx + 0.0175f * widthPx
+                val w = widthPx
+                val sunEdge = 0.051f * w + 0.125f * w + 0.0175f * w
                 detectHorizontalDragGestures(
-                    onDragStart = { off -> if (off.x > sunEdge) commit(percentAt(widthPx, off.x)) },
+                    onDragStart = { off -> if (off.x > sunEdge) commit(fracAt(w, off.x)) },
                     onHorizontalDrag = { change, _ ->
-                        if (change.position.x > sunEdge) commit(percentAt(widthPx, change.position.x))
+                        if (change.position.x > sunEdge) commit(fracAt(w, change.position.x))
                     },
                 )
             },
     ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val frac = pct / 100f
-        val radius = CornerRadius(min(h / 2f, 0.115f * w))
+        Box(
+            Modifier.matchParentSize()
+                .shadow(9.dp, GlowPill, ambientColor = GLOW_RGB, spotColor = GLOW_RGB)
+                .clip(GlowPill),
+        ) {
+            Canvas(Modifier.matchParentSize()) { drawRect(GLOW_BASE) }
 
-        // 外发光：原版是 0 8px 27px -12px 的彩色投影，这里用三层叠加近似。
-        for (i in 1..3) {
-            val grow = 0.012f * w * i
-            drawRoundRect(
-                color = GLOW_RGB.copy(alpha = 0.09f / i),
-                topLeft = Offset(-grow, -grow + 0.02f * w),
-                size = Size(w + grow * 2f, h + grow * 2f),
-                cornerRadius = CornerRadius(radius.x + grow),
-            )
-        }
-        // 玻璃底 + 背光：原版的背光是模糊后的椭圆光斑，这里用椭圆径向渐变近似。
-        val rr = RoundRect(0f, 0f, w, h, radius)
-        clipPath(Path().apply { addRoundRect(rr) }) {
-            drawRect(GLOW_BASE)
-            // 底部背光（77% / 99%，椭圆 72% × 88%）
-            ellipseGlow(
-                w * 0.77f, h * 0.99f, w * 0.72f, h * 0.88f,
-                listOf(
-                    0f to GLOW_RGB.copy(alpha = 0.72f),
-                    0.42f to GLOW_RGB.copy(alpha = 0.26f),
-                    1f to Color.Transparent,
-                ),
-            )
-            // 右上淡光（92% / 8%）
-            ellipseGlow(
-                w * 0.92f, h * 0.08f, w * 0.52f, h * 0.52f,
-                listOf(0f to GLOW_RGB.copy(alpha = 0.15f), 1f to Color.Transparent),
-            )
-            // 3.2s 呼吸（49% / 99%，35% × 34%）
-            ellipseGlow(
-                w * 0.49f, h * 0.99f, w * 0.35f, h * 0.34f,
-                listOf(0f to GLOW_RGB.copy(alpha = 0.30f * breath), 1f to Color.Transparent),
-            )
-        }
-        // 内高光与描边（inset 1px 高光 / 20px 内发光）
-        drawRoundRect(
-            color = Color(0x3DFFE6F5),
-            topLeft = Offset(0.5f, 0.5f), size = Size(w - 1f, h - 1f), cornerRadius = radius,
-            style = Stroke(1f),
-        )
-        // 内发光（原版 inset 0 0 20px #ffffff10，用两道低透明度描边近似）
-        for (i in 0..1) {
-            val inset = 1.5f + i * 2.5f
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.055f),
-                topLeft = Offset(inset, inset),
-                size = Size(w - inset * 2f, h - inset * 2f),
-                cornerRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f)),
-                style = Stroke(2.2f),
-            )
-        }
+            // 呼吸的青蓝背光：实色椭圆交给高斯模糊软化，比径向渐变更接近原版玻璃
+            Box(
+                Modifier.matchParentSize()
+                    .blur(18.dp, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { alpha = breath },
+            ) {
+                Canvas(Modifier.matchParentSize()) {
+                    val w = size.width
+                    val h = size.height
+                    drawOval(
+                        brush = Brush.verticalGradient(
+                            listOf(GLOW_RGB.copy(alpha = 0.95f), GLOW_RGB.copy(alpha = 0.42f)),
+                        ),
+                        topLeft = Offset(-0.04f * w, 0.44f * h),
+                        size = Size(1.08f * w, 0.95f * h),
+                    )
+                    drawOval(
+                        color = GLOW_RGB.copy(alpha = 0.30f),
+                        topLeft = Offset(0.56f * w, -0.62f * h),
+                        size = Size(0.8f * w, 1.0f * h),
+                    )
+                }
+            }
 
-        val cy = h / 2f
-        val padL = 0.051f * w
-        val sunD = 0.125f * w
-        val iconEdge = 0.076f * w
-        val sunCx = padL + sunD / 2f
-        // 太阳图标：24 空间里的 r=4.35 圆心 + 8 根 45° 短辐条，整体随数值转 0→90°
-        rotate(frac * 90f, pivot = Offset(sunCx, cy)) {
-            val u = iconEdge / 24f
-            val tint = GLOW_INK.copy(alpha = 0.52f + 0.47f * frac)
-            drawCircle(tint, radius = 4.35f * u, center = Offset(sunCx, cy), style = Stroke(1.74f * u))
-            for (k in 0 until 8) {
-                rotate(k * 45f, pivot = Offset(sunCx, cy)) {
-                    drawLine(
-                        tint,
-                        start = Offset(sunCx, cy - 10.55f * u),
-                        end = Offset(sunCx, cy - 8f * u),
-                        strokeWidth = 1.74f * u,
-                        cap = StrokeCap.Round,
+            // 流动的玻璃高光：一条斜向柔光带从左扫到右
+            Canvas(Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                rotate(10f, pivot = Offset(w / 2f, h / 2f)) {
+                    val bandW = 0.34f * w
+                    val cx = (-0.55f + 1.55f * flow) * w
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.085f), Color.Transparent),
+                            startX = cx - bandW / 2f,
+                            endX = cx + bandW / 2f,
+                        ),
+                        topLeft = Offset(0f, -0.3f * h),
+                        size = Size(w, 1.6f * h),
+                    )
+                }
+            }
+
+            // 描边 + 内发光
+            Canvas(Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val r = CornerRadius(min(h / 2f, 0.115f * w))
+                drawRoundRect(
+                    color = Color(0x33FFE6F5),
+                    topLeft = Offset(0.5f, 0.5f), size = Size(w - 1f, h - 1f), cornerRadius = r,
+                    style = Stroke(1f),
+                )
+                for (i in 0..1) {
+                    val inset = 1.5f + i * 2.5f
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.05f),
+                        topLeft = Offset(inset, inset),
+                        size = Size(w - inset * 2f, h - inset * 2f),
+                        cornerRadius = CornerRadius((r.x - inset).coerceAtLeast(0f)),
+                        style = Stroke(2.2f),
                     )
                 }
             }
         }
 
-        val levelL = levelLeft(w)
-        val levelW = levelWidth(w)
-        // 49 根刻度
-        val tickW = (0.0046f * w).coerceAtLeast(1.1f)
-        for (i in 0..48) {
-            val d = i - 48f * frac
-            val th = 0.048f * w + (if (i % 6 == 0) 0.017f * w else 0f) + 0.042f * w * exp(-d * d * 0.26f)
-            val x = levelL + levelW * i / 48f
-            drawRoundRect(
-                color = GLOW_INK.copy(alpha = if (d < 0f) 0.93f else 0.27f),
-                topLeft = Offset(x - tickW / 2f, cy - th / 2f),
-                size = Size(tickW, th),
-                cornerRadius = CornerRadius(tickW / 2f),
+        // 前景：太阳 / 刻度 / 滑柄 / 读数
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+            val frac = local
+            val cy = h / 2f
+            val padL = 0.051f * w
+            val sunD = 0.125f * w
+            val iconEdge = 0.076f * w
+            val sunCx = padL + sunD / 2f
+            // 太阳图标：24 空间里的 r=4.35 圆心 + 8 根 45° 短辐条，整体随数值转 0→90°
+            rotate(frac * 90f, pivot = Offset(sunCx, cy)) {
+                val u = iconEdge / 24f
+                val tint = GLOW_INK.copy(alpha = 0.52f + 0.47f * frac)
+                drawCircle(tint, radius = 4.35f * u, center = Offset(sunCx, cy), style = Stroke(1.74f * u))
+                for (k in 0 until 8) {
+                    rotate(k * 45f, pivot = Offset(sunCx, cy)) {
+                        drawLine(
+                            tint,
+                            start = Offset(sunCx, cy - 10.55f * u),
+                            end = Offset(sunCx, cy - 8f * u),
+                            strokeWidth = 1.74f * u,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+
+            val levelL = levelLeft(w)
+            val levelW = levelWidth(w)
+            // 49 根刻度
+            val tickW = (0.0046f * w).coerceAtLeast(1.1f)
+            for (i in 0..48) {
+                val d = i - 48f * frac
+                val th = 0.048f * w + (if (i % 6 == 0) 0.017f * w else 0f) + 0.042f * w * exp(-d * d * 0.26f)
+                val x = levelL + levelW * i / 48f
+                drawRoundRect(
+                    color = GLOW_INK.copy(alpha = if (d < 0f) 0.93f else 0.27f),
+                    topLeft = Offset(x - tickW / 2f, cy - th / 2f),
+                    size = Size(tickW, th),
+                    cornerRadius = CornerRadius(tickW / 2f),
+                )
+            }
+
+            // 滑柄：白条 + 辉光
+            val hx = levelL + levelW * frac
+            val hh = 0.101f * w
+            val hw = 0.0126f * w
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color.White.copy(alpha = 0.55f),
+                    0.45f to Color.White.copy(alpha = 0.18f),
+                    1f to Color.Transparent,
+                    center = Offset(hx, cy), radius = 0.085f * w,
+                ),
+                radius = 0.085f * w, center = Offset(hx, cy),
             )
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(hx - hw / 2f, cy - hh / 2f),
+                size = Size(hw, hh),
+                cornerRadius = CornerRadius(hw / 2f),
+            )
+
+            // 读数：默认按 maxValue 读实际数值（0~30 就是“24.5”这种），智能强度时换成“自动”
+            val label = readout ?: if (maxValue >= 100f) {
+                (local * 100f).roundToInt().toString() + "%"
+            } else {
+                val r = (local * maxValue * 10f).roundToInt() / 10f
+                if (r == floor(r)) r.toInt().toString() else r.toString()
+            }
+            val lay = measurer.measure(
+                label,
+                TextStyle(
+                    color = GLOW_INK,
+                    fontSize = (0.0452f * w).toSp(),
+                    fontWeight = FontWeight.Normal,
+                    fontFamily = FontFamily.Monospace,
+                ),
+            )
+            drawText(lay, topLeft = Offset(w - 0.071f * w - lay.size.width, cy - lay.size.height / 2f))
         }
-
-        // 滑柄：白条 + 辉光
-        val hx = levelL + levelW * frac
-        val hh = 0.101f * w
-        val hw = 0.0126f * w
-        drawCircle(
-            brush = Brush.radialGradient(
-                0f to Color.White.copy(alpha = 0.55f),
-                0.45f to Color.White.copy(alpha = 0.18f),
-                1f to Color.Transparent,
-                center = Offset(hx, cy), radius = 0.085f * w,
-            ),
-            radius = 0.085f * w, center = Offset(hx, cy),
-        )
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(hx - hw / 2f, cy - hh / 2f),
-            size = Size(hw, hh),
-            cornerRadius = CornerRadius(hw / 2f),
-        )
-
-        // 读数：原版是等宽数字的百分比，智能强度时换成“自动”
-        val label = readout ?: (pct.toString() + "%")
-        val lay = measurer.measure(
-            label,
-            TextStyle(
-                color = GLOW_INK,
-                fontSize = (0.0452f * w).toSp(),
-                fontWeight = FontWeight.Normal,
-                fontFamily = FontFamily.Monospace,
-            ),
-        )
-        drawText(lay, topLeft = Offset(w - 0.071f * w - lay.size.width, cy - lay.size.height / 2f))
     }
 }
