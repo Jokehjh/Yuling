@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import top.izuna.yuling.spatial.drawSceneGlyph
-import top.izuna.yuling.motion.StreamRing
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -475,9 +474,6 @@ private fun BubblePlayerPanel(
                     if (playing) "暂停" else "播放", enabled && hasTrack, onToggle,
                     Modifier.fillMaxSize().background(colors.primary.copy(alpha = .10f), CircleShape),
                     compactWeight = 1f, available = hasTrack)
-                if (enabled && hasTrack && playback.loading) {
-                    StreamRing(Modifier.size(44.dp).clearAndSetSemantics {})
-                }
             }
             PlayerTransport(R.drawable.salam_transport_next, "下一首", enabled && playback.hasNext,
                 onNext, Modifier.weight(1f).height(48.dp), direction = 1, compactWeight = 1f,
