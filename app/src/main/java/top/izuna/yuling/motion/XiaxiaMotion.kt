@@ -20,6 +20,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -1280,6 +1281,7 @@ fun GlowSlider(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxValue: Float = 30f,
+    defaultValue: Float = 20f,
     readout: String? = null,
     contentDescription: String? = null,
 ) {
@@ -1340,7 +1342,15 @@ fun GlowSlider(
                 progressBarRangeInfo = ProgressBarRangeInfo(local, 0f..1f)
                 setProgress { want -> commit(want); true }
             }
-            // 只认拖动：点一下不会跳到别处，避免误触把强度一按就顶到满格
+            // 左侧喇叭：点一下回到默认值（不按点击位置跳数）
+            .pointerInput(enabled, widthPx, defaultValue) {
+                if (!enabled || widthPx <= 0f) return@pointerInput
+                val iconEdge = 0.051f * widthPx + 0.125f * widthPx + 0.0175f * widthPx
+                detectTapGestures { off ->
+                    if (off.x <= iconEdge) commit((defaultValue / maxValue).coerceIn(0f, 1f))
+                }
+            }
+            // 轨道只认拖动：点一下不会跳到别处，避免误触把强度一按就顶到满格
             .pointerInput(enabled, widthPx) {
                 if (!enabled || widthPx <= 0f) return@pointerInput
                 val w = widthPx

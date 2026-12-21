@@ -109,6 +109,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                         GlowSlider(
                             value=prefs.strength/30f,
                             maxValue=30f,
+                            defaultValue=20f,
                             enabled=!prefs.smart,
                             readout=if(prefs.smart) "自动" else null,
                             contentDescription="增强强度",
