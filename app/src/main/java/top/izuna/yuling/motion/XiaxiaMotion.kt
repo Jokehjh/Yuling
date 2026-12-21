@@ -1321,6 +1321,12 @@ fun GlowSlider(
         animationSpec = infiniteRepeatable(tween(5600, easing = LinearEasing), RepeatMode.Restart),
         label = "glowFlowX",
     )
+    // 蓝光本身要流动：整片光池慢速左右漂移
+    val drift by rememberInfiniteTransition(label = "glowDrift").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glowDriftX",
+    )
     val measurer = rememberTextMeasurer()
 
     Box(
@@ -1357,25 +1363,33 @@ fun GlowSlider(
             // 常驻的青蓝背光：实色椭圆交给高斯模糊软化，比径向渐变更接近原版玻璃
             Box(
                 Modifier.matchParentSize()
-                    .blur(18.dp, BlurredEdgeTreatment.Unbounded),
+                    .blur(18.dp, BlurredEdgeTreatment.Unbounded)
+                    // 只平移这一层：模糊结果被缓存，蓝光流动也不掉帧
+                    .graphicsLayer { translationX = (drift - 0.5f) * size.width * 0.36f },
             ) {
                 Canvas(Modifier.matchParentSize()) {
                     val w = size.width
                     val h = size.height
-                    // 底部光池：渐变从透明起步，椭圆顶边不会留一道硬接缝
+                    // 底部主光池：横向铺宽，整片随 drift 漂移；渐变从透明起步，顶边不留接缝
                     drawOval(
                         brush = Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.35f to GLOW_RGB.copy(alpha = 0.55f),
-                            0.72f to GLOW_RGB.copy(alpha = 0.92f),
-                            1f to GLOW_RGB.copy(alpha = 0.92f),
+                            0.38f to GLOW_RGB.copy(alpha = 0.60f),
+                            0.74f to GLOW_RGB.copy(alpha = 0.95f),
+                            1f to GLOW_RGB.copy(alpha = 0.95f),
                         ),
-                        topLeft = Offset(-0.02f * w, 0.30f * h),
-                        size = Size(1.04f * w, 1.10f * h),
+                        topLeft = Offset(-0.35f * w, 0.26f * h),
+                        size = Size(1.62f * w, 1.16f * h),
+                    )
+                    // 偏左的一团，让漂移时看起来是整片液态在推
+                    drawOval(
+                        color = GLOW_RGB.copy(alpha = 0.45f),
+                        topLeft = Offset(-0.05f * w, 0.62f * h),
+                        size = Size(0.75f * w, 0.85f * h),
                     )
                     // 右上的一点浮光
                     drawOval(
-                        color = GLOW_RGB.copy(alpha = 0.20f),
+                        color = GLOW_RGB.copy(alpha = 0.18f),
                         topLeft = Offset(0.60f * w, -0.70f * h),
                         size = Size(0.72f * w, 0.95f * h),
                     )
