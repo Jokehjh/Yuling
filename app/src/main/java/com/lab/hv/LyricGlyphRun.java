@@ -95,6 +95,14 @@ final class LyricGlyphRun {
     private long revealShaderTo;
     private float revealShaderFeatherPx;
     private float revealShaderFrontX = Float.NaN;
+    /** Per-letter rainbow while the karaoke scan crosses a multi-letter run. */
+    private boolean perLetterRainbowActive = false;
+    private int[] perLetterColors = new int[0];
+    private float[] perLetterStartPx = new float[0];
+    private float[] perLetterEndPx = new float[0];
+    private int perLetterCount = 0;
+    private float perLetterScanFrontPx = 0f;
+    private float perLetterFeatherPx = 1f;
     /** Each letter's first char (and the text's length after the last); null: one piece. */
     @Nullable private int[] letterStarts;
     /** Each letter's first code point, counted in the run. */
@@ -200,6 +208,8 @@ final class LyricGlyphRun {
             return;
         }
         text = safe;
+        perLetterRainbowActive = false;
+        perLetterCount = 0;
         resolveLetters();
         shapedWord = null;
         letterGlyphStarts = null;
@@ -215,6 +225,48 @@ final class LyricGlyphRun {
         recalcTextMetrics();
     }
 
+    /**
+     * Each letter keeps its own rainbow hue while the scan front crosses it; before and after
+     * that window (and outside it) the run uses the pending colour. Positions are in the run's
+     * base px, starting at the run's text origin (the same units as reveal scan fronts).
+     */
+    void setPerLetterRainbow(@NonNull int[] colors,
+                             @NonNull float[] startPx,
+                             @NonNull float[] endPx,
+                             int count,
+                             float scanFrontPx,
+                             float featherPx) {
+        if (count < 2 || colors.length < count || startPx.length < count || endPx.length < count) {
+            clearPerLetterRainbow();
+            return;
+        }
+        if (perLetterColors.length < count) {
+            perLetterColors = new int[count];
+        }
+        if (perLetterStartPx.length < count) {
+            perLetterStartPx = new float[count];
+        }
+        if (perLetterEndPx.length < count) {
+            perLetterEndPx = new float[count];
+        }
+        System.arraycopy(colors, 0, perLetterColors, 0, count);
+        System.arraycopy(startPx, 0, perLetterStartPx, 0, count);
+        System.arraycopy(endPx, 0, perLetterEndPx, 0, count);
+        perLetterCount = count;
+        perLetterScanFrontPx = scanFrontPx;
+        perLetterFeatherPx = Math.max(1f, featherPx);
+        perLetterRainbowActive = true;
+        owner.invalidate();
+    }
+
+    private void clearPerLetterRainbow() {
+        if (!perLetterRainbowActive) {
+            return;
+        }
+        perLetterRainbowActive = false;
+        owner.invalidate();
+    }
+
     void setTextColorInt(int color) {
         setTextColorInternal(color, true);
     }
@@ -226,13 +278,15 @@ final class LyricGlyphRun {
     void setTextRevealScanWindow(int pendingColor, int revealedColor, float scanFrontPx, float featherPx) {
         float safeFeather = Math.max(1f, featherPx);
         float safeScanFrontPx = Math.max(0f, Math.min(advanceWidthPx + safeFeather, scanFrontPx));
-        boolean changed = !revealScanEnabled
+        boolean changed = perLetterRainbowActive
+                || !revealScanEnabled
                 || revealScanWide
                 || textColorWide
                 || textColor != pendingColor
                 || revealScanColor != revealedColor
                 || Math.abs(revealScanFrontPx - safeScanFrontPx) > 0.01f
                 || Math.abs(revealScanFeatherPx - safeFeather) > 0.01f;
+        perLetterRainbowActive = false;
         revealScanEnabled = true;
         revealScanWide = false;
         revealScanColor = revealedColor;
@@ -252,13 +306,15 @@ final class LyricGlyphRun {
         }
         float safeFeather = Math.max(1f, featherPx);
         float safeScanFrontPx = Math.max(0f, Math.min(advanceWidthPx + safeFeather, scanFrontPx));
-        boolean changed = !revealScanEnabled
+        boolean changed = perLetterRainbowActive
+                || !revealScanEnabled
                 || !revealScanWide
                 || !textColorWide
                 || textColorLong != pendingColor
                 || revealScanColorLong != revealedColor
                 || Math.abs(revealScanFrontPx - safeScanFrontPx) > 0.01f
                 || Math.abs(revealScanFeatherPx - safeFeather) > 0.01f;
+        perLetterRainbowActive = false;
         revealScanEnabled = true;
         revealScanWide = true;
         revealScanColorLong = revealedColor;
@@ -424,14 +480,26 @@ final class LyricGlyphRun {
         float baseline = visualPad - metrics.ascent + presentationTranslationYPx;
         float textX = edgePaddingPx * presentationTextScale;
         float effectiveBlurRadiusPx = resolveEffectiveBlurRadiusPx();
-        LinearGradient revealShader = revealScanEnabled && advanceWidthPx > 0.01f
+        boolean perLetterRainbow = perLetterRainbowActive
+                && letterStarts != null
+                && perLetterCount == letterStarts.length - 1
+                && perLetterCount > 1;
+        // The whole word shaped once; per-letter draw uses its glyph positions, not re-shaped runs.
+        boolean shaped = (perLetterRainbow || letterLiftActive) && shapeLetters(textPaint);
+        // Rising letter by letter only where the word's own glyphs can be split by letter.
+        boolean byLetter = letterLiftActive && shaped;
+        LinearGradient revealShader = !perLetterRainbow && revealScanEnabled && advanceWidthPx > 0.01f
                 ? obtainRevealScanShader(textX)
                 : null;
-        // Rising letter by letter only where the word's own glyphs can be split by letter.
-        boolean byLetter = letterLiftActive && shapeLetters(textPaint);
 
         if (longNoteGlowStrength > 0.001f && longNoteGlowOuterRadiusPx > 0.01f) {
             drawLongNoteGlow(canvas, textX, baseline, revealShader, viewAlpha, byLetter);
+        }
+
+        if (perLetterRainbow) {
+            Paint paint = effectiveBlurRadiusPx > 0.01f ? blurPaint : textPaint;
+            drawPerLetterRainbow(canvas, textX, baseline, paint, effectiveBlurRadiusPx, viewAlpha, shaped, byLetter);
+            return;
         }
 
         if (revealShader != null) {
@@ -464,6 +532,98 @@ final class LyricGlyphRun {
         applyPaintColor(textPaint);
         applyViewAlpha(textPaint, viewAlpha);
         drawRunText(canvas, textX, baseline, textPaint, byLetter);
+    }
+
+    /**
+     * Draws a multi-letter run letter by letter: letters the scan has passed keep their own hue,
+     * the letter at the scan front fades from the waiting colour to its hue, and letters ahead
+     * stay in the waiting colour. The word's shaped glyphs and letter rises are kept, so splitting
+     * colour does not change the layout or the animation.
+     */
+    private void drawPerLetterRainbow(@NonNull Canvas canvas,
+                                      float textX,
+                                      float baseline,
+                                      @NonNull Paint paint,
+                                      float blurRadiusPx,
+                                      float viewAlpha,
+                                      boolean shaped,
+                                      boolean byLetter) {
+        int count = perLetterCount;
+        float scale = presentationTextScale;
+        float featherDrawPx = Math.max(0.01f, perLetterFeatherPx * scale);
+        float frontX = textX + perLetterScanFrontPx * scale;
+        float glyphBase = byLetter ? baseline - presentationTranslationYPx : baseline;
+        boolean useGlyphPositions = shaped && letterGlyphStarts != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        paint.setMaskFilter(blurRadiusPx > 0.01f
+                ? SPText.obtainSharedBlurMask(blurRadiusPx)
+                : null);
+        int letter = 0;
+        while (letter < count) {
+            if (perLetterScanFrontPx <= perLetterStartPx[letter]) {
+                // The rest of the word is still ahead of the scan: keep the waiting colour.
+                paint.setShader(null);
+                applyPaintColor(paint);
+                applyViewAlpha(paint, viewAlpha);
+                if (useGlyphPositions) {
+                    drawLetterGlyphsRange(canvas, textX, glyphBase, paint, letterGlyphStarts,
+                            letter, count, byLetter);
+                } else {
+                    drawLetterTextRange(canvas, textX, baseline, paint, letter, count);
+                }
+                break;
+            }
+            if (perLetterScanFrontPx >= perLetterEndPx[letter] + perLetterFeatherPx) {
+                // Already scanned: this letter keeps its own rainbow hue.
+                paint.setShader(null);
+                paint.setColor(perLetterColors[letter]);
+                applyViewAlpha(paint, viewAlpha);
+                if (useGlyphPositions) {
+                    drawLetterGlyphsRange(canvas, textX, glyphBase, paint, letterGlyphStarts,
+                            letter, letter + 1, byLetter);
+                } else {
+                    drawLetterTextRange(canvas, textX, baseline, paint, letter, letter + 1);
+                }
+                letter++;
+                continue;
+            }
+            // The scan front is crossing this letter: fade from waiting colour to its hue.
+            LinearGradient shader = new LinearGradient(
+                    frontX - featherDrawPx, 0f, frontX, 0f,
+                    perLetterColors[letter], textColor, Shader.TileMode.CLAMP);
+            paint.setColor(0xFFFFFFFF);
+            paint.setShader(shader);
+            applyViewAlpha(paint, viewAlpha);
+            if (useGlyphPositions) {
+                drawLetterGlyphsRange(canvas, textX, glyphBase, paint, letterGlyphStarts,
+                        letter, letter + 1, byLetter);
+            } else {
+                drawLetterTextRange(canvas, textX, baseline, paint, letter, letter + 1);
+            }
+            paint.setShader(null);
+            letter++;
+        }
+        paint.setShader(null);
+        paint.setMaskFilter(null);
+    }
+
+    /** Fallback for runs that cannot be drawn from shaped glyphs: each letter at its own x. */
+    private void drawLetterTextRange(@NonNull Canvas canvas,
+                                     float textX,
+                                     float baseline,
+                                     @NonNull Paint paint,
+                                     int fromLetter,
+                                     int toLetter) {
+        int[] starts = letterStarts;
+        if (starts == null) return;
+        if (toLetter - fromLetter > 1) {
+            float x = textX + perLetterStartPx[fromLetter] * presentationTextScale;
+            canvas.drawText(text, starts[fromLetter], starts[toLetter], x, baseline, paint);
+            return;
+        }
+        for (int letter = fromLetter; letter < toLetter; letter++) {
+            float x = textX + perLetterStartPx[letter] * presentationTextScale;
+            canvas.drawText(text, starts[letter], starts[letter + 1], x, baseline, paint);
+        }
     }
 
     /**
@@ -513,6 +673,14 @@ final class LyricGlyphRun {
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
     private void drawLetterGlyphs(@NonNull Canvas canvas, float textX, float base, @NonNull Paint paint,
                                   @NonNull int[] glyphStarts) {
+        drawLetterGlyphsRange(canvas, textX, base, paint, glyphStarts,
+                0, glyphStarts.length - 1, true);
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private void drawLetterGlyphsRange(@NonNull Canvas canvas, float textX, float base,
+                                       @NonNull Paint paint, @NonNull int[] glyphStarts,
+                                       int fromLetter, int toLetter, boolean useLetterLift) {
         android.graphics.text.PositionedGlyphs word = (android.graphics.text.PositionedGlyphs) shapedWord;
         if (word == null) return;
         int total = word.glyphCount();
@@ -522,9 +690,10 @@ final class LyricGlyphRun {
         }
         boolean fakeBold = paint.isFakeBoldText();
         float skew = paint.getTextSkewX();
+        int letterLimit = Math.min(toLetter, glyphStarts.length - 1);
         try {
-            for (int letter = 0; letter < glyphStarts.length - 1; letter++) {
-                float lift = letterLiftPx[letter];
+            for (int letter = Math.max(0, fromLetter); letter < letterLimit; letter++) {
+                float lift = useLetterLift ? letterLiftPx[letter] : 0f;
                 int first = glyphStarts[letter];
                 int end = glyphStarts[letter + 1];
                 // One call per run of glyphs in the same font (a fallback font starts a new one).
@@ -794,6 +963,10 @@ final class LyricGlyphRun {
 
     private void setTextColorInternal(int color, boolean clearRevealScan) {
         boolean changed = false;
+        if (perLetterRainbowActive) {
+            perLetterRainbowActive = false;
+            changed = true;
+        }
         if (clearRevealScan && revealScanEnabled) {
             revealScanEnabled = false;
             revealScanWide = false;
@@ -815,6 +988,10 @@ final class LyricGlyphRun {
             return;
         }
         boolean changed = false;
+        if (perLetterRainbowActive) {
+            perLetterRainbowActive = false;
+            changed = true;
+        }
         if (clearRevealScan && revealScanEnabled) {
             revealScanEnabled = false;
             revealScanWide = false;

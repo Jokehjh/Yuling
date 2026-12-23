@@ -110,9 +110,9 @@ internal class MonetPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val store = appContext.getSharedPreferences("monet_lyrics", Context.MODE_PRIVATE)
     private val folder = File(appContext.filesDir, "monet_portraits")
-    val defaults = MonetOptions(fontScale = 1.2f, keywordColoring = true, showDescription = true,
-        squarePortrait = true, showHanger = true, showSpectrum = true, lineSpectrum = false,
-        useCustom = false, portraitPath = "", portraitOffset = 0f)
+    val defaults = MonetOptions(fontScale = 1.2f, keywordColoring = true, rainbowLyrics = false,
+        showDescription = true, squarePortrait = true, showHanger = true, showSpectrum = true,
+        lineSpectrum = false, useCustom = false, portraitPath = "", portraitOffset = 0f)
     val candyDefaults = CandyOptions()
     val hanabiDefaults = HanabiOptions()
 
@@ -126,9 +126,19 @@ internal class MonetPreferences(context: Context) {
     val style: String get() = LyricsStyleStore.ensureLoaded(appContext)
     var nebbia by mutableStateOf(readNebbia())
         private set
+    var rainbowPerChar by mutableStateOf(store.getBoolean("rainbowPerChar", true))
+        private set
+
+    fun updateRainbowPerChar(next: Boolean) {
+        if (rainbowPerChar == next) return
+        rainbowPerChar = next
+        store.edit().putBoolean("rainbowPerChar", next).apply()
+    }
+
     var value by mutableStateOf(defaults.copy(
         fontScale = store.getFloat("fontScale", defaults.fontScale),
         keywordColoring = store.getBoolean("keywords", true),
+        rainbowLyrics = store.getBoolean("rainbow", false),
         showDescription = store.getBoolean("description", true),
         squarePortrait = store.getBoolean("square", true),
         showHanger = store.getBoolean("hanger", true),
@@ -246,6 +256,7 @@ internal class MonetPreferences(context: Context) {
         val previous = value.portraitPath
         value = next
         store.edit().putFloat("fontScale", next.fontScale).putBoolean("keywords", next.keywordColoring)
+            .putBoolean("rainbow", next.rainbowLyrics)
             .putBoolean("description", next.showDescription).putBoolean("square", next.squarePortrait)
             .putBoolean("hanger", next.showHanger).putBoolean("spectrum", next.showSpectrum)
             .putBoolean("line", next.lineSpectrum).putBoolean("custom", next.useCustom)
@@ -549,6 +560,22 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         )
                     } else {
                         LyricsCardGroup("排版与频谱") {
+                            LyricsSegmentedRow("歌词颜色", "原版颜色", "彩虹", options.rainbowLyrics) {
+                                settings.update(options.copy(rainbowLyrics = it))
+                            }
+                            AnimatedVisibility(
+                                visible = options.rainbowLyrics,
+                                enter = expandVertically(tween(120, easing = FastOutSlowInEasing)) + fadeIn(tween(100)),
+                                exit = shrinkVertically(tween(100, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
+                            ) {
+                                Column {
+                                    LyricsDivider()
+                                    LyricsSegmentedRow("彩虹样式", "行行同色", "逐字彩虹", settings.rainbowPerChar) {
+                                        settings.updateRainbowPerChar(it)
+                                    }
+                                }
+                            }
+                            LyricsDivider()
                             LyricsSlider("歌词字号", "${(options.fontScale * 100).roundToInt()}%",
                                 options.fontScale, .7f..1.5f) {
                                 settings.update(options.copy(fontScale = (it * 20).roundToInt() / 20f))
@@ -616,7 +643,10 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         }
                         LyricsFooterActions(
                             resetEnabled = !importing,
-                            onReset = { settings.update(settings.defaults) },
+                            onReset = {
+                                settings.update(settings.defaults)
+                                settings.updateRainbowPerChar(true)
+                            },
                             onDone = { open = false },
                         )
                     }
