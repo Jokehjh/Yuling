@@ -2,6 +2,7 @@
 #include <aaudio/AAudio.h>
 #include <dlfcn.h>
 #include <cstdint>
+#include <ctime>
 #include <new>
 #include <algorithm>
 #include <atomic>
@@ -9,9 +10,9 @@ struct FoliaOutput {
  AAudioStream* stream=nullptr;void* owner;
  int device=0,burst=0,buffer=0,capacity=0,xruns=0,power_save=0;
  std::atomic<bool> closing{false};
- void(*render)(void*,float*,int,int);void(*error)(void*,int);
+ void(*render)(void*,float*,int,int,long long);void(*error)(void*,int);
 };
-extern "C" void* folia_output_open(void* owner,void(*render)(void*,float*,int,int),void(*error)(void*,int),int* session){
+extern "C" void* folia_output_open(void* owner,void(*render)(void*,float*,int,int,long long),void(*error)(void*,int),int* session){
  auto* p=new(std::nothrow) FoliaOutput{};if(!p)return nullptr;p->owner=owner;p->render=render;p->error=error;
  AAudioStreamBuilder* b=nullptr;if(AAudio_createStreamBuilder(&b)!=AAUDIO_OK){delete p;return nullptr;}
  AAudioStreamBuilder_setDirection(b,AAUDIO_DIRECTION_OUTPUT);
@@ -31,7 +32,11 @@ extern "C" void* folia_output_open(void* owner,void(*render)(void*,float*,int,in
  if(setUsage)setUsage(b,1);if(setContent)setContent(b,2); // MEDIA / MUSIC
  AAudioStreamBuilder_setDataCallback(b,[](AAudioStream* stream,void* user,void* data,int32_t frames)->aaudio_data_callback_result_t{
   auto* p=static_cast<FoliaOutput*>(user);if(p->closing.load(std::memory_order_acquire))return AAUDIO_CALLBACK_RESULT_STOP;
-  p->render(p->owner,static_cast<float*>(data),frames,AAudioStream_getDeviceId(stream));return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  int64_t framePos=0,nanos=0;
+  // 硬件真正播到的位置。缓冲区里还没播的那一段不能算进播放进度，否则 UI（歌词/进度）会按
+  // “已写入”跑，缓冲区一大就整体超前一大截。拿不到就传 -1，Rust 那边保持上次值。
+  const long long readPos=AAudioStream_getTimestamp(stream,CLOCK_MONOTONIC,&framePos,&nanos)==AAUDIO_OK?static_cast<long long>(framePos):-1;
+  p->render(p->owner,static_cast<float*>(data),frames,AAudioStream_getDeviceId(stream),readPos);return AAUDIO_CALLBACK_RESULT_CONTINUE;
  },p);
  AAudioStreamBuilder_setErrorCallback(b,[](AAudioStream*,void* user,aaudio_result_t code){auto* p=static_cast<FoliaOutput*>(user);if(!p->closing.load(std::memory_order_acquire))p->error(p->owner,code);},p);
  auto result=AAudioStreamBuilder_openStream(b,&p->stream);AAudioStreamBuilder_delete(b);

@@ -160,11 +160,20 @@ private class SilkPainter(
         fill.shader = null
     }
 
-    private fun lin(x1: Float, y1: Float, x2: Float, y2: Float, stops: IntArray): Shader =
-        LinearGradient(x1, y1, x2, y2, stops, null, Shader.TileMode.CLAMP)
+    // 花形态一帧要 30 个 LinearGradient，每帧新建就是在 native 侧反复分配。参数全是几何常量，
+    // 按参数缓存后首次之后零分配（Shader 不可变，复用安全）。
+    private val shaderCache = HashMap<Long, Shader>()
 
-    private fun lin(x1: Float, y1: Float, x2: Float, y2: Float, stops: IntArray, pos: FloatArray): Shader =
-        LinearGradient(x1, y1, x2, y2, stops, pos, Shader.TileMode.CLAMP)
+    private fun lin(
+        x1: Float, y1: Float, x2: Float, y2: Float, stops: IntArray, pos: FloatArray? = null,
+    ): Shader {
+        val key = ((((x1.toRawBits().toLong() * 31 + y1.toRawBits()) * 31 + x2.toRawBits()) * 31 +
+            y2.toRawBits()) * 31 + stops.contentHashCode()) * 31 + (pos?.contentHashCode() ?: 0)
+        return shaderCache.getOrPut(key) {
+            if (pos == null) LinearGradient(x1, y1, x2, y2, stops, null, Shader.TileMode.CLAMP)
+            else LinearGradient(x1, y1, x2, y2, stops, pos, Shader.TileMode.CLAMP)
+        }
+    }
 
     /** 原片 trace：把参数曲线采样成折线，统一描边。 */
     private fun trace(
@@ -187,6 +196,54 @@ private class SilkPainter(
         line.shader = null
     }
 
+    private var unit = 1f
+    // 每档一条 float 缓冲：drawLines 一次提交，不建 Path、不做曲线平坦化。
+    private val bandPts = Array(8) { FloatArray(16384) }
+    private val bandSegs = IntArray(8)
+    private val bandAlpha = FloatArray(8)
+
+    /** 采点数按画布像素自适应：播放条那种两百来像素的画布，32 个点纯属浪费。 */
+    private fun arcN(n: Int): Int = (n * (unit / 320f).coerceIn(.28f, 1f)).toInt().coerceAtLeast(7)
+
+    /** 把一条参数曲线按线段写进该档缓冲（端点独立成段，不连成网）。 */
+    private fun segInto(b: Int, n: Int, from: Float, to: Float, curve: (Float) -> Unit) {
+        val a = bandPts[b]
+        var p = bandSegs[b] * 4
+        val m = arcN(n)
+        var lx = 0f
+        var ly = 0f
+        for (i in 0..m) {
+            curve(from + (to - from) * i / m)
+            if (i == 0) {
+                lx = qx
+                ly = qy
+            } else {
+                if (p + 4 > a.size) break
+                a[p] = lx
+                a[p + 1] = ly
+                a[p + 2] = qx
+                a[p + 3] = qy
+                p += 4
+                lx = qx
+                ly = qy
+            }
+        }
+        bandSegs[b] = p / 4
+    }
+
+    /** 一次把一整档的线段画完。 */
+    private fun strokeSegs(b: Int, shader: Shader?, color: Int, width: Float) {
+        val n = bandSegs[b]
+        val alpha = bandAlpha[b]
+        if (n <= 0 || alpha <= .002f) return
+        line.shader = shader
+        if (shader == null) line.color = color
+        line.strokeWidth = max(width, .0006f)
+        line.alpha = ((alpha * boost).coerceIn(0f, 1f) * 255).toInt()
+        c.drawLines(bandPts[b], 0, n * 4, line)
+        line.shader = null
+    }
+
     private fun at(x: Float, y: Float) {
         qx = x
         qy = y
@@ -201,6 +258,7 @@ private class SilkPainter(
         c.translate(side * .5f, side * .5f)
         // 与幻湖播放条同一比例：min(w/2.52, h/2.06) * .85，闭合环落在 .662 处。
         val size = side / 2.52f * .85f
+        unit = size
         c.scale(size, size)
         // 深色走添加混合会自己提亮，浅色是正常合成，压一点免得糊成一片。
         val fade = alpha.coerceIn(0f, 1f) * if (dark) 1f else .95f
@@ -216,6 +274,8 @@ private class SilkPainter(
         // 头像外缘那圈琥珀金：轨道用自己的盘面当底，其余形态连暗底一起铺。
         // 展开卡里封面是圆角方块，套圆环会从四角里穿出去，那边只留翅膀与微尘。
         if (ring) outerRing()
+        // 外围微尘：纯小圆点，不带任何模糊/光晕层，只做颗粒感。
+        dust(if (dark) 18 else 20, .70f, .70f)
         c.restore()
         c.restore()
     }
@@ -305,20 +365,34 @@ private class SilkPainter(
                 fill.shader = null
                 lighter(true)
 
+                // 原来每条花脉单独 drawPath：15 片花瓣 × 123 条 ≈ 1890 次极细描边、9.3 万次 petal 采样，
+                // 主线程光栅化被吃满就是全局掉帧的来源。改成按亮度分 4 档、同档的弧并成一条 Path
+                // 一次描完（drawPath 降到每片 8 次），采点数再按画布像素自适应。
+                for (b in 0 until 8) {
+                    bandSegs[b] = 0
+                    bandAlpha[b] = 0f
+                }
                 for (i in 0..detailN) {
                     val k = (i + (rand() - .5f) * .7f) / detailN
                     val v = .996f * sin((k - .5f) * PI.toFloat())
-                    val glow = .13f + .87f * (.5f + .5f * cos(v * 6f + ang * 2.4f + t * .54f)).pow(2)
-                    trace(32, .07f, 1f, .0021f / DETAIL, front, mid,
-                        (.023f + .135f * glow) * (.65f + rand() * .47f)) { s -> petal(s, v) }
+                    val cs = .5f + .5f * cos(v * 6f + ang * 2.4f + t * .54f)
+                    val glow = .13f + .87f * (cs * cs)
+                    val a = (.023f + .135f * glow) * (.65f + rand() * .47f)
+                    val b = (a * 4f).toInt().coerceIn(0, 3)
+                    if (a > bandAlpha[b]) bandAlpha[b] = a
+                    segInto(b, 32, .07f, 1f) { s -> petal(s, v) }
                 }
+                for (b in 0 until 4) strokeSegs(b, front, mid, .0021f / DETAIL)
                 val dyeN = (detailN * 1.04f).toInt()
                 for (i in 0..dyeN) {
                     val k = (i + (rand() - .5f) * .91f) / (detailN * 1.04f)
                     val s = 1f - .95f * max(0f, 1f - k).pow(2.05f)
-                    trace(60, -1f, 1f, .0033f / DETAIL, dye, mid,
-                        .194f * (.40f + k) * (.64f + rand() * .65f)) { v -> petal(s, sin(v * PI.toFloat() * .5f)) }
+                    val d = .194f * (.40f + k) * (.64f + rand() * .65f)
+                    val b = (d / .1945f * 4f).toInt().coerceIn(0, 3)
+                    if (d > bandAlpha[4 + b]) bandAlpha[4 + b] = d
+                    segInto(4 + b, 60, -1f, 1f) { v -> petal(s, sin(v * PI.toFloat() * .5f)) }
                 }
+                for (b in 0 until 4) strokeSegs(4 + b, dye, mid, .0033f / DETAIL)
                 val edge = lin(-sy * radius * .66f, sx * radius * .66f, sy * radius * .66f, -sx * radius * .66f,
                     intArrayOf((shadow and 0x00FFFFFF) or 0x36000000, light, shine, mid, (deep and 0x00FFFFFF) or 0x21000000))
                 trace(110, -1f, 1f, .012f, edge, mid, .088f) { v -> petal(1f, sin(v * PI.toFloat() / 2f)) }

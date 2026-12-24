@@ -13,7 +13,7 @@ use std::{
 unsafe extern "C" {
     fn folia_output_open(
         owner: *mut c_void,
-        render: unsafe extern "C" fn(*mut c_void, *mut f32, i32, i32),
+        render: unsafe extern "C" fn(*mut c_void, *mut f32, i32, i32, i64),
         error: unsafe extern "C" fn(*mut c_void, i32),
         session: *mut i32,
     ) -> *mut c_void;
@@ -100,7 +100,7 @@ unsafe extern "C" fn on_error(owner: *mut c_void, code: i32) {
     let c = unsafe { &*owner.cast::<Callback>() };
     c.shared.set_state(PlayerState::Failed);
 }
-unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, device: i32) {
+unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, device: i32, read_pos: i64) {
     let c = unsafe { &mut *owner.cast::<Callback>() };
     if frames <= 0 {
         return;
@@ -108,6 +108,9 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     let out = unsafe { std::slice::from_raw_parts_mut(data, frames as usize * 2) };
     out.fill(0.);
     bass::DEVICE.store(device, Ordering::Relaxed);
+    if read_pos >= 0 {
+        c.shared.set_read_pos(read_pos as u64);
+    }
     if c.shared.take_flush() {
         let n = c.consumer.slots();
         if let Ok(chunk) = c.consumer.read_chunk(n) {
@@ -116,6 +119,7 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         c.bass.reset();
         c.ramp = 0.;
         c.fade = 0;
+        c.shared.mark_flush();
     }
     // API 26/27 retain dry playback; no unsupported -55 dB/DP contract is claimed there.
     if bass::ERROR.load(Ordering::Acquire) != 0 {
@@ -131,11 +135,15 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     let available = c.consumer.slots().min(out.len()) / 2 * 2;
     let done = c.shared.decoder_done.load(Ordering::Acquire);
-    c.shared.starved.store(available < out.len() && !done, Ordering::Release);
-    if available < out.len() && !done && c.shared.started() {
+    let short = available < out.len() && !done;
+    let was_starved = c.shared.starved.swap(short, Ordering::Release);
+    if short && c.shared.started() {
         c.shared.add_underrun(((out.len() - available) / 2) as u64);
-        // 这次回调要垫静音：等数据回来时从 0 淡入，否则满幅硬切就是「咔」一声。
-        c.fade = 48000 / 1000 * 8;
+        // 只在「刚刚断流」那一下垫淡入。持续欠载时若每个回调都重设 fade，整首歌会被压成
+        // 8ms 一档的起伏，听感就是发闷 + 嘶啦杂音（老机型解码跟不上时尤其明显）。
+        if !was_starved {
+            c.fade = 48000 / 1000 * 8;
+        }
     }
     if let Ok(chunk) = c.consumer.read_chunk(available) {
         let (a, b) = chunk.as_slices();
@@ -164,11 +172,13 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         c.fade = c.fade.saturating_sub(available / 2);
     }
     // 虚拟低音抬低频后峰值常越过 0dBFS，硬削波听起来就是破音；这里做一次软拐点收口。
+    // 膝形用 tanh：拐点处一阶导数正好是 1，不会在 0.94 那里留一个三阶失真点（听感是发毛的沙音）；
+    // 高电平平滑收敛到 1.0，而不是被压成一条死平线再硬转回线性。
     for sample in out[..available].iter_mut() {
         let magnitude = sample.abs();
         if magnitude > SOFT_KNEE {
-            let over = magnitude - SOFT_KNEE;
-            let limited = SOFT_KNEE + (1. - SOFT_KNEE) * (over / (over + (1. - SOFT_KNEE)));
+            let over = (magnitude - SOFT_KNEE) / (1. - SOFT_KNEE);
+            let limited = SOFT_KNEE + (1. - SOFT_KNEE) * over.tanh();
             *sample = limited.copysign(*sample);
         }
     }

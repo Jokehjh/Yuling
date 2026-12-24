@@ -93,7 +93,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private static final float DISTANCE_ALPHA_FLOOR = 0.35F;
    private static final float TRANSLATION_ALPHA = 0.7F;
    // Shared by karaoke rows waiting off-anchor and unrevealed glyphs in the target row.
-   private static final float KARAOKE_STANDBY_ALPHA = 0.3F;
+   private static final float KARAOKE_STANDBY_ALPHA_DARK = 0.3F;
+   private static final float KARAOKE_STANDBY_ALPHA_LIGHT = 0.62F;
+   // 浅色纸底上 0.3 的谷金基本等于消失（「没唱的金色看不清」），浅色单独抬到 0.62。
+   private float karaokeStandbyAlpha = KARAOKE_STANDBY_ALPHA_DARK;
    private static final long KARAOKE_TERMINAL_SCAN_MS = 360L;
    private static final long KARAOKE_SCROLL_COLLAPSE_GAP_MAX_MS = KARAOKE_TERMINAL_SCAN_MS * 2L;
    private static final int KARAOKE_SCROLL_COLLAPSE_MAX_SKIPPED_SOURCES = 2;
@@ -795,8 +798,9 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    public void applyDarkMode(boolean darkMode) {
       this.darkMode = darkMode;
       // 岚紫 RGB 150,127,169 / 谷金 RGB 223,174,84（图里那套水墨紫金）。
-      this.duoRevealedColor = duoShade(0x967FA9, darkMode ? 208.0F : 122.0F);
-      this.duoPendingColor = duoShade(0xDFAE54, darkMode ? 212.0F : 150.0F);
+      this.duoRevealedColor = duoShade(0x967FA9, darkMode ? 208.0F : 118.0F);
+      this.duoPendingColor = duoShade(0xDFAE54, darkMode ? 212.0F : 112.0F);
+      this.karaokeStandbyAlpha = darkMode ? KARAOKE_STANDBY_ALPHA_DARK : KARAOKE_STANDBY_ALPHA_LIGHT;
       this.activeTextColor = darkMode ? -527380 : -15066598;
       this.inactiveTextColor = darkMode ? -1493699604 : -1944446438;
       int hintColor = darkMode ? -1191709716 : -1726342630;
@@ -5419,13 +5423,13 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                if (mainTimeline != null) {
                   int activeColor = this.duoToneLyrics ? this.duoRevealedColor : this.withColorAlpha(this.activeTextColor, 1.0F);
                   int pendingColor = this.duoToneLyrics
-                        ? this.withColorAlpha(this.duoPendingColor, KARAOKE_STANDBY_ALPHA)
-                        : this.withColorAlpha(this.activeTextColor, KARAOKE_STANDBY_ALPHA);
-                  this.applyKaraokeTimelineToRows(group.firstMainRowIndex, group.mainRowCount, false, mainTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(1.0F, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(KARAOKE_STANDBY_ALPHA, hdrProgress, 1.0F));
+                        ? this.withColorAlpha(this.duoPendingColor, karaokeStandbyAlpha)
+                        : this.withColorAlpha(this.activeTextColor, karaokeStandbyAlpha);
+                  this.applyKaraokeTimelineToRows(group.firstMainRowIndex, group.mainRowCount, false, mainTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(1.0F, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(karaokeStandbyAlpha, hdrProgress, 1.0F));
                }
 
                if (this.translationVisible && translationTimeline != null && group.firstTranslationRowIndex >= 0 && group.translationRowCount > 0) {
-                  float pendingTranslationAlpha = KARAOKE_STANDBY_ALPHA * TRANSLATION_ALPHA;
+                  float pendingTranslationAlpha = karaokeStandbyAlpha * TRANSLATION_ALPHA;
                   int activeColor = this.duoToneLyrics
                         ? this.withColorAlpha(this.duoRevealedColor, TRANSLATION_ALPHA)
                         : this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
@@ -5561,11 +5565,11 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       }
 
       if (renderPositionMs <= fadeStartMs) {
-         return KARAOKE_STANDBY_ALPHA;
+         return karaokeStandbyAlpha;
       }
 
       float progress = this.clampAlpha((float)(renderPositionMs - fadeStartMs) / (float)Math.max(1L, sourceTimeMs - fadeStartMs));
-      return this.lerpAlpha(KARAOKE_STANDBY_ALPHA, 1.0F, progress);
+      return this.lerpAlpha(karaokeStandbyAlpha, 1.0F, progress);
    }
 
    private float resolveSourceHdrHighlightProgress(int sourceIndex) {
@@ -5716,7 +5720,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                   return NON_TARGET_ALPHA;
                }
             } else {
-               return KARAOKE_STANDBY_ALPHA;
+               return karaokeStandbyAlpha;
             }
          }
       } else {
@@ -5725,7 +5729,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    }
 
    private float resolveStandbySourceAlpha(int sourceIndex) {
-      float base = this.isKaraokeSource(sourceIndex) ? KARAOKE_STANDBY_ALPHA : NON_TARGET_ALPHA;
+      float base = this.isKaraokeSource(sourceIndex) ? karaokeStandbyAlpha : NON_TARGET_ALPHA;
       return base * this.resolveDistanceAlphaFactor(sourceIndex);
    }
 

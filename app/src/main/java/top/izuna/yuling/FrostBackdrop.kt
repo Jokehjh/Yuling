@@ -102,13 +102,13 @@ internal fun Modifier.frostedBackdrop(backdrop: FrostBackdrop, dark: Boolean): M
     val tint = MaterialTheme.colorScheme.surfaceContainer.copy(alpha=if(dark) .70f else .63f)
     val fallback = MaterialTheme.colorScheme.surfaceContainer.copy(alpha=.94f)
     return onGloballyPositioned { position = it.positionInRoot() }.drawWithCache {
-        val radius = 14.dp.toPx() // 20dp 那档把背景糊成一片灰，14dp 既有玻璃感又看得出内容。
+        val radius = 12.dp.toPx() // 20dp 糊成灰、14dp 仍偏肉，12dp 玻璃感在、字也透得出来。
         val overscan = maxOf(32.dp.toPx(), radius * 1.5f)
         val width = size.width + overscan * 2
         val height = size.height + overscan * 2
-        // 0.5 采样再放大两倍，暗底上会留下明显的块状噪点和色带（就是「看着很糊」）；0.75 只在
-        // 15fps 录一次，多出来的像素远比它省下的重采样便宜。
-        val sample = IntSize(maxOf(1, (width * .75f).roundToInt()), maxOf(1, (height * .75f).roundToInt()))
+        // 采样从 .75 回落到 .55：RenderEffect 是每次 drawLayer 都现算的，.75 让每帧模糊面积涨到 .5 的
+        // 2.25 倍，正是播放条一开就掉到 30 帧的来源；.55 只比原来多 21% 面积，块状噪点也不会回来。
+        val sample = IntSize(maxOf(1, (width * .55f).roundToInt()), maxOf(1, (height * .55f).roundToInt()))
         val sx = sample.width / width
         val sy = sample.height / height
         val relative = position - backdrop.position

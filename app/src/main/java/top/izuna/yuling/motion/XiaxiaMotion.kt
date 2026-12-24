@@ -1593,7 +1593,7 @@ fun GlowSlider(
             // 常驻的青蓝背光：实色椭圆交给高斯模糊软化，比径向渐变更接近原版玻璃
             Box(
                 Modifier.matchParentSize()
-                    .blur(18.dp, BlurredEdgeTreatment.Unbounded)
+                    .blur(12.dp, BlurredEdgeTreatment.Rectangle)
                     // 只平移这一层：模糊结果被缓存，蓝光流动也不掉帧
                     .graphicsLayer { translationX = (drift - 0.5f) * size.width * 0.36f },
             ) {
