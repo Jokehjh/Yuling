@@ -17,6 +17,8 @@ const FULL_WAIT: Duration = Duration::from_millis(10);
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(300);
 // Underruns are summed over this long so a struggling machine logs one line per window, not one per callback.
 const UNDERRUN_REPORT: Duration = Duration::from_secs(1);
+// 一次交给音频回调的一批样本数（2 声道约 21ms），用来把解码唤醒次数压下来。
+const DECODE_BATCH: usize = 4096;
 
 pub enum Command {
     Load(Load),
@@ -180,8 +182,12 @@ impl Decoder {
         if self.pending_from >= self.pending.len() {
             self.pending.clear();
             self.pending_from = 0;
-            if !self.decode_next() {
-                return true;
+            // 一次解一批：vorbis 的短块包只有 128 帧，一包解一次等于每 2.7ms 唤醒一遍
+            // 解码线程，老机型上调度跟不上就周期性断流（听感是一卡一卡）。
+            while self.pending.len() < DECODE_BATCH {
+                if !self.decode_next() {
+                    return true;
+                }
             }
         }
         let rest = &self.pending[self.pending_from..];
@@ -210,6 +216,9 @@ impl Decoder {
         let Some(source) = &mut self.source else { return false };
         let packet = source.next_packet();
         if self.cancelled.load(Ordering::Acquire) || self.epoch != self.shared.command_epoch.load(Ordering::Acquire) {
+            // 批里中途换了曲/seek：这一批已经属于旧位置，留着会被当成新曲开头写出去。
+            self.pending.clear();
+            self.pending_from = 0;
             return false;
         }
         let result = match packet {
@@ -280,8 +289,13 @@ fn raise_thread_priority() {
         }
         const PRIO_PROCESS: i32 = 0;
         // SAFETY: who = 0 指当前线程；普通应用只能拿到有限范围，越界会失败并保持原优先级。
+        // 普通应用常常只能拿到有限范围，逐级退让，拿到哪级算哪级。
         unsafe {
-            let _ = setpriority(PRIO_PROCESS, 0, -16);
+            for priority in [-16, -12, -10, -8] {
+                if setpriority(PRIO_PROCESS, 0, priority) == 0 {
+                    break;
+                }
+            }
         }
     }
 }

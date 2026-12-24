@@ -75,7 +75,7 @@ pub struct Output {
     pub channels: usize,
 }
 pub fn open(shared: Arc<Shared>, tap: Producer<f32>) -> Result<(Output, Producer<f32>), PlayerError> {
-    let (producer, consumer) = RingBuffer::new(48000 * 2 * 3);
+    let (producer, consumer) = RingBuffer::new(48000 * 2 * 4);
     let token = bass::next_token();
     let dsp = Bass::new(48000, 2, bass::HEADROOM).ok_or_else(|| PlayerError::Output("bass initialization".into()))?;
     let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0 });
@@ -145,7 +145,9 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         }
         chunk.commit_all();
     }
-    c.bass.process(&mut out[..available], 2, true);
+    if available > 0 {
+        c.bass.process(&mut out[..available], 2, true);
+    }
     if c.fade > 0 {
         let total = 48000 / 1000 * 8;
         let step = 1. / total as f32;

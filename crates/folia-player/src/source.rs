@@ -128,7 +128,17 @@ impl Source {
     /// Decodes the next packet of the track; `None` at the end of the stream.
     pub fn next_packet(&mut self) -> Result<Option<Block<'_>>, PlayerError> {
         loop {
-            let Some(packet) = self.format.next_packet()? else { return Ok(None) };
+            let packet = match self.format.next_packet() {
+                Ok(packet) => packet,
+                // 链式 ogg（多段拼接/广播转存）读到底会要求换一条流。这里当成这段播完，
+                // 直接向上抛错会让整首歌当场停住，看着就是卡死。
+                Err(Error::ResetRequired) => {
+                    tracing::info!("stream requires reset (end of chained ogg)");
+                    return Ok(None);
+                }
+                Err(err) => return Err(err.into()),
+            };
+            let Some(packet) = packet else { return Ok(None) };
             if packet.track_id != self.track_id {
                 continue;
             }
@@ -148,6 +158,10 @@ impl Source {
                     return Ok(Some(Block { samples: &self.samples, channels, rate }));
                 }
                 Err(Error::DecodeError(err)) => tracing::debug!(error = err, "skipping undecodable packet"),
+                // 解码器自己要求重置：重置后继续读，别让一个坏包停掉整首歌。
+                Err(Error::ResetRequired) => {
+                    self.decoder.reset();
+                }
                 Err(err) => return Err(err.into()),
             }
         }

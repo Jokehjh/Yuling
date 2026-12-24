@@ -19,6 +19,9 @@ extern "C" void* folia_output_open(void* owner,void(*render)(void*,float*,int,in
  AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_FLOAT);
  AAudioStreamBuilder_setSharingMode(b,AAUDIO_SHARING_MODE_SHARED);
  AAudioStreamBuilder_setPerformanceMode(b,AAUDIO_PERFORMANCE_MODE_NONE);
+ // 老机型默认容量常常只有 burst×2~4（192 帧 ×4 = 16ms），回调被系统抖一下就是一次断音。
+ // 先要求一块更大的缓冲容量，后面才谈得上把 buffer 设大。
+ AAudioStreamBuilder_setBufferCapacityInFrames(b,5760);
  // Session/usage are API 28. Resolve dynamically to keep API 26/27 loadable.
  auto setSession=reinterpret_cast<void(*)(AAudioStreamBuilder*,int)>(dlsym(RTLD_DEFAULT,"AAudioStreamBuilder_setSessionId"));
  auto getSession=reinterpret_cast<int(*)(AAudioStream*)>(dlsym(RTLD_DEFAULT,"AAudioStream_getSessionId"));
@@ -40,7 +43,7 @@ extern "C" void* folia_output_open(void* owner,void(*render)(void*,float*,int,in
  p->device=AAudioStream_getDeviceId(p->stream);
  p->burst=std::max(1,AAudioStream_getFramesPerBurst(p->stream));
  p->capacity=std::max(p->burst,AAudioStream_getBufferCapacityInFrames(p->stream));
- p->buffer=AAudioStream_setBufferSizeInFrames(p->stream,std::min(p->capacity,p->burst*3));
+ p->buffer=AAudioStream_setBufferSizeInFrames(p->stream,std::min(p->capacity,std::max(p->burst*3,4080)));
  if(p->buffer<0)p->buffer=AAudioStream_getBufferSizeInFrames(p->stream);
  return p;
 }
@@ -55,8 +58,8 @@ extern "C" void folia_output_set_power_save(void* raw,int enable){
  if(p->power_save==next)return;
  p->power_save=next;
  const int target=next
-  ?std::min(p->capacity,p->burst*16)
-  :std::min(p->capacity,std::max(p->burst*3,p->xruns>0?p->burst*4:p->burst*3));
+  ?std::min(p->capacity,std::max(p->burst*16,4608))
+  :std::min(p->capacity,std::max(p->burst*3,1536));
  const int result=AAudioStream_setBufferSizeInFrames(p->stream,target);
  if(result>0)p->buffer=result;
 }
@@ -64,11 +67,8 @@ extern "C" void folia_output_set_power_save(void* raw,int enable){
 // Called only on the control thread. Never resize buffers, allocate or lock in the callback.
 extern "C" void folia_output_maintain(void* raw){
  auto* p=static_cast<FoliaOutput*>(raw);if(p->closing.load())return;
+ // 只读数。播放中调 setBufferSizeInFrames 会让 AAudio 重新分配缓冲，正好在断流的那一拍
+ // 再补一次断音，越修越卡（ogg 短块包最容易踩到）。缓冲大小只在开关熄屏模式时变。
  const int count=AAudioStream_getXRunCount(p->stream);
- if(!p->power_save&&count>p->xruns&&p->buffer<p->burst*16){
-  const int grow=std::max(p->burst,p->buffer/2);
-  const int result=AAudioStream_setBufferSizeInFrames(p->stream,std::min(p->capacity,std::min(p->burst*16,p->buffer+grow)));
-  if(result>0)p->buffer=result;
- }
  if(count>=0)p->xruns=count;
 }
