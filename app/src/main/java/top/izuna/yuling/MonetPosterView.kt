@@ -48,7 +48,6 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     /** 滑动歌词时浮出来的「单句定位条」：整首进度 + 这句时间 + 播放钮。 */
     private var seekPill: LyricSeekPill? = null
     private var pillSource = -1
-    private var pillTextRight = 0f
     private var pillProbing = false
     /** 松手后还留一会儿，够点那颗播放钮。 */
     private var pillHoldUntil = 0L
@@ -255,7 +254,6 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             created
         }
         pillSource = sourceIndex
-        pillTextRight = view.getRowTextRightForSource(sourceIndex)
         pill.applyTheme(dark)
         pill.configure(seekMs, view.lyricTailTimeMs)
         val w = (136 * density).roundToInt()
@@ -281,22 +279,39 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         placePill(pill, view)
     }
 
-    /** 贴在这句歌词文字的右端，跟它一起上下走。 */
+    /**
+     * 站在这句歌词文字的右端，跟它一起上下走，绝不压在字上：
+     * 一句被折成两行时贴“最后一行”的右端（那行右边才有空地）；右边连条子都塞不下，
+     * 就落到整句下方的空白里，整体靠右，而不是盖在这句最宽的那行上。
+     */
     private fun placePill(pill: LyricSeekPill, view: NowPlayingLyricsTickerView) {
         val density = resources.displayMetrics.density
-        val out = FloatArray(2)
-        if (pillSource < 0 || !view.getRowBoundsForSource(pillSource, out)) {
+        val out = FloatArray(4)
+        if (pillSource < 0 || !view.getRowTailForSource(pillSource, out)) {
             hideSeekPill()
             return
         }
         val h = pill.height.toFloat()
         val w = pill.width.toFloat()
-        val after = view.left + pillTextRight + 12f * density
-        val limit = view.left + view.width - w - 6f * density
-        val left = after.coerceAtMost(limit).coerceAtLeast(6f * density)
-        val centerY = view.top + view.translationY + (out[0] + out[1]) * .5f
-        pill.translationX = left
-        pill.translationY = (centerY - h * .5f).coerceAtLeast(4f * density)
+        val gap = 12f * density
+        val edge = 6f * density
+        val tailTop = view.top + view.translationY + out[0]
+        val tailBottom = view.top + view.translationY + out[1]
+        val blockBottom = view.top + view.translationY + out[3]
+        val textRight = out[2]
+        val maxLeft = (view.width - w - edge).coerceAtLeast(edge)
+        val limitBottom = (view.top + view.height - h - 4f * density).coerceAtLeast(4f * density)
+        val x: Float
+        val y: Float
+        if (textRight > 0f && textRight + gap <= maxLeft) {
+            x = textRight + gap
+            y = (tailTop + tailBottom) * .5f - h * .5f
+        } else {
+            x = maxLeft
+            y = blockBottom + gap * .5f
+        }
+        pill.translationX = (view.left + x).coerceAtLeast(view.left + edge)
+        pill.translationY = y.coerceIn(4f * density, limitBottom)
     }
 
     private fun hideSeekPill() {

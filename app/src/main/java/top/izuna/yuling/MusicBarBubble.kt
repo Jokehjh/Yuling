@@ -111,9 +111,10 @@ internal fun MusicBarBubble(
     val viewport = LocalLyricsViewport.current
     val navigation = LocalCornerNavigation.current
     val lyricsStyle = LyricsStyleStore.ensureLoaded(LocalContext.current)
-    // 横屏歌词页不再把播放条变成右侧玻璃卡：那块地方已经还给歌词，播放条照常收起成
-    // 角落头像（点一下才展开成播放卡）。融合通道保留但不再启用。
-    val fused = false
+    // 横屏歌词页照旧把播放条融合成右侧那张方形封面卡（封面空白已经修好，见下面封面层的
+    // alpha：不再跟着融合淡出）。非莫奈样式不融合。
+    val fused = viewport.landscape && navigation?.lyricsRequested == true &&
+        lyricsStyle != "nebbia" && lyricsStyle != "candy" && lyricsStyle != "hanabi"
     val flight = remember { DockFlight(dockLeft) }
     val motion = remember { CornerMotion(bottomOrigin = true, initiallyOpen = expanded, flight = flight) }
     val frame = remember { mutableIntStateOf(0) }

@@ -2687,6 +2687,28 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       return false;
    }
 
+   /**
+    * Tail of one lyric source: the last wrapped visual row, so a two-line sentence does not get the
+    * seek pill dropped on top of its own widest line. out = top, bottom, glyph right, block bottom.
+    */
+   public boolean getRowTailForSource(int sourceIndex, float[] out) {
+      RowHolder tail = null;
+      float blockBottom = -Float.MAX_VALUE;
+      for(int i = 0; i < this.rowHolders.size(); ++i) {
+         RowHolder h = (RowHolder)this.rowHolders.get(i);
+         if (h.sourceIndex != sourceIndex) continue;
+         blockBottom = Math.max(blockBottom, (float)h.bottom);
+         if (tail == null || (float)h.bottom > (float)tail.bottom) tail = h;
+      }
+      if (tail == null) return false;
+      float offset = (float)this.getPaddingTop() + this.trackContainer.getTranslationY();
+      out[0] = offset + (float)tail.top;
+      out[1] = offset + (float)tail.bottom;
+      out[2] = tail.row.getGlyphRightPx();
+      out[3] = offset + blockBottom;
+      return true;
+   }
+
    /** Time of the last lyric line, so the pill can place its dot along the whole lyric. */
    public long getLyricTailTimeMs() {
       long tail = 0L;
