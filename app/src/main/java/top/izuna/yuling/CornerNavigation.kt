@@ -27,8 +27,6 @@ internal class CornerNavigation {
     var searchProgress by mutableFloatStateOf(0f)
     var queueOpen by mutableStateOf(false)
     var lyricsMenuOpen by mutableStateOf(false)
-    // 播放条里那颗歌词设置钮按下去就置真，MonetMenu 收到后打开面板并把它清零。
-    var lyricsMenuRequested by mutableStateOf(false)
     var nebbiaChromeHidden by mutableStateOf(false)
     var nebbiaInteraction by mutableIntStateOf(0)
     fun bumpNebbiaInteraction() { nebbiaInteraction++ }

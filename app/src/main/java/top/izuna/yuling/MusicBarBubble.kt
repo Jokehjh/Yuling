@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -431,21 +432,6 @@ private fun BubblePlayerPanel(
                 if (credits.isNotEmpty()) Text(credits, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            // 横屏歌词页把歌词设置入口放在这里（标题行右侧、队列钮左边），
-            // 墙外那颗钮不再往播放条里挪——它在播放条下面会被整块挡住。
-            if (LocalLyricsViewport.current.landscape && enabled) {
-                Box(
-                    Modifier.size(36.dp)
-                        .clip(CircleShape)
-                        .background(colors.onSurface.copy(alpha = 0.06f))
-                        .springPress().clickable(enabled = enabled && fusion.value < .5f, role = Role.Button,
-                            onClickLabel = "歌词设置", onClick = { navigation?.lyricsMenuRequested = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(painterResource(R.drawable.lyrics_settings), null, Modifier.size(18.dp),
-                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant))
-                }
-            }
             Box(
                 Modifier.size(36.dp)
                     .clip(CircleShape)
@@ -534,9 +520,10 @@ private fun BubblePlayerPanel(
                 onNext, Modifier.weight(1f).height(48.dp), direction = 1, compactWeight = 1f,
                 available = playback.hasNext, compactIconHeight = 15.5.dp)
         }
-        // 展开后的方形封面也要同一套浮光：画布同样按封面 2.35 倍，跟收起时那圈一个比例。
+        // 展开后封面上那圈光丝：画布贴着封面（1.6 倍），并裁在自己的画布里。
+        // 之前这块按整卡尺寸画、又不裁剪，翼和微尘会溢到歌名上，看着像一团怪东西。
         if (silkHalo && cover != null) {
-            SilkHalo(Modifier.fillMaxSize(), frame = frame, dark = LocalFoliaDark.current,
+            SilkHalo(Modifier.fillMaxSize().clipToBounds(), frame = frame, dark = LocalFoliaDark.current,
                 alpha = 1f, shape = silkShape, palette = silkPalette, seed = 7, ring = false)
         }
     }) { children, constraints ->
@@ -547,11 +534,12 @@ private fun BubblePlayerPanel(
         val artWidth = mix(48.dp.toPx(), w.toFloat()).roundToInt()
         val artHeight = artWidth
         val art = children[0].measure(Constraints.fixed(artWidth, artHeight))
-        val haloShow = silkHalo && cover != null && f < .02f
-        val halo = if (haloShow) children[3].measure(
-            Constraints.fixed((artWidth*2.35f).roundToInt(), (artWidth*2.35f).roundToInt())) else null
         val creditsX = mix(edge+60.dp.toPx(), edge)
         val creditsWidth = (w-creditsX-edge).roundToInt().coerceAtLeast(0)
+        // 浮光画布 = 封面 ×1.6，贴着封面中心落位；只在还是 48dp 封面时出现。
+        val haloShow = silkHalo && cover != null && f < .02f
+        val halo = if (haloShow) children[3].measure(
+            Constraints.fixed((artWidth*1.6f).roundToInt(), (artWidth*1.6f).roundToInt())) else null
         val credits = children[1].measure(Constraints.fixed(creditsWidth, mix(48.dp.toPx(),0f).roundToInt()))
         val transport = children[2].measure(Constraints.fixed((w-2*edge).roundToInt().coerceAtLeast(0), 48.dp.roundToPx()))
         val artY = mix(12.dp.toPx(), 0f)
@@ -567,7 +555,7 @@ private fun BubblePlayerPanel(
                     scaleX=pose.scale; scaleY=pose.scale; alpha=pose.alpha
                 }
             }
-            // 浮光先落位，才能压进封面底下，不外溢到字上。
+            // 浮光先落位，压在封面底下，只露出封面外缘那一圈。
             halo?.let {
                 val ax = mix(edge,0f); val over = (it.width-artWidth)*.5f
                 it.placeWithLayer((ax-over).roundToInt(), (artY-over).roundToInt()) { frame.value; alpha = 1f-f }

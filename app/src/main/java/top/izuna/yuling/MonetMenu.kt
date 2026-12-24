@@ -255,14 +255,6 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
-    // 播放条里那颗钮只负责「请求打开」，面板仍由这里托管。
-    val navMenu = LocalCornerNavigation.current
-    val requested = navMenu?.lyricsMenuRequested == true
-    LaunchedEffect(requested) {
-        if (!requested) return@LaunchedEffect
-        open = true
-        navMenu?.lyricsMenuRequested = false
-    }
     var pressed by remember { mutableStateOf(false) }
     val motion = remember { CornerMotion(bottomOrigin = true) }
     val frame = remember { mutableIntStateOf(0) }
@@ -305,43 +297,27 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
     val topClearance = viewport.top + CORNER_BUTTON_DIAMETER + 18f
     val bottomClearance = viewport.bottom + footerBottom.floatValue + 16f + (lift.floatValue / density.density)
     val maxMenuHeight = (viewport.height - topClearance - bottomClearance).coerceAtLeast(180f).dp
-    // 横屏：这颗钮嵌进展开的播放条（标题行右侧、队列钮左边），不再单独挂在左下角；
-    // 播放条收起或竖屏时回到原位置。留一份最后有效的面板矩形，隐藏淡出时不要跳回左下。
-    var barDock by remember { mutableStateOf(Rect.Zero) }
-    val barOpen = navigation?.expanded == true
-    SideEffect {
-        if (panel.width > 0f && panel.height > 0f) barDock = panel
-        else if (!barOpen) barDock = Rect.Zero
-    }
-    val inBar = landscape && barOpen && barDock.width > 0f
-    val barX = if (inBar) barDock.right - with(density) {
-        14.dp.toPx() + 36.dp.toPx() + 8.dp.toPx() + dockWidth.toPx()
-    } else 0f
-    val barY = if (inBar) barDock.top + with(density) { 12.dp.toPx() } else 0f
     val dockHidden = navigation?.nebbiaChromeHidden == true && navigation.lyricsMenuOpen != true
     val dockAlpha by animateFloatAsState(
         targetValue = if (dockHidden) 0f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "lyricsMenuDockAlpha",
     )
-    Box(Modifier.align(if (inBar) AbsoluteAlignment.TopLeft else AbsoluteAlignment.BottomLeft)
-        .then(
-            if (inBar) Modifier.absoluteOffset { IntOffset(barX.roundToInt(), barY.roundToInt()) }
-            else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
-                .absolutePadding(left = MusicBarDockSide, right = 16.dp,
-                    bottom = footerBottom.floatValue.dp)
-        )
+    Box(Modifier.align(AbsoluteAlignment.BottomLeft)
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .absolutePadding(left = MusicBarDockSide, right = 16.dp,
+            bottom = footerBottom.floatValue.dp)
         .graphicsLayer { alpha = dockAlpha }
         .onGloballyPositioned { anchor = it.boundsInRoot() }) {
         CornerBubble(modifier = Modifier.absoluteOffset { IntOffset(inset.floatValue.roundToInt(), -lift.floatValue.roundToInt()) }
             .padding(bottom = 12.dp)
             .heightIn(max = maxMenuHeight)
             .then(if (landscape) Modifier.widthIn(max = 320.dp) else Modifier),
-            attachedToPlayer = true, motion = motion, frame = frame, active = open || moving, right = inBar,
-            frost = frost, dark = dark, dockEnabled = dockAlpha > .5f && !inBar,
-            dockGlassAlpha = if (inBar) 0f else 1f,
+            attachedToPlayer = true, motion = motion, frame = frame, active = open || moving, right = false,
+            frost = frost, dark = dark,
             avatar = null, label = "歌词设置", title = "歌词设置", dockWidth = dockWidth, dockHeight = dockHeight,
-            artworkPlaceholder = if (inBar) ({ Box(Modifier.fillMaxSize()) }) else ({ Box(
+            artworkPlaceholder = {
+                Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -352,7 +328,7 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         colorFilter = ColorFilter.tint(ink),
                     )
                 }
-            }), onPressed = { pressed = it }, onGeometryChanged = { Snapshot.withoutReadObservation { geometry++ } },
+            }, onPressed = { pressed = it }, onGeometryChanged = { Snapshot.withoutReadObservation { geometry++ } },
             onClick = { open = !open }) {
             // A glass bubble has no Material Surface to supply its content colour.
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
