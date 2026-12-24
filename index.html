@@ -384,7 +384,7 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
         <p class="lead">让每一首曲子，都有自己的位置。<br>本地曲库、三方登录、跟唱歌词、悬浮歌词，<em>一一安放</em>。</p>
         <p class="lead sub">开与不开网络，音乐都在。</p>
         <div class="actions">
-          <a class="pill solid" href="https://aka.doubaocdn.com/s/rwIPLPTk6E">下载 0.5.78</a>
+          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.78/Yuling-v0.5.78-open.apk" onclick="return yulingDownload(event)">下载 0.5.78</a>
           <a class="pill" href="#features">看看它能做什么</a>
         </div>
         <p class="fine">Android 8.0 及以上 · arm64 · 约 41 MB · 与旧版同签名，可直接覆盖安装 · <a href="https://4mn06zfjx0bbm.doubao.link/app/app_17m0uetpudx" style="text-decoration:underline">打不开就走镜像站</a></p>
@@ -541,7 +541,7 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
           </div>
 <p>本次：莫奈歌词整条链路逐行加固 —— 帧调度改直挂 Choreographer、几何与模糊全面取整，消掉「一句唱完下一句接上时整行抖」；彩虹歌词整句延续色相。烟花/糖果舞台加了占用互斥，修掉 vivo Y35+ 反馈的「烟花上叠出莫奈多行歌词」。另有光丝浮光、行内长音抬升复位等一批修正。</p>
           <div class="btns">
-            <a class="pill solid" href="https://aka.doubaocdn.com/s/rwIPLPTk6E">下载 APK</a>
+            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.78/Yuling-v0.5.78-open.apk" onclick="return yulingDownload(event)">下载 APK</a>
             <a class="pill" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.78/Yuling-v0.5.78-open.apk" target="_blank" rel="noopener">GitHub 直链</a>
             <a class="pill" href="https://github.com/Jokehjh/Yuling/releases" target="_blank" rel="noopener">历史版本</a>
           </div>
@@ -701,6 +701,37 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
       });
     },{passive:true});
   }
+})();
+</script>
+<script>
+/* ===== 下载：把文件抓成 Blob 再存，文件名才能是中文 =====
+   直链下载时浏览器只认服务器给的 Content-Disposition / URL 末段，
+   我们这边的对象存储两样都给不出中文名，手机上就落成 32 位 hash。
+   改成同源无依赖的 Blob 保存：download 属性对 blob: 一定生效。
+   抓不到（网络/跨域/浏览器拦 Blob）就退回 GitHub 直链，保证一定能下。 */
+(function(){
+  var CDN='https://aka.doubaocdn.com/s/dHcoW7342d';
+  var FALLBACK='https://github.com/Jokehjh/Yuling/releases/download/v0.5.78/Yuling-v0.5.78-open.apk';
+  var NAME='屿灵-v0.5.78.apk';
+  window.yulingDownload=function(e){
+    if(e) e.preventDefault();
+    var btn=(e&&e.currentTarget)||null, old=btn?btn.textContent:'';
+    function bye(){ if(btn) btn.textContent=old; }
+    if(!window.fetch||!window.Blob||!window.URL||!URL.createObjectURL){ location.href=FALLBACK; return false; }
+    if(btn) btn.textContent='准备中…';
+    fetch(CDN,{mode:'cors',cache:'no-store'}).then(function(r){
+      if(!r.ok) throw new Error('http '+r.status);
+      return r.blob();
+    }).then(function(b){
+      var u=URL.createObjectURL(b);
+      var a=document.createElement('a');
+      a.href=u; a.download=NAME; a.rel='noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(u); }, 60000);
+      bye();
+    }).catch(function(){ bye(); location.href=FALLBACK; });
+    return false;
+  };
 })();
 </script>
 </body>
