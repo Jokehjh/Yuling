@@ -196,7 +196,8 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
             } else {
                 AndroidView(factory = { MonetPosterView(it, bridge).also { view -> posterView = view } }, modifier = Modifier.fillMaxSize(),
                     onRelease = { if (posterView === it) posterView = null; it.release() }, update = {
-                        it.poster.onFramePresented = frost::sourceFramePresented
+                        // 不要在这里逐帧 bump revision：源层只由 frostSource 的录制点更新，
+                        // 两边各自 bump 会让玻璃在同一帧里用「上一帧的源」重采样一次，画面就抖。
                         it.poster.onBackgroundTap = {
                             if (supportsImmersive && controlsVisible) {
                                 navigation?.let { nav ->

@@ -41,6 +41,8 @@ internal class FrostBackdrop(val source: GraphicsLayer) {
     var position by mutableStateOf(Offset.Zero)
     val revision = mutableLongStateOf(0L)
     var recorded = false
+    /** 上一次把源内容录进离屏层的时间。玻璃底是模糊的，不需要逐帧重录。 */
+    var lastRecordNanos = 0L
     private var readers by mutableIntStateOf(0)
     val needed get() = readers > 0
 
@@ -71,16 +73,25 @@ internal fun Modifier.frostSource(backdrop: FrostBackdrop): Modifier {
         .onGloballyPositioned { backdrop.position = it.positionInRoot() }
         .drawWithContent {
             if (backdrop.needed && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                backdrop.source.record { this@drawWithContent.drawContent() }
-                backdrop.recorded = true
+                // 玻璃后面那层本来就是模糊的，逐帧重录只有一个结果：背景在两次采样之间反复
+                // 横跳（看着就是抽搐、反复闪），还白烧一遍全屏离屏渲染。这里限到 ~15fps。
+                val now = System.nanoTime()
+                if (!backdrop.recorded || now - backdrop.lastRecordNanos >= GLASS_RECORD_INTERVAL) {
+                    backdrop.lastRecordNanos = now
+                    backdrop.source.record { this@drawWithContent.drawContent() }
+                    backdrop.recorded = true
+                    backdrop.sourceFramePresented()
+                }
                 drawLayer(backdrop.source)
-                backdrop.sourceFramePresented()
             } else {
                 backdrop.recorded = false
                 drawContent()
             }
         }
 }
+
+/** 66ms ≈ 15fps：模糊底的更新率，够光滑也不会在帧间抖动。 */
+private const val GLASS_RECORD_INTERVAL = 66_000_000L
 
 @Composable
 internal fun Modifier.frostedBackdrop(backdrop: FrostBackdrop, dark: Boolean): Modifier {
@@ -91,11 +102,13 @@ internal fun Modifier.frostedBackdrop(backdrop: FrostBackdrop, dark: Boolean): M
     val tint = MaterialTheme.colorScheme.surfaceContainer.copy(alpha=if(dark) .70f else .63f)
     val fallback = MaterialTheme.colorScheme.surfaceContainer.copy(alpha=.94f)
     return onGloballyPositioned { position = it.positionInRoot() }.drawWithCache {
-        val radius = 20.dp.toPx() // SalamPlayer TopBarGlassHelper.BLUR_RADIUS_DP.
+        val radius = 14.dp.toPx() // 20dp 那档把背景糊成一片灰，14dp 既有玻璃感又看得出内容。
         val overscan = maxOf(32.dp.toPx(), radius * 1.5f)
         val width = size.width + overscan * 2
         val height = size.height + overscan * 2
-        val sample = IntSize(maxOf(1, (width * .5f).roundToInt()), maxOf(1, (height * .5f).roundToInt()))
+        // 0.5 采样再放大两倍，暗底上会留下明显的块状噪点和色带（就是「看着很糊」）；0.75 只在
+        // 15fps 录一次，多出来的像素远比它省下的重采样便宜。
+        val sample = IntSize(maxOf(1, (width * .75f).roundToInt()), maxOf(1, (height * .75f).roundToInt()))
         val sx = sample.width / width
         val sy = sample.height / height
         val relative = position - backdrop.position
