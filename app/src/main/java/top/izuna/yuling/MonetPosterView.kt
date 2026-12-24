@@ -256,8 +256,8 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         pillSource = sourceIndex
         pill.applyTheme(dark)
         pill.configure(seekMs, view.lyricTailTimeMs)
-        val w = (136 * density).roundToInt()
-        val h = (34 * density).roundToInt()
+        val w = (96 * density).roundToInt()
+        val h = (30 * density).roundToInt()
         val lp = pill.layoutParams as LayoutParams
         if (lp.width != w || lp.height != h) {
             lp.width = w
@@ -293,7 +293,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         }
         val h = pill.height.toFloat()
         val w = pill.width.toFloat()
-        val gap = 12f * density
+        val gap = 6f * density
         val edge = 6f * density
         val tailTop = view.top + view.translationY + out[0]
         val tailBottom = view.top + view.translationY + out[1]
@@ -602,10 +602,9 @@ internal class LyricSeekPill(context: Context) : View(context) {
         val h = height.toFloat()
         val cy = h * .5f
         val label = timeLabel()
-        val labelWidth = textPaint.measureText(label)
         val lineLeft = pad
-        val lineRight = (dotCx - dotRadius - 10f * density - labelWidth - 8f * density)
-            .coerceAtLeast(lineLeft + 20f * density)
+        // 只留一小截引导线，从歌词字边牵到时间，不再铺一整条进度线。
+        val lineRight = lineLeft + 20f * density
 
         fill.shader = null
         fill.style = Paint.Style.FILL
