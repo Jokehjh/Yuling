@@ -44,6 +44,18 @@ import kotlin.math.abs
 
 private val nebbiaStrokesInstalled = AtomicBoolean(false)
 
+/**
+ * 舞台互斥：糖果/烟花渲染器是整屏常驻的，但同屏可以同时存在好几个 MonetLyrics 实例
+ * （播放页 selected=true 起舞台，空间墙卡片 / 收藏详情 selected=false 仍按选中的样式走原生
+ * 莫奈分支画 ticker）。两边一起画，用户看到的就是「莫奈的多行歌词叠在烟花上」。
+ * 舞台一旦挂上就登记占用，其余实例整体停渲染，只留舞台这一套。
+ * 播放页的覆盖判定要求动画进度精确等于 1f，弹簧动画几乎永远停在 0.99x，
+ * 靠 LocalPlayerCoversPage 兜不住这种情况。
+ */
+private object LyricStageOccupancy {
+    var holder: Any? by mutableStateOf(null)
+}
+
 @Composable
 internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: Boolean,
     selected: Boolean, radio: Boolean = false, active: Boolean = true,
@@ -74,6 +86,13 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val viewport = LocalLyricsViewport.current
     // 卡片里的歌词仍是原生渲染：一页一个 WebView 就够了，小卡片不值得再起一个。
     val candyStage = (isCandy || isHanabi) && selected
+    // 舞台占用：只有 candyStage 实例去抢，卡片/背景实例只负责避让，免得抢掉真正该显示的那一套。
+    val stageToken = remember { Any() }
+    val stageBusy = !candyStage && LyricStageOccupancy.holder != null
+    DisposableEffect(candyStage) {
+        if (candyStage) LyricStageOccupancy.holder = stageToken
+        onDispose { if (LyricStageOccupancy.holder === stageToken) LyricStageOccupancy.holder = null }
+    }
     val effectiveDark = isNebbia || (dark && !candyStage)
     val ground = when {
         candyStage -> Color(0xFF0D0A18)
@@ -105,7 +124,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val rendering = active && started && !LocalPlayerCoversPage.current
+    val rendering = active && started && !LocalPlayerCoversPage.current && !stageBusy
     val navigation = LocalCornerNavigation.current
     val displaySettings = remember(context) { FoliaApp.from(context).displaySettings }
     val tapToHideEnabled = displaySettings.lyricsTapToHideEnabled
@@ -142,6 +161,8 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
         // The settings surface stays outside its source throughout expansion and reversal.
         // The candy scene is a WebView, which cannot be recorded into the frost layer, so its
         // glass panels fall back to the tinted surface instead of blurring a blank source.
+        // 自定义背景已整块下线，画布回到纸色（或有声源的封面底）。
+        LaunchedEffect(posterView) { posterView?.clearBackdrop() }
         Box(if (candyStage) Modifier.fillMaxSize() else Modifier.fillMaxSize().frostSource(frost)) {
             if (isHanabi && candyStage) {
                 HanabiLyrics(
@@ -176,7 +197,6 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                 AndroidView(factory = { MonetPosterView(it, bridge).also { view -> posterView = view } }, modifier = Modifier.fillMaxSize(),
                     onRelease = { if (posterView === it) posterView = null; it.release() }, update = {
                         it.poster.onFramePresented = frost::sourceFramePresented
-                        it.poster.onPortraitOffset = { x -> settings.update(settings.value.copy(portraitOffset = x)) }
                         it.poster.onBackgroundTap = {
                             if (supportsImmersive && controlsVisible) {
                                 navigation?.let { nav ->
@@ -258,7 +278,11 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
     private var workerLayoutSerial = 0
     private var railDirty = true
     private var disposed = false
-    private val thread = HandlerThread("Folia Monet").apply { start() }
+    // 这条线程专跑 Choreographer 的 vsync 回调并直接提交 wgpu 画面。默认优先级（0）在
+    // 中低端机（如 vivo Y35+）上会被后台任务挤成不均匀的帧间隔，看着就是整页在抖；
+    // 提到 DISPLAY 优先级，帧间隔才跟得上 vsync。
+    private val thread = HandlerThread("Folia Monet", android.os.Process.THREAD_PRIORITY_DISPLAY)
+        .apply { start() }
     private val worker = Handler(thread.looper)
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -303,7 +327,29 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
 
     private external fun drawFrame(width: Int, height: Int, density: Float, dark: Boolean, left: Float, top: Float, right: Float, bottom: Float): Int
 
+    private external fun transparentPaper(transparent: Boolean)
+
+    private external fun setBackdropPixels(width: Int, height: Int, pixels: ByteArray)
+
     init { surfaceTextureListener = this }
+
+    /** 推一帧自定义背景给画布最底层；宽高给 0 表示清掉。 */
+    fun backdropFrame(width: Int, height: Int, pixels: ByteArray) {
+        if (disposed) return
+        worker.post {
+            setBackdropPixels(width, height, pixels)
+            wake()
+        }
+    }
+
+    /** 自定义背景垫在画布下面时，把 Rust 的纸色清成全透明（歌词墨迹照旧不透明）。 */
+    fun paperTransparent(on: Boolean) {
+        if (disposed) return
+        worker.post {
+            transparentPaper(on)
+            wake()
+        }
+    }
 
     fun update(owner: ArtworkOwner?, dark: Boolean, playing: Boolean, style: String, options: MonetOptions, nebbia: NebbiaOptions, active: Boolean, viewport: LyricsViewport) {
         val next = Scene(owner, dark, playing, style, options, nebbia, active, viewport)

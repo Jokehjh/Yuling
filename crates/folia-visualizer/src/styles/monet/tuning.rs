@@ -118,7 +118,7 @@ const PORTRAIT: &[Item] = &[
         key: "showPortraitDragHanger",
         label_key: "options.monetPortraitDragHanger",
         hint_key: None,
-        default: true,
+        default: false,
     },
     Item::Slider {
         key: "portraitOffsetX",

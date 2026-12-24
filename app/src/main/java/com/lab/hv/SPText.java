@@ -39,6 +39,8 @@ public class SPText extends View {
     private String text = "";
     private float textSizePx;
     private int textColor = 0xFF1A1A1A;
+    /** 整行落在彩虹上的色相序号（落回整行绘制时，至少让每一句有自己的颜色）。 */
+    private int rainbowIndex = 0;
     private boolean textColorWide = false;
     private long textColorLong = 0L;
     private float weightStrengthPx = 0f;
@@ -113,6 +115,14 @@ public class SPText extends View {
         blurPaint.setTypeface(typeface);
         glowPaint.setTypeface(typeface);
         recalcTextMetrics();
+    }
+
+    /** 整行绘制的彩虹色相序号；CharSequence 行退化时用。 */
+    public void setRainbowIndex(int index) {
+        if (rainbowIndex != index) {
+            rainbowIndex = index;
+            invalidate();
+        }
     }
 
     public void setTextColorInt(int color) {
@@ -198,8 +208,17 @@ public class SPText extends View {
         recalcTextMetrics();
     }
 
+    /**
+     * 模糊半径按 0.5px 台阶量化。模糊半径在换行过渡里是逐帧连续变化的，按 0.01px 精度走会
+     * 让每一帧都变成一个新半径：每次都新建 BlurMaskFilter（缓存 key 也无上限地涨），低端机上
+     * 每帧重建十来个 mask filter，画面上就是整块歌词在抖。0.5px 的台阶肉眼分不出来。
+     */
+    private static float quantizeBlurPx(float valuePx) {
+        return Math.round(Math.max(0f, valuePx) * 2f) / 2f;
+    }
+
     public void setBlurRadiusPx(float valuePx) {
-        float safe = Math.max(0f, valuePx);
+        float safe = quantizeBlurPx(valuePx);
         if (Math.abs(blurRadiusPx - safe) < 0.01f) {
             return;
         }
@@ -208,7 +227,7 @@ public class SPText extends View {
     }
 
     public void setPresentationBlurRadiusPx(float valuePx) {
-        float safe = Math.max(0f, valuePx);
+        float safe = quantizeBlurPx(valuePx);
         if (Math.abs(presentationBlurRadiusPx - safe) < 0.01f) {
             return;
         }
@@ -441,37 +460,73 @@ public class SPText extends View {
     private LinearGradient createRevealScanShader(float textX) {
         float scanFrontX = textX + (revealScanFrontPx * presentationTextScale);
         float scanFeatherPx = revealScanFeatherPx * presentationTextScale;
-        if (revealScanWide && textColorWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return new LinearGradient(
-                    scanFrontX - scanFeatherPx,
-                    0f,
-                    scanFrontX,
-                    0f,
-                    revealScanColorLong,
-                    textColorLong,
-                    Shader.TileMode.CLAMP
-            );
+        boolean wide = revealScanWide && textColorWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        // 每个字每帧都新建 LinearGradient（还带 native Shader）在低端机上光 GC 就吃掉帧预算。
+        // 渐变形状只由 feather 与两个颜色决定，扫描前沿用 localMatrix 平移即可，不必重建。
+        LinearGradient shader = revealScanShaderCache;
+        if (shader == null || revealScanShaderFeather != scanFeatherPx || revealScanShaderWide != wide
+                || revealScanShaderPendingColor != revealScanColor
+                || revealScanShaderRevealedColor != textColor
+                || revealScanShaderPendingColorLong != revealScanColorLong
+                || revealScanShaderRevealedColorLong != textColorLong
+                || revealScanShaderPendingWide != revealScanWide
+                || revealScanShaderRevealedWide != textColorWide) {
+            shader = wide
+                    ? new LinearGradient(0f, 0f, scanFeatherPx, 0f, revealScanColorLong, textColorLong, Shader.TileMode.CLAMP)
+                    : new LinearGradient(0f, 0f, Math.max(1f, scanFeatherPx), 0f, revealScanColor, textColor, Shader.TileMode.CLAMP);
+            revealScanShaderCache = shader;
+            revealScanShaderFeather = scanFeatherPx;
+            revealScanShaderWide = wide;
+            revealScanShaderPendingColor = revealScanColor;
+            revealScanShaderRevealedColor = textColor;
+            revealScanShaderPendingColorLong = revealScanColorLong;
+            revealScanShaderRevealedColorLong = textColorLong;
+            revealScanShaderPendingWide = revealScanWide;
+            revealScanShaderRevealedWide = textColorWide;
         }
-        return new LinearGradient(
-                scanFrontX - scanFeatherPx,
-                0f,
-                scanFrontX,
-                0f,
-                revealScanColor,
-                textColor,
-                Shader.TileMode.CLAMP
-        );
+        if (wide) {
+            revealScanShaderMatrix.setTranslate(scanFrontX - scanFeatherPx, 0f);
+        } else {
+            revealScanShaderMatrix.setTranslate(scanFrontX - Math.max(1f, scanFeatherPx), 0f);
+        }
+        shader.setLocalMatrix(revealScanShaderMatrix);
+        return shader;
     }
+
+    @Nullable private LinearGradient revealScanShaderCache;
+    private float revealScanShaderFeather = -1f;
+    private boolean revealScanShaderWide;
+    private int revealScanShaderPendingColor = Integer.MIN_VALUE;
+    private int revealScanShaderRevealedColor = Integer.MIN_VALUE;
+    private long revealScanShaderPendingColorLong = Long.MIN_VALUE;
+    private long revealScanShaderRevealedColorLong = Long.MIN_VALUE;
+    private boolean revealScanShaderPendingWide;
+    private boolean revealScanShaderRevealedWide;
+    private final android.graphics.Matrix revealScanShaderMatrix = new android.graphics.Matrix();
+
+    /**
+     * 上一次真正写进 paint 的绘制状态。每帧、每个字都会调 applyDrawPaintPresentationState，
+     * 而里面的 setTextSize/setStyle/setStrokeWidth/… 一共十几次，字号一变就要重设底层字体
+     * （SkFont 重建）。整屏两百个字、60 帧就是每帧几千次无用的 paint 写入，低端机的帧预算
+     * 全烧在这里。参数没变就直接跳过。
+     */
+    private float appliedDrawSize = -1f;
+    private float appliedDrawStroke = -1f;
 
     private void applyDrawPaintPresentationState() {
         float safeSize = Math.max(1f, textSizePx <= 0f ? 1f : textSizePx);
         float drawScale = Math.max(1f, presentationTextScale);
         float drawSize = safeSize * drawScale;
+        float stroke = Math.max(0f, weightStrengthPx * drawScale);
+        if (drawSize == this.appliedDrawSize && stroke == this.appliedDrawStroke) {
+            return;
+        }
+        this.appliedDrawSize = drawSize;
+        this.appliedDrawStroke = stroke;
         textPaint.setTextSize(drawSize);
         blurPaint.setTextSize(drawSize);
         glowPaint.setTextSize(drawSize);
 
-        float stroke = Math.max(0f, weightStrengthPx * drawScale);
         if (stroke > 0.001f) {
             textPaint.setStyle(Paint.Style.FILL_AND_STROKE);
             blurPaint.setStyle(Paint.Style.FILL_AND_STROKE);
@@ -496,6 +551,9 @@ public class SPText extends View {
     }
 
     private void syncPaintState() {
+        // 这里会整体重写 paint，所以绘制期的状态缓存必须失效，否则 onDraw 会以为已经设过。
+        this.appliedDrawSize = -1f;
+        this.appliedDrawStroke = -1f;
         float safeSize = Math.max(1f, textSizePx <= 0f ? 1f : textSizePx);
         textPaint.setTextSize(safeSize);
         blurPaint.setTextSize(safeSize);
@@ -648,6 +706,10 @@ public class SPText extends View {
     }
 
     private void applyPaintColor(@NonNull Paint paint, int color, long colorLong, boolean wideColor) {
+        if (LyricGlyphRun.rainbowLyrics) {
+            paint.setColor(LyricGlyphRun.rainbowColor(rainbowIndex, color));
+            return;
+        }
         if (wideColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             paint.setColor(colorLong);
         } else {

@@ -190,6 +190,25 @@ pub struct LyricSnapshot {
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
+pub struct CustomSourceInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub author: String,
+    pub homepage: String,
+    pub platforms: Vec<String>,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SourceJobSnapshot {
+    pub running: bool,
+    pub error_key: String,
+    pub finished: u64,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct PlatformInfo {
     pub id: String,
     pub name: String,
@@ -648,6 +667,44 @@ impl FoliaBridge {
 
     pub fn begin_login(&self, provider: String) {
         self.online.begin_login(&provider);
+    }
+
+    pub fn custom_sources(&self) -> Vec<CustomSourceInfo> {
+        self.online
+            .custom_sources()
+            .into_iter()
+            .map(|source| CustomSourceInfo {
+                id: source.id,
+                name: source.name,
+                description: source.description,
+                version: source.version,
+                author: source.author,
+                homepage: source.homepage,
+                platforms: source.platforms,
+                enabled: source.enabled,
+            })
+            .collect()
+    }
+
+    pub fn begin_source_import(&self, url: String) {
+        self.online.begin_import_source(url);
+    }
+
+    pub fn begin_source_replace(&self, id: String, url: String) {
+        self.online.begin_replace_source(id, url);
+    }
+
+    pub fn begin_source_enable(&self, id: String, enabled: bool) {
+        self.online.begin_enable_source(id, enabled);
+    }
+
+    pub fn begin_source_remove(&self, id: String) {
+        self.online.begin_remove_source(id);
+    }
+
+    pub fn source_job_snapshot(&self) -> SourceJobSnapshot {
+        let (running, error_key, finished) = self.online.source_jobs();
+        SourceJobSnapshot { running, error_key, finished }
     }
 
     pub fn cancel_login(&self) {

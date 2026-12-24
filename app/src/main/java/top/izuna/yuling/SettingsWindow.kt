@@ -64,7 +64,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
     val settings=engine.settings
     val prefs=settings.value
     var section by remember {mutableStateOf("sound")}
-    val sections=remember {listOf("sound" to "声音","playback" to "播放","appearance" to "外观","stats" to "统计","about" to "关于")}
+    val sections=remember {listOf("sound" to "声音","playback" to "播放","appearance" to "外观","stats" to "统计","advanced" to "高级","about" to "关于")}
     var menu by remember {mutableStateOf<String?>(null)}
     LaunchedEffect(interactive) {if(!interactive) menu=null}
     BackHandler(menu!=null){menu=null}
@@ -257,6 +257,22 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     }
                 }
                 "stats" -> StatsSettingsSection(dark = dark, interactive = interactive)
+                "advanced" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    WindowGroup(null, dark) {
+                        SettingsToggle("光丝浮光","播放条头像外缘那圈浮光，形态与配色可换",app.displaySettings.silkHaloEnabled,dark,app.displaySettings::setSilkHalo)
+                        AnimatedVisibility(
+                            visible = app.displaySettings.silkHaloEnabled,
+                            enter = expandVertically(tween(130, easing = FastOutSlowInEasing)) + fadeIn(tween(110)),
+                            exit = shrinkVertically(tween(110, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                SilkShapeRow(app.displaySettings.silkShape, dark, app.displaySettings::setSilkShapeIndex)
+                                SilkPaletteRow(app.displaySettings.silkPalette, dark, app.displaySettings::setSilkPaletteIndex)
+                            }
+                        }
+                    }
+                    AdvancedSettingsSection(bridge = bridge, dark = dark, interactive = interactive)
+                }
                 else -> AboutSettingsSection(
                     dark = dark,
                     interactive = interactive,

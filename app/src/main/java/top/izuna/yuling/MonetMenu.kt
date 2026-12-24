@@ -109,10 +109,8 @@ internal object LyricsStyleStore {
 internal class MonetPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val store = appContext.getSharedPreferences("monet_lyrics", Context.MODE_PRIVATE)
-    private val folder = File(appContext.filesDir, "monet_portraits")
     val defaults = MonetOptions(fontScale = 1.2f, keywordColoring = true, showDescription = true,
-        squarePortrait = true, showHanger = true, showSpectrum = true, lineSpectrum = false,
-        useCustom = false, portraitPath = "", portraitOffset = 0f)
+        showSpectrum = true, lineSpectrum = false, rainbowLyrics = false, rainbowBars = false)
     val candyDefaults = CandyOptions()
     val hanabiDefaults = HanabiOptions()
 
@@ -130,13 +128,10 @@ internal class MonetPreferences(context: Context) {
         fontScale = store.getFloat("fontScale", defaults.fontScale),
         keywordColoring = store.getBoolean("keywords", true),
         showDescription = store.getBoolean("description", true),
-        squarePortrait = store.getBoolean("square", true),
-        showHanger = store.getBoolean("hanger", true),
         showSpectrum = store.getBoolean("spectrum", true),
         lineSpectrum = store.getBoolean("line", false),
-        useCustom = store.getBoolean("custom", false),
-        portraitPath = store.getString("path", "").orEmpty(),
-        portraitOffset = store.getFloat("offset", 0f)))
+        rainbowLyrics = store.getBoolean("rainbowLyrics", false),
+        rainbowBars = store.getBoolean("rainbowBars", false)))
         private set
 
     private fun readNebbia(): NebbiaOptions = nebbiaDefaults.copy(
@@ -243,44 +238,15 @@ internal class MonetPreferences(context: Context) {
 
     fun update(next: MonetOptions) {
         if (next == value) return
-        val previous = value.portraitPath
         value = next
         store.edit().putFloat("fontScale", next.fontScale).putBoolean("keywords", next.keywordColoring)
-            .putBoolean("description", next.showDescription).putBoolean("square", next.squarePortrait)
-            .putBoolean("hanger", next.showHanger).putBoolean("spectrum", next.showSpectrum)
-            .putBoolean("line", next.lineSpectrum).putBoolean("custom", next.useCustom)
-            .putString("path", next.portraitPath).putFloat("offset", next.portraitOffset).apply()
-        if (previous != next.portraitPath && previous.isNotEmpty()) {
-            File(previous).takeIf { it.parentFile == folder }?.delete()
-        }
+            .putBoolean("description", next.showDescription)
+            .putBoolean("spectrum", next.showSpectrum)
+            .putBoolean("line", next.lineSpectrum)
+            .putBoolean("rainbowLyrics", next.rainbowLyrics)
+            .putBoolean("rainbowBars", next.rainbowBars).apply()
     }
 
-    suspend fun importPortrait(context: Context, uri: Uri) {
-        var pending: File? = null
-        try {
-            val path = withContext(Dispatchers.IO) {
-                val resolver = context.contentResolver
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Invalid image")
-                val options = BitmapFactory.Options()
-                while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize.coerceAtLeast(1) > 1536) {
-                    options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
-                }
-                val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-                    ?: throw IOException("Cannot decode portrait")
-                try {
-                    folder.mkdirs()
-                    val file = File.createTempFile("portrait-", ".png", folder)
-                    pending = file
-                    file.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("Cannot save portrait") }
-                    file.absolutePath
-                } finally { bitmap.recycle() }
-            }
-            update(value.copy(portraitPath = path, useCustom = true))
-            pending = null
-        } finally { pending?.delete() }
-    }
 }
 
 @Composable
@@ -290,18 +256,6 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch {
-            importing = true
-            error = null
-            try { settings.importPortrait(context, uri) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "无法读取这张图片，请重新选择。" }
-            finally { importing = false }
-        }
-    }
     val motion = remember { CornerMotion(bottomOrigin = true) }
     val frame = remember { mutableIntStateOf(0) }
     var geometry by remember { mutableIntStateOf(0) }
@@ -571,51 +525,29 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                                     LyricsSegmentedRow("频谱样式", "柱状", "曲线", options.lineSpectrum) {
                                         settings.update(options.copy(lineSpectrum = it))
                                     }
+                                    // 曲线没有柱子，彩虹柱状只在柱状样式下出现。
+                                    if (!options.lineSpectrum) {
+                                        LyricsDivider()
+                                        MonetSwitch("彩虹柱状", options.rainbowBars) {
+                                            settings.update(options.copy(rainbowBars = it))
+                                        }
+                                    }
                                 }
                             }
                         }
-                        LyricsCardGroup("宽屏肖像") {
-                            MonetSwitch("显示肖像拖动柄", options.showHanger) {
-                                settings.update(options.copy(showHanger = it))
+                        LyricsCardGroup("歌词颜色") {
+                            MonetSwitch("彩虹歌词", options.rainbowLyrics) {
+                                settings.update(options.copy(rainbowLyrics = it))
                             }
-                            LyricsDivider()
-                            LyricsSegmentedRow("肖像比例", "方形", "长方形", !options.squarePortrait) {
-                                settings.update(options.copy(squarePortrait = !it))
-                            }
-                            if (options.portraitPath.isNotEmpty()) {
-                                LyricsDivider()
-                                LyricsSegmentedRow("肖像来源", "封面", "自选", options.useCustom) {
-                                    settings.update(options.copy(useCustom = it))
-                                }
-                            }
-                            LyricsDivider()
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                LyricsPillButton(
-                                    label = if (importing) "正在读取…" else "选择肖像图片",
-                                    primary = false,
-                                    enabled = !importing,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { picker.launch("image/*") },
-                                )
-                                if (options.portraitPath.isNotEmpty()) {
-                                    LyricsPillButton(
-                                        label = "清除图片",
-                                        primary = false,
-                                        enabled = !importing,
-                                        onClick = { settings.update(options.copy(portraitPath = "", useCustom = false)) },
-                                    )
-                                }
-                            }
-                            error?.let {
-                                Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
-                                    modifier = Modifier.padding(bottom = 6.dp))
-                            }
+                            Text(
+                                "每个字按色相环换色，唱到的字更亮",
+                                fontSize = 11.sp,
+                                color = LocalContentColor.current.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
                         }
                         LyricsFooterActions(
-                            resetEnabled = !importing,
+                            resetEnabled = true,
                             onReset = { settings.update(settings.defaults) },
                             onDone = { open = false },
                         )

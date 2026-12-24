@@ -102,6 +102,7 @@ async fn replay() -> Result<(), Box<dyn std::error::Error>> {
             artist: "Folia".into(),
             album: "Album".into(),
             portrait: None,
+            backdrop_image: None,
             preview: false,
             audio: &audio,
         });
