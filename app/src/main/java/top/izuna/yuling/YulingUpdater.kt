@@ -30,15 +30,61 @@ internal object YulingUpdater {
 
     data class Info(val version: String, val url: String, val notes: String)
 
+    /**
+     * 通道加固（都踩过）：
+     * 1) 清单块按大括号配平提取，不再强依赖 @@/MANIFEST@@ 结束标记 —— 曾经因为模板更新时丢了
+     *    结束标记，清单内容明明在页面上，App 却一直报「更新源不可达」；
+     * 2) 主源失败依次退到内置兜底源、GitHub Pages 上的纯 JSON 备源，每个源重试两次；
+     * 3) 请求带 no-cache、显式检查状态码，避免中间层把旧页面缓存住。
+     */
+    private const val JSON_FALLBACK = "https://jokehjh.github.io/Yuling/update.json"
+
     fun check(context: Context, source: String = source(context)): Info? {
-        if (source.isBlank()) return null
-        val text = runCatching { fetch(source, 24_000) }.getOrNull() ?: return null
-        val block = Regex("@@MANIFEST@@(.*?)@@/MANIFEST@@", RegexOption.DOT_MATCHES_ALL)
-            .find(text)?.groupValues?.getOrNull(1)?.trim() ?: return null
-        val json = runCatching { JSONObject(block) }.getOrNull() ?: return null
+        val candidates = listOf(source, FALLBACK_SOURCE, JSON_FALLBACK)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        for (address in candidates) {
+            repeat(2) {
+                val info = runCatching { resolve(address) }
+                    .onFailure { android.util.Log.w("YulingUpdater", "check failed for $address", it) }
+                    .getOrNull()
+                if (info != null) return info
+            }
+        }
+        return null
+    }
+
+    private fun resolve(address: String): Info? {
+        val text = fetch(address, 12_000)
+        val json = JSONObject(manifestJson(text) ?: return null)
         val version = json.optString("version").ifBlank { return null }
         val url = json.optString("url").ifBlank { return null }
         return Info(version, url, json.optString("notes"))
+    }
+
+    /** 取出清单 JSON：优先 @@MANIFEST@@ 标记后的第一个完整对象，其次把整段当 JSON 试。 */
+    private fun manifestJson(text: String): String? {
+        val marker = text.indexOf("@@MANIFEST@@")
+        val body = if (marker >= 0) text.substring(marker + "@@MANIFEST@@".length) else text
+        val start = body.indexOf('{')
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (index in start until body.length) {
+            val ch = body[index]
+            when {
+                escaped -> escaped = false
+                ch == '\\' && inString -> escaped = true
+                ch == '"' -> inString = !inString
+                inString -> Unit
+                ch == '{' -> depth++
+                ch == '}' -> {
+                    depth--
+                    if (depth == 0) return body.substring(start, index + 1)
+                }
+            }
+        }
+        return null
     }
 
     fun isNewer(candidate: String, current: String): Boolean {
@@ -155,8 +201,18 @@ internal object YulingUpdater {
             connectTimeout = timeout
             readTimeout = timeout
             instanceFollowRedirects = true
+            useCaches = false
             setRequestProperty("User-Agent", "Yuling-Updater")
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Pragma", "no-cache")
         }
-        return connection.inputStream.bufferedReader().use { it.readText() }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code from $address")
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
     }
 }
