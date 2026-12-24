@@ -131,8 +131,8 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val autoHideEnabled = displaySettings.lyricsAutoHideEnabled
     val autoHideSeconds = displaySettings.lyricsAutoHideSeconds
     val playing = playback.state == TransportState.PLAYING && !playback.loading
-    val supportsImmersive = isNebbia || candyStage || !viewport.landscape
-    // Auto-hide chrome in Nebbia (all orientations) and portrait Monet; landscape Monet keeps its cover card.
+    // 横屏莫奈已经撤掉右侧封面卡，播放条和歌词设置钮都属于「控制」，两种隐藏方式都要生效。
+    val supportsImmersive = true
     LaunchedEffect(
         supportsImmersive, autoHideEnabled, autoHideSeconds, controlsVisible, rendering, playing,
         navigation?.nebbiaChromeHidden, navigation?.nebbiaInteraction,
@@ -229,6 +229,18 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                                 nav.nebbiaChromeHidden = true
                                 nav.bumpNebbiaInteraction()
                             }
+                        }
+                    }
+                })
+            }
+            // 莫奈的控制藏起来以后（竖屏/横屏都一样），点屏幕任意空白就把它唤回来：
+            // 这一层只在已隐藏时才铺，平时不会挡歌词滚动和点句跳转。
+            if (controlsVisible && !isNebbia && !candyStage && chromeHidden) {
+                Box(Modifier.fillMaxSize().pointerInput(navigation) {
+                    detectTapGestures {
+                        navigation?.let { nav ->
+                            nav.nebbiaChromeHidden = false
+                            nav.bumpNebbiaInteraction()
                         }
                     }
                 })
