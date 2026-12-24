@@ -61,7 +61,7 @@ internal fun BubbleSeekBar(playback: PlaybackSnapshot, enabled: Boolean, frost: 
     Box(modifier.height(SeekHeight).graphicsLayer {
         scaleX = 1f + .012f*pressure.floatValue
         scaleY = 1f + .09f*pressure.floatValue
-    }.clip(CircleShape).frostedBackdrop(frost,dark).semantics {
+    }.clip(CircleShape).frostedBackdrop(frost,dark,sampled=false).semantics {
         contentDescription = "播放进度"
         stateDescription = "$elapsed，剩余 ${remaining.drop(1)}"
         progressBarRangeInfo = ProgressBarRangeInfo(preview ?: pending ?: live,0f..1f)

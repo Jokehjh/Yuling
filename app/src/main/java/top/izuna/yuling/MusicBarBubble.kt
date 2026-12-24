@@ -412,7 +412,7 @@ private fun BubblePlayerPanel(
                 .springPress().clickable(enabled=fusion.value>.5f, role=Role.Button, onClickLabel=backLabel) { navigation?.back() },
                 contentAlignment=Alignment.Center) {
                 Box(Modifier.matchParentSize().graphicsLayer { alpha=LandscapeCardGlassAlpha }
-                    .then(if(fusion.value>0f) Modifier.frostedBackdrop(coverFrost,LocalFoliaDark.current) else Modifier))
+                    .then(if(fusion.value>0f) Modifier.frostedBackdrop(coverFrost,LocalFoliaDark.current,sampled=false) else Modifier))
                 Canvas(Modifier.size(21.dp)) {
                     withTransform({ scale(size.width/24f,size.height/24f,androidx.compose.ui.geometry.Offset.Zero) }) {
                         drawSceneGlyph(

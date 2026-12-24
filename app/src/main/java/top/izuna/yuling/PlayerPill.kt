@@ -69,7 +69,7 @@ internal fun PlayerPill(
         modifier.widthIn(max = 560.dp).fillMaxWidth()
             .shadow(12.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .16f))
             .clip(shape)
-            .frostedBackdrop(frost, dark)
+            .frostedBackdrop(frost, dark, sampled = false)
             .border(1.dp, Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = if (dark) .20f else .90f),
                 Color.White.copy(alpha = if (dark) .05f else .18f),

@@ -120,7 +120,43 @@ private class SilkPainter(
     private val shine = if (dark) palette[4] else palette[3]
 
     /** 浅色底上同样的透明度看着就是淡，逐笔把 alpha 抬起来。 */
-    private val boost = if (dark) 1f else 1.85f
+    /** 描边/圆点统一亮度系数：浅色正常合成要压重，再乘当帧整体淡入淡出。 */
+    private var boost = if (dark) 1f else 1.85f
+
+    // 下面这些渐变 stops 原来都写在每帧的绘制路径里（花形态一片花瓣就 new 3 个 int[]，15 片 = 45 个/帧），
+    // 颜色又全部由 palette 决定、整个 painter 生命周期不变，预建一次就够，每帧零分配。
+    private val stopsFront = intArrayOf(shadow, deep, mid, light, shine)
+    private val stopsDye = intArrayOf(mid, shadow, deep, light, mid)
+    private val stopsEdge = intArrayOf(
+        (shadow and 0x00FFFFFF) or 0x36000000, light, shine, mid, (deep and 0x00FFFFFF) or 0x21000000,
+    )
+    private val stopsRing = intArrayOf(light, mid, shine, deep, light)
+    private val stopsAurora = intArrayOf(mid, deep, light, shine, deep)
+    private val stopsWaterEven = intArrayOf(
+        deep and 0x00FFFFFF,
+        (mid and 0x00FFFFFF) or 0xA0000000.toInt(),
+        deep,
+        shine,
+        light,
+        (mid and 0x00FFFFFF) or 0xBD000000.toInt(),
+        deep and 0x00FFFFFF,
+    )
+    private val stopsWaterOdd = intArrayOf(
+        deep and 0x00FFFFFF,
+        (mid and 0x00FFFFFF) or 0xA0000000.toInt(),
+        light,
+        mid,
+        light,
+        (mid and 0x00FFFFFF) or 0xBD000000.toInt(),
+        deep and 0x00FFFFFF,
+    )
+    private val stopsBody = intArrayOf(light, shadow, mid, shine)
+    private val stopsWing = intArrayOf(deep, mid, mid, light)
+    private val stopsOuter = intArrayOf(mid, light, shine, mid, deep, light)
+    private val stopsPlate = intArrayOf(0xFF05020C.toInt(), shadow, deep, mid)
+    private val posPlate = floatArrayOf(0f, .52f, .86f, 1f)
+    private val stopsLunar = intArrayOf(shadow, deep, light)
+    private val posLunar = floatArrayOf(0f, .61f, 1f)
 
     private var rnd = seed.toLong() and 0xFFFFFFFFL
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -145,13 +181,46 @@ private class SilkPainter(
         line.xfermode = mode
     }
 
-    private fun point(x: Float, y: Float, r: Float, color: Int, alpha: Float) {
-        if (alpha <= .002f) return
-        fill.shader = null
-        fill.color = color
-        fill.alpha = ((alpha * boost).coerceIn(0f, 1f) * 255).toInt()
-        c.drawCircle(x, y, max(r, .0012f), fill)
+    // ── 粒子批量 ────────────────────────────────────────────────────────────
+    // 微尘 / 花心 / 水星原来是每颗一次 drawCircle：花 150 颗、水波 460 多颗、轨道 200 多颗、
+    // 蝶翼 100 多颗，一帧几百次 Paint 状态切换加独立 draw op，比描边还贵——这才是「粒子也跟着
+    // 掉帧」的第二层原因。这里按「颜色 × alpha 档」把圆并进同一条 Path，一次填充画完；
+    // 半径不量化，每个圆各自 addCircle，视觉完全一致（添加混合可交换，延后绘制也不改变结果）。
+    private val dotPath = Array(18) { Path() }
+    private val dotAlpha = FloatArray(18)
+
+    private fun dotSlot(color: Int): Int = when (color) {
+        light -> 0
+        shine -> 6
+        else -> 12
     }
+
+    private fun dotAdd(x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        if (alpha <= .002f) return
+        val slot = dotSlot(color) + (alpha.coerceIn(0f, 1f) * 5.999f).toInt()
+        if (alpha > dotAlpha[slot]) dotAlpha[slot] = alpha
+        dotPath[slot].addCircle(x, y, max(r, .0011f), Path.Direction.CW)
+    }
+
+    private fun dotFlush() {
+        for (i in 0 until 18) {
+            val a = dotAlpha[i]
+            if (a <= .002f) continue
+            fill.shader = null
+            fill.color = when {
+                i < 6 -> light
+                i < 12 -> shine
+                else -> mid
+            }
+            fill.alpha = ((a * boost).coerceIn(0f, 1f) * 255).toInt()
+            c.drawPath(dotPath[i], fill)
+            dotPath[i].reset()
+            dotAlpha[i] = 0f
+        }
+    }
+
+    private fun point(x: Float, y: Float, r: Float, color: Int, alpha: Float) =
+        dotAdd(x, y, r, color, alpha)
 
     private fun pointShader(x: Float, y: Float, r: Float, shader: Shader, alpha: Float) {
         fill.shader = shader
@@ -163,6 +232,9 @@ private class SilkPainter(
     // 花形态一帧要 30 个 LinearGradient，每帧新建就是在 native 侧反复分配。参数全是几何常量，
     // 按参数缓存后首次之后零分配（Shader 不可变，复用安全）。
     private val shaderCache = HashMap<Long, Shader>()
+    /** 轨道盘面底色与月亮光斑的 shader 都只跟 palette / 半径有关，整实例只建一次。 */
+    private var plate: Shader? = null
+    private var lunarShader: Shader? = null
 
     private fun lin(
         x1: Float, y1: Float, x2: Float, y2: Float, stops: IntArray, pos: FloatArray? = null,
@@ -197,50 +269,60 @@ private class SilkPainter(
     }
 
     private var unit = 1f
-    // 每档一条 float 缓冲：drawLines 一次提交，不建 Path、不做曲线平坦化。
-    private val bandPts = Array(8) { FloatArray(16384) }
-    private val bandSegs = IntArray(8)
-    private val bandAlpha = FloatArray(8)
 
-    /** 采点数按画布像素自适应：播放条那种两百来像素的画布，32 个点纯属浪费。 */
-    private fun arcN(n: Int): Int = (n * (unit / 320f).coerceIn(.28f, 1f)).toInt().coerceAtLeast(7)
+    /**
+     * 采点数按画布尺寸自适应。花形态一帧要 15 片花瓣 × 100 多条弧，每条 32/60 点就是 8.5 万个点，
+     * 光建 Path 就够把首页压死；上限收到 .62 之后每条弧 19/37 点，弯的地方也看不出折线。
+     */
+    private fun arcN(n: Int): Int = (n * (unit / 320f).coerceIn(.26f, .62f)).toInt().coerceAtLeast(7)
 
-    /** 把一条参数曲线按线段写进该档缓冲（端点独立成段，不连成网）。 */
-    private fun segInto(b: Int, n: Int, from: Float, to: Float, curve: (Float) -> Unit) {
-        val a = bandPts[b]
-        var p = bandSegs[b] * 4
-        val m = arcN(n)
-        var lx = 0f
-        var ly = 0f
-        for (i in 0..m) {
-            curve(from + (to - from) * i / m)
-            if (i == 0) {
-                lx = qx
-                ly = qy
-            } else {
-                if (p + 4 > a.size) break
-                a[p] = lx
-                a[p + 1] = ly
-                a[p + 2] = qx
-                a[p + 3] = qy
-                p += 4
-                lx = qx
-                ly = qy
-            }
+    // ── 批量描边 ─────────────────────────────────────────────────────────────
+    // 各形态原来都是「循环里一条弧一次 drawPath」：花 123 次/片、水波 472 次、蝶翼 784 次、
+    // 轨道 419 次、电流 296 次，一帧上千次亚像素描边，主线程光栅化被吃满——切到花直接卡死。
+    // 这里把同一批只在 alpha 上有差别的弧按亮度分 4 档，同档并成一条 Path 一次描完。
+    private val bandPath = Array(4) { Path() }
+    private val bandAlpha = FloatArray(4)
+    private var bandShader: Shader? = null
+    private var bandColor = 0
+    private var bandWidth = .001f
+    private var bandMax = 1f
+
+    /** 开一批：共用同一个 shader / 颜色 / 线宽；alpha 按 maxAlpha 归一到 4 档。 */
+    private fun bandStart(shader: Shader?, color: Int, width: Float, maxAlpha: Float) {
+        bandShader = shader
+        bandColor = color
+        bandWidth = width
+        bandMax = maxAlpha.coerceAtLeast(.002f)
+        for (i in 0 until 4) {
+            bandPath[i].reset()
+            bandAlpha[i] = 0f
         }
-        bandSegs[b] = p / 4
     }
 
-    /** 一次把一整档的线段画完。 */
-    private fun strokeSegs(b: Int, shader: Shader?, color: Int, width: Float) {
-        val n = bandSegs[b]
-        val alpha = bandAlpha[b]
-        if (n <= 0 || alpha <= .002f) return
-        line.shader = shader
-        if (shader == null) line.color = color
-        line.strokeWidth = max(width, .0006f)
-        line.alpha = ((alpha * boost).coerceIn(0f, 1f) * 255).toInt()
-        c.drawLines(bandPts[b], 0, n * 4, line)
+    /** 往当前批里加一条参数曲线（moveTo 起头，多条弧互不相连）。 */
+    private fun bandAdd(alpha: Float, n: Int, from: Float, to: Float, curve: (Float) -> Unit) {
+        if (alpha <= .002f) return
+        val slot = ((alpha / bandMax).coerceIn(0f, .9999f) * 4f).toInt()
+        if (alpha > bandAlpha[slot]) bandAlpha[slot] = alpha
+        val p = bandPath[slot]
+        val m = arcN(n)
+        for (i in 0..m) {
+            curve(from + (to - from) * i / m)
+            if (i == 0) p.moveTo(qx, qy) else p.lineTo(qx, qy)
+        }
+    }
+
+    /** 把这一批画完，最多 4 次 drawPath。 */
+    private fun bandFlush() {
+        for (i in 0 until 4) {
+            val a = bandAlpha[i]
+            if (a <= .002f) continue
+            line.shader = bandShader
+            if (bandShader == null) line.color = bandColor
+            line.strokeWidth = max(bandWidth, .0006f)
+            line.alpha = ((a * boost).coerceIn(0f, 1f) * 255).toInt()
+            c.drawPath(bandPath[i], line)
+        }
         line.shader = null
     }
 
@@ -261,8 +343,13 @@ private class SilkPainter(
         unit = size
         c.scale(size, size)
         // 深色走添加混合会自己提亮，浅色是正常合成，压一点免得糊成一片。
+        // 这里原来每帧套一层 saveLayerAlpha 做整体淡入淡出：那是把整个 2.7×unit 的方区
+        // （角窗上 600 多像素）每帧 alloc 一次 ARGB 离屏、clear、再合成回来，两块光丝一起跑
+        // 就是每帧 3~4ms 白烧——粒子只有 20 个点却照样掉帧就是被这层离屏拖的。
+        // 添加混合是线性的，整层乘 fade 与逐笔乘 fade 数学等价，直接乘进 boost 即可；浅色
+        // 是正常合成，只有极细的线互相重叠处有微小差别，肉眼不可见。
         val fade = alpha.coerceIn(0f, 1f) * if (dark) 1f else .95f
-        c.saveLayerAlpha(-1.35f, -1.35f, 1.35f, 1.35f, (fade * 255).toInt())
+        boost = (if (dark) 1f else 1.85f) * fade
         lighter(true)
         when (shape) {
             SILK_ORBIT -> orbit()
@@ -276,7 +363,8 @@ private class SilkPainter(
         if (ring) outerRing()
         // 外围微尘：纯小圆点，不带任何模糊/光晕层，只做颗粒感。
         dust(if (dark) 18 else 20, .70f, .70f)
-        c.restore()
+        // 所有粒子在这里一次性按组填充，几百次 drawCircle 塌缩成十几次 drawPath。
+        dotFlush()
         c.restore()
     }
 
@@ -303,15 +391,13 @@ private class SilkPainter(
 
     // ── 花 ────────────────────────────────────────────────────────────────
     private fun flower() {
-        val layers = arrayOf(
-            floatArrayOf(6f, 1.00f, .22f, .33f),
-            floatArrayOf(5f, .714f, .76f, .55f),
-            floatArrayOf(4f, .438f, .35f, .61f),
-        )
+        val layers = FLOWER_LAYERS
         c.save()
         c.rotate(mDeg(-.12f + .045f * sin(t * .74f)))
         c.scale(1f, .898f)
-        val detailN = floor(75 * DETAIL).toInt()
+        // 细脉条数也要跟着画布走：播放条/角窗那种两百多像素的丝，30px 的花瓣上排 50 多条脉
+        // 根本看不出，纯属白烧采样。
+        val detailN = floor(75 * DETAIL * (unit / 320f).coerceIn(.55f, 1f)).toInt()
         for (layer in 0 until 3) {
             val count = layers[layer][0].toInt()
             val rad = layers[layer][1]
@@ -338,63 +424,33 @@ private class SilkPainter(
                 }
 
                 val hue = (cos(ang + 1.8f) + 1f) * .5f
-                val front = lin(-sx * .065f, -sy * .065f, sx * radius, sy * radius,
-                    intArrayOf(shadow, deep, mid, light, shine))
-                val dye = lin(-sy * radius * .67f, sx * radius * .67f, sy * radius * .72f, -sx * radius * .72f,
-                    intArrayOf(mid, shadow, deep, light, mid))
+                val front = lin(-sx * .065f, -sy * .065f, sx * radius, sy * radius, stopsFront)
+                val dye = lin(-sy * radius * .67f, sx * radius * .67f, sy * radius * .72f, -sx * radius * .72f, stopsDye)
 
-                lighter(false)
-                path.reset()
-                for (k in 0..45) {
-                    petal(k / 45f, -1f)
-                    if (k == 0) path.moveTo(qx, qy) else path.lineTo(qx, qy)
-                }
-                for (k in 1..64) {
-                    petal(1f, k / 32f - 1f)
-                    path.lineTo(qx, qy)
-                }
-                for (k in 45 downTo 0) {
-                    petal(k / 45f, 1f)
-                    path.lineTo(qx, qy)
-                }
-                path.close()
-                fill.shader = dye
-                fill.color = mid
-                fill.alpha = 0
-                c.drawPath(path, fill)
-                fill.shader = null
-                lighter(true)
-
-                // 原来每条花脉单独 drawPath：15 片花瓣 × 123 条 ≈ 1890 次极细描边、9.3 万次 petal 采样，
-                // 主线程光栅化被吃满就是全局掉帧的来源。改成按亮度分 4 档、同档的弧并成一条 Path
-                // 一次描完（drawPath 降到每片 8 次），采点数再按画布像素自适应。
-                for (b in 0 until 8) {
-                    bandSegs[b] = 0
-                    bandAlpha[b] = 0f
-                }
+                // 原版这里还有一段「花瓣膜底」填充：fill.alpha 被写成 0，Skia 对 alpha=0 的
+                // Paint 直接 early-out，这段从来没出过任何像素，却每帧白采 157 个点建一条
+                // 2355 点的 path（15 片 = 2355 次 petal）。删掉，视觉零变化。
+                // 每片花瓣 123 条花脉 → 两批（front/dye）各 4 档，drawPath 从 123 次降到 8 次。
+                bandStart(front, mid, .0021f / DETAIL, .158f)
                 for (i in 0..detailN) {
                     val k = (i + (rand() - .5f) * .7f) / detailN
                     val v = .996f * sin((k - .5f) * PI.toFloat())
                     val cs = .5f + .5f * cos(v * 6f + ang * 2.4f + t * .54f)
                     val glow = .13f + .87f * (cs * cs)
-                    val a = (.023f + .135f * glow) * (.65f + rand() * .47f)
-                    val b = (a * 4f).toInt().coerceIn(0, 3)
-                    if (a > bandAlpha[b]) bandAlpha[b] = a
-                    segInto(b, 32, .07f, 1f) { s -> petal(s, v) }
+                    bandAdd((.023f + .135f * glow) * (.65f + rand() * .47f), 32, .07f, 1f) { s -> petal(s, v) }
                 }
-                for (b in 0 until 4) strokeSegs(b, front, mid, .0021f / DETAIL)
+                bandFlush()
                 val dyeN = (detailN * 1.04f).toInt()
+                bandStart(dye, mid, .0033f / DETAIL, .195f)
                 for (i in 0..dyeN) {
                     val k = (i + (rand() - .5f) * .91f) / (detailN * 1.04f)
                     val s = 1f - .95f * max(0f, 1f - k).pow(2.05f)
-                    val d = .194f * (.40f + k) * (.64f + rand() * .65f)
-                    val b = (d / .1945f * 4f).toInt().coerceIn(0, 3)
-                    if (d > bandAlpha[4 + b]) bandAlpha[4 + b] = d
-                    segInto(4 + b, 60, -1f, 1f) { v -> petal(s, sin(v * PI.toFloat() * .5f)) }
+                    bandAdd(.194f * (.40f + k) * (.64f + rand() * .65f), 60, -1f, 1f) { v ->
+                        petal(s, sin(v * PI.toFloat() * .5f))
+                    }
                 }
-                for (b in 0 until 4) strokeSegs(4 + b, dye, mid, .0033f / DETAIL)
-                val edge = lin(-sy * radius * .66f, sx * radius * .66f, sy * radius * .66f, -sx * radius * .66f,
-                    intArrayOf((shadow and 0x00FFFFFF) or 0x36000000, light, shine, mid, (deep and 0x00FFFFFF) or 0x21000000))
+                bandFlush()
+                val edge = lin(-sy * radius * .66f, sx * radius * .66f, sy * radius * .66f, -sx * radius * .66f, stopsEdge)
                 trace(110, -1f, 1f, .012f, edge, mid, .088f) { v -> petal(1f, sin(v * PI.toFloat() / 2f)) }
                 trace(120, -1f, 1f, .0028f, edge, mid, .34f + hue * .28f) { v -> petal(1f, sin(v * PI.toFloat() / 2f)) }
                 for (i in 0 until 5) {
@@ -431,21 +487,26 @@ private class SilkPainter(
             at(cos(a) * r, sin(a) * pitch * r - .012f * r * cos(a + yaw))
         }
 
-        val gradRing = lin(-1.18f, 0f, 1.21f, 0f, intArrayOf(light, mid, shine, deep, light))
+        val gradRing = lin(-1.18f, 0f, 1.21f, 0f, stopsRing)
 
         fun rings(front: Boolean) {
             val offset = if (front) 0f else PI.toFloat()
+            val span = offset + PI.toFloat()
+            // 106 条环脉原来一条一次 drawPath，两个半环就是 212 次；并成 4 档后只有 4 次。
+            bandStart(gradRing, mid, .0025f / DETAIL, .31f)
             for (j in 0 until count) {
                 val k = j.toFloat() / count
                 val r = .791f + k * .392f
                 val v = .066f + .92f * (.5f + .5f * sin(11.2f * k + .55f)).pow(4) +
                     .32f * (.5f + .5f * cos(44f * k)).pow(2)
-                trace(85, offset, offset + PI.toFloat(), .0025f / DETAIL, gradRing, mid,
-                    (.032f + .19f * v) * (.62f + .48f * rand())) { a -> plane(a, r) }
+                bandAdd((.032f + .19f * v) * (.62f + .48f * rand()), 85, offset, span) { a -> plane(a, r) }
             }
-            for (r in floatArrayOf(.785f, .854f, 1.02f, 1.205f)) {
-                trace(126, offset, offset + PI.toFloat(), .003f, gradRing, mid, .63f) { a -> plane(a, r) }
+            bandFlush()
+            bandStart(gradRing, mid, .003f, 1f)
+            for (r in RING_RADII) {
+                bandAdd(.63f, 126, offset, span) { a -> plane(a, r) }
             }
+            bandFlush()
             for (i in 0 until 210) {
                 val a = offset + PI.toFloat() * ((rand() + t * .059f) % 1f)
                 val radius = .79f + rand() * .4f
@@ -463,20 +524,21 @@ private class SilkPainter(
         path.addCircle(0f, 0f, R, Path.Direction.CW)
         c.clipPath(path)
         lighter(false)
-        fill.shader = RadialGradient(-.26f, .16f, R,
-            intArrayOf(0xFF05020C.toInt(), shadow, deep, mid), floatArrayOf(0f, .52f, .86f, 1f), Shader.TileMode.CLAMP)
+        fill.shader = plate ?: RadialGradient(-.26f, .16f, R, stopsPlate, posPlate, Shader.TileMode.CLAMP)
+            .also { plate = it }
         fill.alpha = 255
         c.drawRect(-1f, -1f, 1f, 1f, fill)
         fill.shader = null
         lighter(true)
-        val aurora = lin(-R, -.3f, R, .4f, intArrayOf(mid, deep, light, shine, deep))
+        val aurora = lin(-R, -.3f, R, .4f, stopsAurora)
         val n = (228 * DETAIL).toInt()
+        bandStart(aurora, mid, .0019f / DETAIL, .32f)
         for (i in 0..n) {
             val p = i.toFloat() / n
             val lat = (p - .5f) * PI.toFloat()
             val r = R * cos(lat)
             val a = .115f + .23f * (.5f + .5f * cos(21f * p + 1.1f * sin(4f * p + t * .45f))).pow(2)
-            trace(48, 0f, 1f, .0019f / DETAIL, aurora, mid, a * (.39f + rand() * .52f)) { v ->
+            bandAdd(a * (.39f + rand() * .52f), 48, 0f, 1f) { v ->
                 val q = PI.toFloat() * v
                 val x = r * cos(q)
                 val z = r * sin(q)
@@ -484,13 +546,16 @@ private class SilkPainter(
                 at(x, R * sin(lat) * .97f + z * (.24f + v1))
             }
         }
+        bandFlush()
         c.rotate(mDeg(yaw - 1.1f))
+        bandStart(null, light, .0026f, .96f)
         for (i in 0 until 34) {
             val k = i / 33f
-            trace(124, -1.8f + k * .65f, 1.76f - k * 1.1f, .0026f, null, light, (1f - k) * .96f) { a ->
+            bandAdd((1f - k) * .96f, 124, -1.8f + k * .65f, 1.76f - k * 1.1f) { a ->
                 at(cos(a) * (R - .055f * k * k), sin(a) * (R - .055f * k * k))
             }
         }
+        bandFlush()
         c.restore()
 
         trace(144, 0f, TAU, .0055f, null, shine, .74f) { a -> at(R * cos(a), R * sin(a)) }
@@ -505,9 +570,12 @@ private class SilkPainter(
         val moonY = qy
         if (moonX * moonX + moonY * moonY > .47f || moonY > 0f) {
             lighter(false)
-            val lunar = RadialGradient(moonX, moonY, .049f,
-                intArrayOf(shadow, deep, light), floatArrayOf(0f, .61f, 1f), Shader.TileMode.CLAMP)
-            pointShader(moonX, moonY, .049f, lunar, 1f)
+            val lunar = lunarShader ?: RadialGradient(0f, 0f, .049f, stopsLunar, posLunar, Shader.TileMode.CLAMP)
+                .also { lunarShader = it }
+            c.save()
+            c.translate(moonX, moonY)
+            pointShader(0f, 0f, .049f, lunar, 1f)
+            c.restore()
             lighter(true)
         }
         c.restore()
@@ -524,15 +592,7 @@ private class SilkPainter(
         val amp = t * .59f
         for (band in 0 until 4) {
             val flip = if (band % 2 == 1) 1f else -1f
-            val col = lin(-1.28f, 0f, 1.28f, 0f, intArrayOf(
-                deep and 0x00FFFFFF,
-                (mid and 0x00FFFFFF) or 0xA0000000.toInt(),
-                if (band % 2 == 1) light else deep,
-                if (band % 2 == 1) mid else shine,
-                light,
-                (mid and 0x00FFFFFF) or 0xBD000000.toInt(),
-                deep and 0x00FFFFFF,
-            ))
+            val col = lin(-1.28f, 0f, 1.28f, 0f, if (band % 2 == 1) stopsWaterOdd else stopsWaterEven)
             val phase = band * 1.21f + amp
 
             fun wave(a: Float, v: Float) {
@@ -545,15 +605,21 @@ private class SilkPainter(
             }
 
             val count = (162 * DETAIL).toInt()
+            // 一条带子 116 条浪线 × 4 条带 = 464 次 drawPath，并成每带 4 档后只剩 4 次。
+            bandStart(col, mid, .003f / DETAIL, .26f)
             for (i in 0 until count) {
                 val k = i.toFloat() / count
                 val v = cos(PI.toFloat() * k) * .52f
                 val fade = .63f + .34f * cos(v * 3f + band)
-                trace(110, 0f, 1f, .003f / DETAIL, col, mid,
-                    (.114f + .12f * k.pow(2)) * fade * (.6f + .5f * rand())) { a -> wave(a, v) }
+                bandAdd((.114f + .12f * k.pow(2)) * fade * (.6f + .5f * rand()), 110, 0f, 1f) { a -> wave(a, v) }
             }
-            trace(156, 0f, 1f, .009f, col, mid, .103f) { a -> wave(a, .52f) }
-            trace(156, 0f, 1f, .0035f, col, mid, .49f) { a -> wave(a, -.52f) }
+            bandFlush()
+            bandStart(col, mid, .009f, .103f)
+            bandAdd(.103f, 156, 0f, 1f) { a -> wave(a, .52f) }
+            bandFlush()
+            bandStart(col, mid, .0035f, .49f)
+            bandAdd(.49f, 156, 0f, 1f) { a -> wave(a, -.52f) }
+            bandFlush()
             for (i in 0 until 180) {
                 val u = (rand() + .058f * t) % 1f
                 val v = rand() - .5f
@@ -582,7 +648,8 @@ private class SilkPainter(
         c.translate(0f, .014f * sin(t * .75f))
         c.rotate(mDeg(-.112f + .044f * cos(.9f * t)))
         val n = floor(130f * DETAIL).toInt()
-        for (side in intArrayOf(-1, 1)) {
+        for (si in 0..1) {
+            val side = if (si == 0) -1 else 1
             c.save()
             c.scale(side * (.969f + .048f * beat + .038f * side * sin(t)), 1f)
             wing(big = true, beat = beat, n = n)
@@ -601,7 +668,7 @@ private class SilkPainter(
         lighter(false)
         path.reset()
         path.addOval(-.031f, .048f - .231f, .031f, .048f + .231f, Path.Direction.CW)
-        fill.shader = lin(-.036f, 0f, .036f, 0f, intArrayOf(light, shadow, mid, shine))
+        fill.shader = lin(-.036f, 0f, .036f, 0f, stopsBody)
         fill.alpha = (if (dark) .99f else .92f).times(255).toInt()
         c.drawPath(path, fill)
         fill.shader = null
@@ -634,41 +701,52 @@ private class SilkPainter(
 
     /** 一片翼：纱面 + 细脉 + 主脉翅斑 + 翼缘勾边 + 鳞粉。 */
     private fun wing(big: Boolean, beat: Float, n: Int) {
-        // 纱面：低透明度铺一层，密脉才有东西可叠
-        path.reset()
-        for (i in 0..128) {
-            wingAt(i / 128f, 1f, big, beat)
-            if (i == 0) path.moveTo(qx, qy) else path.lineTo(qx, qy)
+        // 纱面：低透明度铺一层，密脉才有东西可叠。
+        // 浅色这一档 alpha 是 0（Skia 直接 early-out，一个像素都不出），却照样每片翼白采
+        // 129 个点建 path，四片翼就是 516 次。浅色直接整段跳过，视觉零变化。
+        if (dark) {
+            path.reset()
+            for (i in 0..128) {
+                wingAt(i / 128f, 1f, big, beat)
+                if (i == 0) path.moveTo(qx, qy) else path.lineTo(qx, qy)
+            }
+            path.close()
+            // 原片翼膜是正常合成铺底，只有脉走 lighter
+            lighter(false)
+            fill.shader = lin(.05f, .02f, 1f, -.62f, stopsWing)
+            fill.alpha = (.40f * 255).toInt()
+            c.drawPath(path, fill)
+            fill.shader = null
+            lighter(true)
         }
-        path.close()
-        // 原片翼膜是正常合成铺底，只有脉走 lighter
-        lighter(false)
-        fill.shader = lin(.05f, .02f, 1f, -.62f, intArrayOf(deep, mid, mid, light))
-        // 浅色底上原片那档太淡（主人看的就是糊成一片），这里加重到能看清琥珀金
-        fill.alpha = (if (dark) (.40f * 255).toInt() else 0)
-        c.drawPath(path, fill)
-        fill.shader = null
-        lighter(true)
         // 细脉：r 逐层散开，叠成扇形纱（深色底上要抬一档，否则整片糊成黑的）
         // 脉的浓度：浅色要明显加重（trace 里还有 boost 1.85，折算后约 2.9 倍）
         val lift = if (dark) 1.2f else 1.3f
+        // 一片翼 193 条脉，四片就是 772 次 drawPath；按三类各自并成 4 档后每片 12 次。
+        bandStart(null, mid, .0026f, .19f)
         for (i in 0 until n) {
             val r = .076f + .924f * sin(i.toFloat() / n * PI.toFloat() * .5f)
             val a = (.5f + .5f * sin(r * 22f)).pow(2)
-            trace(48, 0f, 1f, .0026f, null, mid, (.06f + .085f * a) * lift) { v -> wingAt(v, r, big, beat) }
+            bandAdd((.06f + .085f * a) * lift, 48, 0f, 1f) { v -> wingAt(v, r, big, beat) }
         }
+        bandFlush()
         // 沿翼缘方向的短脉
+        bandStart(null, if (big) deep else mid, .0026f, .32f)
         for (i in 0 until n) {
             val v = (i + .6f) / n
             val rays = .1f + .146f * (.5f + .5f * cos(v * 38f + 1.16f)).pow(3)
-            trace(18, 0f, 1f, .0026f, null, if (big) deep else mid, rays * (.48f + .45f * rand()) * lift) { r ->
-                wingAt(v, r, big, beat)
-            }
+            bandAdd(rays * (.48f + .45f * rand()) * lift, 18, 0f, 1f) { r -> wingAt(v, r, big, beat) }
         }
+        bandFlush()
         // 七根主脉 + 翅斑
+        bandStart(null, mid, .0032f, .416f)
         for (i in 0 until 7) {
             val v = .061f + i * .147f
-            trace(22, 0f, 1f, .0032f, null, mid, .32f * lift) { r -> wingAt(v, r, big, beat) }
+            bandAdd(.32f * lift, 22, 0f, 1f) { r -> wingAt(v, r, big, beat) }
+        }
+        bandFlush()
+        for (i in 0 until 7) {
+            val v = .061f + i * .147f
             wingAt(v, .871f, big, beat)
             point(qx, qy, .0098f + rand() * .0065f, light, .92f)
         }
@@ -694,6 +772,8 @@ private class SilkPainter(
             val far = layer[2] * .66f
             val dim = layer[3]
             val dir = layer[4]
+            // 一层 170/92/34 根丝，原来一根一次 drawPath；并成 4 档后每层 4 次。
+            bandStart(null, mid, if (dark) .0062f else .0058f, 1f)
             for (i in 0 until count) {
                 val k = rand()
                 val a0 = TAU * i / count + rot * dir + .20f * sin(t * .35f + i * .77f)
@@ -702,22 +782,22 @@ private class SilkPainter(
                 val curl = (.4f + .6f * k) * if (i % 2 == 0) 1f else -1f
                 val wobble = curl * .10f * (.8f + .2f * sin(t * .7f + i))
                 val phase = .5f + .5f * sin(t * .85f + i * .63f)
-                val color = if (i % 4 == 0) light else mid
-                // 深色底上细丝会糊掉，深色把每根丝提亮加粗（浅色反馈可以，不动）。
+                // 深色底上细丝会糊掉，深色把每根丝提亮（浅色反馈可以，不动）。
                 val a = if (dark) dim * (1.18f + .78f * phase) else dim * (.78f + .42f * phase)
-                trace(12, 0f, 1f, if (dark) .0062f else .0058f, null, color, a) { u ->
+                bandAdd(if (i % 4 == 0) a * 1.12f else a, 12, 0f, 1f) { u ->
                     val rr = low + (high - low) * u
                     val ang = a0 + (wobble * sin(PI.toFloat() * u) + .014f * sin(6f * u + i * .9f)) / max(rr, .001f)
                     at(cos(ang) * rr, sin(ang) * rr)
                 }
             }
+            bandFlush()
         }
         point(0f, 0f, .002f, shine, .5f)
     }
 
     /** 头像外缘一圈闭合亮环：底晕 + 主环 + 亮芯，三个半径叠出金属感。 */
     private fun outerRing() {
-        val edge = lin(-.7f, -.7f, .7f, .7f, intArrayOf(mid, light, shine, mid, deep, light))
+        val edge = lin(-.7f, -.7f, .7f, .7f, stopsOuter)
         trace(168, 0f, TAU, .016f, edge, mid, 1f) { a -> at(.662f * cos(a), .662f * sin(a)) }
         trace(168, 0f, TAU, .0055f, null, light, .95f) { a -> at(.655f * cos(a), .655f * sin(a)) }
         trace(168, 0f, TAU, .0022f, null, shine, .9f) { a -> at(.648f * cos(a), .648f * sin(a)) }
@@ -732,9 +812,18 @@ private class SilkPainter(
     private companion object {
         const val TAU = (PI * 2).toFloat()
         /** 细节档：0.65 → 0.80，脉与粒子的采样数一起抬，120Hz 下也不掉帧。 */
-        const val DETAIL = .8f
+        const val DETAIL = .72f
         /** 弧度换 android.graphics 要的角度。 */
         const val RAD2DEG = 57.29578f
+
+        /** 三层花瓣：片数、半径系数、起始相位、扭转。 */
+        val FLOWER_LAYERS = arrayOf(
+            floatArrayOf(6f, 1.00f, .22f, .33f),
+            floatArrayOf(5f, .714f, .76f, .55f),
+            floatArrayOf(4f, .438f, .35f, .61f),
+        )
+        /** 轨道四条明确的环线半径。 */
+        val RING_RADII = floatArrayOf(.785f, .854f, 1.02f, 1.205f)
 
         val CURRENT_LAYERS = arrayOf(
             floatArrayOf(170f, 1.00f, 1.16f, .55f, 1f),

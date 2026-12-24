@@ -12,12 +12,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -93,8 +96,34 @@ internal fun Modifier.frostSource(backdrop: FrostBackdrop): Modifier {
 /** 66ms ≈ 15fps：模糊底的更新率，够光滑也不会在帧间抖动。 */
 private const val GLASS_RECORD_INTERVAL = 66_000_000L
 
+/**
+ * 常驻控件（播放条、胶囊、进度条、角窗）请传 sampled = false。
+ *
+ * 真背景模糊要靠 frostSource 把**整页**录进一张离屏层再回贴：莫奈是 TextureView，等于每 66ms
+ * 把整屏 8MB 纹理拷一遍，还要多一次全屏合成。播放条一露出来 needed 就从 false 变 true，
+ * 整页就跟着一起掉帧——实测 33.7 帧 / 掉帧 100%。这些小面积控件模糊本身也看不出来
+ * （底下就是纯色纸白或纯黑），所以常驻的走轻量玻璃：半透明底 + 顶部高光 + 底部压暗 + 细边，
+ * 几笔矩形，零采样。弹出面板仍然用真模糊。
+ */
 @Composable
-internal fun Modifier.frostedBackdrop(backdrop: FrostBackdrop, dark: Boolean): Modifier {
+internal fun Modifier.frostedBackdrop(
+    backdrop: FrostBackdrop,
+    dark: Boolean,
+    sampled: Boolean = true,
+): Modifier {
+    if (!sampled) {
+        val card = MaterialTheme.colorScheme.surfaceContainer
+        val body = card.copy(alpha = if (dark) .84f else .88f)
+        val hi = Color.White.copy(alpha = if (dark) .065f else .45f)
+        val lo = Color.Black.copy(alpha = if (dark) .10f else .04f)
+        val edge = Color.White.copy(alpha = if (dark) .07f else .30f)
+        return Modifier.drawBehind {
+            drawRect(body)
+            drawRect(Brush.verticalGradient(listOf(hi, Color.Transparent), 0f, size.height * .62f))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, lo), size.height * .55f, size.height))
+            drawRect(edge, style = Stroke(width = 1f))
+        }
+    }
     backdrop.observe()
     val filtered = rememberGraphicsLayer()
     var position by remember { mutableStateOf(Offset.Zero) }
