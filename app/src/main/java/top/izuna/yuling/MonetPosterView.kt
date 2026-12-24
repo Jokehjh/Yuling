@@ -50,7 +50,6 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     /** 底部往上飘的浮尘：莫奈歌词页的选择项，颜色跟光丝浮光走。 */
     private val dust = LyricDustLayer(context)
     private var particleDrift = false
-    private var dustPalette = -1
     private var tickerShown = false
     private var bounds: List<Float>? = null
     private var owner: ArtworkOwner? = null
@@ -304,11 +303,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
 
     /** 浮尘只在莫奈歌词页、开关打开、页面可见时出来；暂停就停在半空不往回跳。 */
     private fun placeDust() {
-        val palette = FoliaApp.from(context).displaySettings.silkPalette
-        if (palette != dustPalette) {
-            dustPalette = palette
-            dust.applyPalette(palette, dark)
-        }
+        dust.applyPalette(FoliaApp.from(context).displaySettings.silkPalette, dark)
         val on = style == "monet" && particleDrift && active
         if (dust.visibility != if (on) View.VISIBLE else View.GONE) {
             dust.visibility = if (on) View.VISIBLE else View.GONE
