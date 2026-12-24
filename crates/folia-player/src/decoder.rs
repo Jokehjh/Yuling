@@ -271,6 +271,17 @@ impl Decoder {
         self.preparing.store(false, Ordering::Release);
         tracing::error!(error = err as &dyn std::error::Error, "playback failed");
         self.source = None;
+        // 文件尾部的坏包（尾部 tag、截断块、头部声明的总帧数比实际多）会让解码器在最后几秒
+        // 报错。那不该算「这首放不了」：位置已经贴到结尾，直接按播完处理，让上层正常推下一首。
+        // 否则只会从同一位置重试一次、再失败、然后整首停死——现象就是卡在最后几秒不动。
+        let position = self.shared.position(self.rate);
+        let duration = self.shared.duration.load();
+        if duration > 0.0 && position + 5.0 >= duration {
+            tracing::warn!(position, duration, "decode failed at the tail; counting the track as finished");
+            self.shared.decoder_done.store(true, Ordering::Release);
+            self.shared.set_state(PlayerState::Ended);
+            return;
+        }
         self.shared.set_state(PlayerState::Failed);
     }
 

@@ -97,7 +97,8 @@ internal fun Modifier.frostSource(backdrop: FrostBackdrop): Modifier {
 private const val GLASS_RECORD_INTERVAL = 66_000_000L
 
 /**
- * 常驻控件（播放条、胶囊、进度条、角窗）请传 sampled = false。
+ * sampled = false 的轻量路径**不要用在铺满内容的容器上**：它画的是 .88/.84 不透明纯色底，
+ * 会把底下的封面整张盖掉（首页卡片变成一片白雾就是这么来的）。真玻璃有模糊托底才透得出来。
  *
  * 真背景模糊要靠 frostSource 把**整页**录进一张离屏层再回贴：莫奈是 TextureView，等于每 66ms
  * 把整屏 8MB 纹理拷一遍，还要多一次全屏合成。播放条一露出来 needed 就从 false 变 true，
@@ -113,10 +114,12 @@ internal fun Modifier.frostedBackdrop(
 ): Modifier {
     if (!sampled) {
         val card = MaterialTheme.colorScheme.surfaceContainer
-        val body = card.copy(alpha = if (dark) .84f else .88f)
-        val hi = Color.White.copy(alpha = if (dark) .065f else .45f)
-        val lo = Color.Black.copy(alpha = if (dark) .10f else .04f)
-        val edge = Color.White.copy(alpha = if (dark) .07f else .30f)
+        // 底色必须真的透：原来填 .84/.88 等于给控件盖一块不透明的白，首页每张专辑卡都被
+        // 洗成白雾、封面整张看不见。降到 .46/.34 之后封面能透出三分之二，玻璃感还在。
+        val body = card.copy(alpha = if (dark) .46f else .34f)
+        val hi = Color.White.copy(alpha = if (dark) .075f else .20f)
+        val lo = Color.Black.copy(alpha = if (dark) .12f else .05f)
+        val edge = Color.White.copy(alpha = if (dark) .09f else .22f)
         return Modifier.drawBehind {
             drawRect(body)
             drawRect(Brush.verticalGradient(listOf(hi, Color.Transparent), 0f, size.height * .62f))
