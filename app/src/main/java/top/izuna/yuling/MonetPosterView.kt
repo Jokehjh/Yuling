@@ -45,19 +45,33 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     }
     private var snapshotBitmap: Bitmap? = null
     private var ticker: NowPlayingLyricsTickerView? = null
-    /** 点某句歌词后浮出来的「单句定位条」：整首进度 + 该句时间 + 播放钮。 */
+    /** 滑动歌词时浮出来的「单句定位条」：整首进度 + 这句时间 + 播放钮。 */
     private var seekPill: LyricSeekPill? = null
     private var pillSource = -1
-    private var pillSeekMs = 0L
-    private var pillFollowing = false
-    private val pillTimeout = Runnable { hideSeekPill() }
-    private val pillFollow = object : Runnable {
+    private var pillTextRight = 0f
+    private var pillProbing = false
+    /** 松手后还留一会儿，够点那颗播放钮。 */
+    private var pillHoldUntil = 0L
+    private val pillProbe = object : Runnable {
         override fun run() {
-            val view = ticker ?: return
-            val pill = seekPill ?: return
-            if (!pillFollowing || pill.visibility != View.VISIBLE) return
-            placePill(pill, view)
-            pill.postOnAnimation(this)
+            val view = ticker
+            if (view == null || !isAttachedToWindow) {
+                pillProbing = false
+                return
+            }
+            val visible = view.visibility == View.VISIBLE && view.width > 0
+            if (visible && view.isManualBrowsing) {
+                val anchor = view.browseAnchorSourceIndex
+                val ms = if (anchor >= 0) view.getSeekTimeForSource(anchor) else -1L
+                if (anchor >= 0 && ms >= 0L) {
+                    if (anchor != pillSource) showSeekPill(anchor, ms) else refreshPill()
+                    pillHoldUntil = android.os.SystemClock.uptimeMillis() + 2600L
+                }
+            } else if (seekPill?.visibility == View.VISIBLE &&
+                android.os.SystemClock.uptimeMillis() > pillHoldUntil) {
+                hideSeekPill()
+            }
+            postDelayed(this, if (visible) 16L else 160L)
         }
     }
     /** 彩虹歌词：只有莫奈并且用户开了开关才逐字换色。 */
@@ -129,6 +143,10 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (!pillProbing && ticker != null) {
+            pillProbing = true
+            postDelayed(pillProbe, 200L)
+        }
         if (railInitialized && rowsReady && !railAnimating) {
             railAnimating=true; railFrameTime=0L
             railClock.postFrameCallback(railFrame)
@@ -184,9 +202,10 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
                 hideSeekPill()
                 poster.onBackgroundTap()
             }
-            // 点句只选中并浮出定位条，是否真的跳由那颗播放钮决定。
-            it.setOnLyricLinePickedListener { sourceIndex, seekMs, topPx, bottomPx ->
-                showSeekPill(sourceIndex, seekMs, topPx, bottomPx)
+            // 定位条只跟手动滑动走，点歌词不再触发任何跳转。
+            if (!pillProbing) {
+                pillProbing = true
+                postDelayed(pillProbe, 200L)
             }
             addView(it, LayoutParams(0, 0))
         }
@@ -219,7 +238,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
         view.setMonetLines(lines)
     }
 
-    private fun showSeekPill(sourceIndex: Int, seekMs: Long, topPx: Float, bottomPx: Float) {
+    private fun showSeekPill(sourceIndex: Int, seekMs: Long) {
         val view = ticker ?: return
         val density = resources.displayMetrics.density
         val pill = seekPill ?: run {
@@ -236,11 +255,11 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             created
         }
         pillSource = sourceIndex
-        pillSeekMs = seekMs
+        pillTextRight = view.getRowTextRightForSource(sourceIndex)
         pill.applyTheme(dark)
         pill.configure(seekMs, view.lyricTailTimeMs)
-        val w = (184 * density).roundToInt()
-        val h = (40 * density).roundToInt()
+        val w = (136 * density).roundToInt()
+        val h = (34 * density).roundToInt()
         val lp = pill.layoutParams as LayoutParams
         if (lp.width != w || lp.height != h) {
             lp.width = w
@@ -249,44 +268,42 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             lp.topMargin = 0
             pill.layoutParams = lp
         }
+        val wasVisible = pill.visibility == View.VISIBLE
         pill.visibility = View.VISIBLE
-        placePill(pill, view, topPx, bottomPx)
-        pill.reveal()
-        pill.removeCallbacks(pillTimeout)
-        pill.postDelayed(pillTimeout, 6000L)
-        if (!pillFollowing) {
-            pillFollowing = true
-            pill.postOnAnimation(pillFollow)
-        }
+        placePill(pill, view)
+        if (!wasVisible) pill.reveal()
     }
 
-    private fun placePill(pill: LyricSeekPill, view: NowPlayingLyricsTickerView, topPx: Float = -1f, bottomPx: Float = -1f) {
+    private fun refreshPill() {
+        val view = ticker ?: return
+        val pill = seekPill ?: return
+        if (pill.visibility != View.VISIBLE) return
+        placePill(pill, view)
+    }
+
+    /** 贴在这句歌词文字的右端，跟它一起上下走。 */
+    private fun placePill(pill: LyricSeekPill, view: NowPlayingLyricsTickerView) {
         val density = resources.displayMetrics.density
-        var top = topPx
-        var bottom = bottomPx
-        if (top < 0f) {
-            val out = FloatArray(2)
-            if (!view.getRowBoundsForSource(pillSource, out)) { hideSeekPill(); return }
-            top = out[0]; bottom = out[1]
+        val out = FloatArray(2)
+        if (pillSource < 0 || !view.getRowBoundsForSource(pillSource, out)) {
+            hideSeekPill()
+            return
         }
         val h = pill.height.toFloat()
         val w = pill.width.toFloat()
-        val centerY = view.top + view.translationY + (top + bottom) * .5f
-        val right = (view.left + view.width).toFloat() - 10f * density
-        val left = (right - w).coerceAtLeast(8f * density)
+        val after = view.left + pillTextRight + 12f * density
+        val limit = view.left + view.width - w - 6f * density
+        val left = after.coerceAtMost(limit).coerceAtLeast(6f * density)
+        val centerY = view.top + view.translationY + (out[0] + out[1]) * .5f
         pill.translationX = left
         pill.translationY = (centerY - h * .5f).coerceAtLeast(4f * density)
     }
 
     private fun hideSeekPill() {
-        pillFollowing = false
         pillSource = -1
         seekPill?.let {
-            it.removeCallbacks(pillFollow)
-            it.removeCallbacks(pillTimeout)
-            if (it.visibility != View.GONE) {
-                it.visibility = View.GONE
-            }
+            if (it.visibility != View.GONE) it.animate().cancel()
+            if (it.visibility != View.GONE) it.visibility = View.GONE
         }
     }
 
@@ -526,6 +543,7 @@ internal class LyricSeekPill(context: Context) : View(context) {
     private var tailMs = 1L
     private var pressed = false
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.RIGHT
         textSize = 13f * resources.displayMetrics.density
@@ -533,9 +551,9 @@ internal class LyricSeekPill(context: Context) : View(context) {
     }
     private val glyph = Path()
 
-    private val pad get() = 14f * density
-    private val dotRadius get() = 15f * density
-    private val dotCx get() = width - 5f * density - dotRadius
+    private val pad get() = 1f * density
+    private val dotRadius get() = 11.5f * density
+    private val dotCx get() = width - 14f * density
 
     init {
         isClickable = true
@@ -543,6 +561,7 @@ internal class LyricSeekPill(context: Context) : View(context) {
     }
 
     fun applyTheme(dark: Boolean) {
+        // 深色模式就是纯白，浅色模式跟着字色走，都不加底框，要能融进背景。
         ink = if (dark) 0xFFFFFFFF.toInt() else 0xFF1C1917.toInt()
         invalidate()
     }
@@ -565,58 +584,52 @@ internal class LyricSeekPill(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
         val h = height.toFloat()
         val cy = h * .5f
-        fill.shader = null
-        fill.style = Paint.Style.FILL
-        fill.alpha = 1
-        // 一点玻璃底，贴在歌词上也读得清
-        fill.color = ink
-        fill.alpha = if (pressed) 30 else 16
-        canvas.drawRoundRect(0f, 0f, w, h, h * .5f, h * .5f, fill)
-
         val label = timeLabel()
         val labelWidth = textPaint.measureText(label)
-        val lineRight = (dotCx - dotRadius - 10f * density - labelWidth - 8f * density).coerceAtLeast(pad + 24f * density)
         val lineLeft = pad
+        val lineRight = (dotCx - dotRadius - 10f * density - labelWidth - 8f * density)
+            .coerceAtLeast(lineLeft + 20f * density)
 
-        // 底线
+        fill.shader = null
+        fill.style = Paint.Style.FILL
+        // 整首的长度：一条素线
         fill.color = ink
-        fill.alpha = 44
-        canvas.drawRoundRect(lineLeft, cy - 1f * density, lineRight, cy + 1f * density, 1f * density, 1f * density, fill)
-        // 这句在整首里的位置
+        fill.alpha = 60
+        canvas.drawRoundRect(lineLeft, cy - .7f * density, lineRight, cy + .7f * density,
+            .7f * density, .7f * density, fill)
+        // 这句走到哪：同一条线点亮，不加圆点
         val fraction = (seekMs.toFloat() / tailMs.toFloat()).coerceIn(0f, 1f)
         val dotX = lineLeft + (lineRight - lineLeft) * fraction
-        fill.color = ink
-        fill.alpha = 220
-        canvas.drawRoundRect(lineLeft, cy - 1f * density, dotX.coerceAtLeast(lineLeft + 1f * density), cy + 1f * density, 1f * density, 1f * density, fill)
-        canvas.drawCircle(dotX, cy, 2.6f * density, fill)
+        fill.alpha = 235
+        canvas.drawRoundRect(lineLeft, cy - .7f * density, dotX.coerceAtLeast(lineLeft + .5f * density),
+            cy + .7f * density, .7f * density, .7f * density, fill)
 
-        // 时间
         textPaint.color = ink
-        textPaint.alpha = 190
-        canvas.drawText(label, dotCx - dotRadius - 7f * density, cy + 4.6f * density, textPaint)
+        textPaint.alpha = 205
+        canvas.drawText(label, dotCx - dotRadius - 8f * density, cy + 4.6f * density, textPaint)
 
-        // 播放钮
-        fill.color = ink
-        fill.alpha = if (pressed) 40 else 22
-        canvas.drawCircle(dotCx, cy, dotRadius, fill)
+        // 播放钮：一圈细线，不填底
+        stroke.color = ink
+        stroke.alpha = 150
+        stroke.strokeWidth = 1.3f * density
+        canvas.drawCircle(dotCx, cy, dotRadius, stroke)
         glyph.reset()
-        val t = 4.6f * density
-        glyph.moveTo(dotCx - t * .72f, cy - t)
-        glyph.lineTo(dotCx + t * .92f, cy)
-        glyph.lineTo(dotCx - t * .72f, cy + t)
+        val t = 4.4f * density
+        glyph.moveTo(dotCx - t * .68f, cy - t)
+        glyph.lineTo(dotCx + t * .86f, cy)
+        glyph.lineTo(dotCx - t * .68f, cy + t)
         glyph.close()
         fill.color = ink
-        fill.alpha = 235
+        fill.alpha = 240
         canvas.drawPath(glyph, fill)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val cx = dotCx
         val cy = height * .5f
-        val reach = 23f * density
+        val reach = dotRadius + 8f * density
         val inside = kotlin.math.hypot(event.x - cx, event.y - cy) <= reach
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
