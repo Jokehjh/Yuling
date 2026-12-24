@@ -74,7 +74,7 @@ internal fun Modifier.frostSource(backdrop: FrostBackdrop): Modifier {
         .drawWithContent {
             if (backdrop.needed && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                 // 玻璃后面那层本来就是模糊的，逐帧重录只有一个结果：背景在两次采样之间反复
-                // 横跳（看着就是抽搐、反复闪），还白烧一遍全屏离屏渲染。这里限到 ~15fps。
+                // 横跳（看着就是抽搐、反复闪），还白烧一遍全屏离屏渲染。这里限到 ~10fps。
                 val now = System.nanoTime()
                 if (!backdrop.recorded || now - backdrop.lastRecordNanos >= GLASS_RECORD_INTERVAL) {
                     backdrop.lastRecordNanos = now
@@ -82,16 +82,18 @@ internal fun Modifier.frostSource(backdrop: FrostBackdrop): Modifier {
                     backdrop.recorded = true
                     backdrop.sourceFramePresented()
                 }
-                drawLayer(backdrop.source)
             } else {
                 backdrop.recorded = false
-                drawContent()
             }
+            // 只把这一遍录制当作玻璃的采样源，绝不拿它替换本页绘制。
+            // 之前这里用 drawLayer(source) 回贴快照，等于把整页（含歌词、粒子、光丝）
+            // 钉在 15fps 的旧帧上：播放条一展开、按钮一起，粒子就“卡死”。实时绘制才不抽帧。
+            drawContent()
         }
 }
 
-/** 66ms ≈ 15fps：模糊底的更新率，够光滑也不会在帧间抖动。 */
-private const val GLASS_RECORD_INTERVAL = 66_000_000L
+/** 100ms ≈ 10fps：模糊底的更新率。像素层不再回贴整页后，这里的成本只剩玻璃自己的采样。 */
+private const val GLASS_RECORD_INTERVAL = 100_000_000L
 
 @Composable
 internal fun Modifier.frostedBackdrop(backdrop: FrostBackdrop, dark: Boolean): Modifier {
