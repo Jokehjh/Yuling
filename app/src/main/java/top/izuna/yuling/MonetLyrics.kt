@@ -233,18 +233,8 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                     }
                 })
             }
-            // 莫奈的控制藏起来以后（竖屏/横屏都一样），点屏幕任意空白就把它唤回来：
-            // 这一层只在已隐藏时才铺，平时不会挡歌词滚动和点句跳转。
-            if (controlsVisible && !isNebbia && !candyStage && chromeHidden) {
-                Box(Modifier.fillMaxSize().pointerInput(navigation) {
-                    detectTapGestures {
-                        navigation?.let { nav ->
-                            nav.nebbiaChromeHidden = false
-                            nav.bumpNebbiaInteraction()
-                        }
-                    }
-                })
-            }
+            // 莫奈不铺全屏点击层：横屏收起后那颗圆形头像是常驻的，铺一层会把它盖住点不开。
+            // 空白处唤回控制交给 ticker 的空白点击（onBackgroundTap），它只在歌词区内生效。
             // 糖果派对冷启时页面还在引导：这时候整屏大字「加载中…」看着像卡死，直接留底色。
             val candyBooting = candyStage && source != null && status == 0
             if ((source == null || status != 1) && !candyBooting) {

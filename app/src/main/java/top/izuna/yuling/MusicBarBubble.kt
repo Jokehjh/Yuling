@@ -40,9 +40,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -229,11 +231,13 @@ internal fun MusicBarBubble(
     LaunchedEffect(interaction, seekHeld, pressed) {
         if (interaction > 0 || seekHeld || pressed) navigation?.bumpNebbiaInteraction()
     }
-    val hideForLyricsMenu = viewport.landscape &&
-        (lyricsStyle == "nebbia" || lyricsStyle == "candy" || lyricsStyle == "hanabi") && navigation?.lyricsMenuOpen == true
-    val hideForImmersive = !fused && navigation?.nebbiaChromeHidden == true &&
-        navigation.lyricsRequested && !seekHeld && !queueOpen && !pressed
-    val hideBar = hideForLyricsMenu || hideForImmersive
+    val hideForLyricsMenu = viewport.landscape && navigation?.lyricsMenuOpen == true
+    val hideBar = hideForLyricsMenu
+    // 横屏莫奈的「自动隐藏/点空白隐藏」只收播放卡，角落那颗圆形头像常驻：
+    // 到点就把展开态收回去，不要把整条（连同头像）一起抹掉。
+    LaunchedEffect(navigation?.nebbiaChromeHidden, expanded) {
+        if (expanded && navigation?.nebbiaChromeHidden == true && !hideForLyricsMenu) onExpanded(false)
+    }
     val menuVisibility by animateFloatAsState(
         targetValue = if (hideBar) 0f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
@@ -285,13 +289,14 @@ internal fun MusicBarBubble(
             label = "展开播放条", title = null, artworkPlaceholder = { RecordSleeve() },
             onPressed = { pressed = it },
             onGeometryChanged = { Snapshot.withoutReadObservation { geometry++ } },
-            onClick = { interaction++; onExpanded(true) },
+            onClick = { interaction++; navigation?.nebbiaChromeHidden = false; onExpanded(true) },
         ) {
             // Keep the outgoing body alive until the same outline has finished docking.
             val recover = if (opened) Modifier else Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     // Reverse on contact even over a transport button that is folding away.
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
+                    navigation?.nebbiaChromeHidden = false
                     onExpanded(true)
                 }
             }
@@ -425,6 +430,21 @@ private fun BubblePlayerPanel(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (credits.isNotEmpty()) Text(credits, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // 横屏歌词页把歌词设置入口放在这里（标题行右侧、队列钮左边），
+            // 墙外那颗钮不再往播放条里挪——它在播放条下面会被整块挡住。
+            if (LocalLyricsViewport.current.landscape && enabled) {
+                Box(
+                    Modifier.size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.onSurface.copy(alpha = 0.06f))
+                        .springPress().clickable(enabled = enabled && fusion.value < .5f, role = Role.Button,
+                            onClickLabel = "歌词设置", onClick = { navigation?.lyricsMenuRequested = true }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(painterResource(R.drawable.lyrics_settings), null, Modifier.size(18.dp),
+                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant))
+                }
             }
             Box(
                 Modifier.size(36.dp)
