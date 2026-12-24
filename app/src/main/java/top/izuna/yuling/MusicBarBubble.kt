@@ -108,8 +108,9 @@ internal fun MusicBarBubble(
     val viewport = LocalLyricsViewport.current
     val navigation = LocalCornerNavigation.current
     val lyricsStyle = LyricsStyleStore.ensureLoaded(LocalContext.current)
-    val fused = viewport.landscape && navigation?.lyricsRequested == true &&
-        lyricsStyle != "nebbia" && lyricsStyle != "candy" && lyricsStyle != "hanabi"
+    // 横屏歌词页不再把播放条变成右侧玻璃卡：那块地方已经还给歌词，播放条照常收起成
+    // 角落头像（点一下才展开成播放卡）。融合通道保留但不再启用。
+    val fused = false
     val flight = remember { DockFlight(dockLeft) }
     val motion = remember { CornerMotion(bottomOrigin = true, initiallyOpen = expanded, flight = flight) }
     val frame = remember { mutableIntStateOf(0) }
@@ -371,7 +372,9 @@ private fun BubblePlayerPanel(
     Layout(modifier = modifier, content = {
         // 封面外缘那圈琥珀金：圆头像时是圆环，这里是 13dp 圆角方块，就贴着方块描一圈细线。
         // 不要外发光——48dp 上那圈晕就是主人说的雾。
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fusion.value }
+        // 融合成横屏卡片时这层就是卡片本体：art 尺寸从 48dp 长到整卡宽，封面必须跟着可见，
+        // 原来按 1-fusion 淡出，fusion 到 1 就只剩一张空玻璃卡（横屏莫奈没有封面）。
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f }
             .then(if (silkHalo) Modifier.drawBehind {
                 val p = silkPaletteArgb(silkPalette)
                 val r = (13f + 13f*fusion.value).dp.toPx()
