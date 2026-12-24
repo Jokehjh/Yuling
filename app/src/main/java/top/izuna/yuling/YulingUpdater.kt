@@ -39,8 +39,11 @@ internal object YulingUpdater {
      */
     private const val JSON_FALLBACK = "https://jokehjh.github.io/Yuling/update.json"
 
+    /** 官网页面里也嵌了一份同样的清单，清单页被误改/缺标记时靠它兜住。 */
+    private const val SITE_SOURCE = "https://4mn06zfjx0bbm.doubao.link/app/app_17m0uetpudx"
+
     fun check(context: Context, source: String = source(context)): Info? {
-        val candidates = listOf(source, FALLBACK_SOURCE, JSON_FALLBACK)
+        val candidates = listOf(source, FALLBACK_SOURCE, SITE_SOURCE, JSON_FALLBACK)
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         for (address in candidates) {
             repeat(2) {
