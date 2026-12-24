@@ -378,13 +378,13 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.83</p>
+        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.84</p>
         <h1 class="serif">屿灵</h1>
         <p class="latin">YULING</p>
         <p class="lead">让每一首曲子，都有自己的位置。<br>本地曲库、三方登录、跟唱歌词、悬浮歌词，<em>一一安放</em>。</p>
         <p class="lead sub">开与不开网络，音乐都在。</p>
         <div class="actions">
-          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.83/Yuling-v0.5.83-open.apk" onclick="return yulingDownload(event)">下载 0.5.83</a>
+          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.84/Yuling-v0.5.84-open.apk" onclick="return yulingDownload(event)">下载 0.5.84</a>
           <a class="pill" href="#features">看看它能做什么</a>
         </div>
         <p class="fine">Android 8.0 及以上 · arm64 · 约 41 MB · 与旧版同签名，可直接覆盖安装 · <a href="https://4mn06zfjx0bbm.doubao.link/app/app_17m0uetpudx" style="text-decoration:underline">打不开就走镜像站</a></p>
@@ -537,12 +537,12 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
         <div class="dlcard">
           <div class="top">
             <img src="assets/icon-360.png" alt="屿灵图标">
-            <div class="v">当前版本<strong>0.5.83</strong></div>
+            <div class="v">当前版本<strong>0.5.84</strong></div>
           </div>
-<p>本次：播放条里那颗挤在队列钮旁边的歌词设置钮撤掉了，歌词设置回到左下角那颗；展开卡封面上那圈光丝重新收在封面外缘，不再糊到歌名上。上一版的自动隐藏只收卡、圆形头像常驻都在。</p>
+<p>本次：点歌词不再一点就跳了——点某句只浮出小条（整首进度 · 这句时间 · 播放钮），按那颗播放钮才跳过去，6 秒不点自己收起，误触没了；竖屏展开卡封面上的光丝轨道也恢复了原样。</p>
           <div class="btns">
-            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.83/Yuling-v0.5.83-open.apk" onclick="return yulingDownload(event)">下载 APK</a>
-            <a class="pill" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.83/Yuling-v0.5.83-open.apk" target="_blank" rel="noopener">GitHub 直链</a>
+            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.84/Yuling-v0.5.84-open.apk" onclick="return yulingDownload(event)">下载 APK</a>
+            <a class="pill" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.84/Yuling-v0.5.84-open.apk" target="_blank" rel="noopener">GitHub 直链</a>
             <a class="pill" href="https://github.com/Jokehjh/Yuling/releases" target="_blank" rel="noopener">历史版本</a>
           </div>
           <p class="fine">首次安装需在系统设置里允许“安装未知应用”。若已装旧版，直接覆盖即可。下载慢或打不开时，可直接用上面的「下载 APK」（国内加速）或访问镜像站。</p>
@@ -710,9 +710,9 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
    改成同源无依赖的 Blob 保存：download 属性对 blob: 一定生效。
    抓不到（网络/跨域/浏览器拦 Blob）就退回 GitHub 直链，保证一定能下。 */
 (function(){
-  var CDN='https://aka.doubaocdn.com/s/6hqVje3NpQ';
-  var FALLBACK='https://github.com/Jokehjh/Yuling/releases/download/v0.5.83/Yuling-v0.5.83-open.apk';
-  var NAME='屿灵-v0.5.83.apk';
+  var CDN='https://aka.doubaocdn.com/s/aoALoqGOu4';
+  var FALLBACK='https://github.com/Jokehjh/Yuling/releases/download/v0.5.84/Yuling-v0.5.84-open.apk';
+  var NAME='屿灵-v0.5.84.apk';
   window.yulingDownload=function(e){
     if(e) e.preventDefault();
     var btn=(e&&e.currentTarget)||null, old=btn?btn.textContent:'';
