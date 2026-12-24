@@ -244,6 +244,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private Runnable lyricsErrorListener;
    @Nullable
    private OnLyricSeekListener lyricSeekListener;
+   private OnLyricLinePickedListener lyricLinePickedListener;
    private Runnable blankTapListener;
    private long reportedPlaybackPositionMs;
    private long reportedUptimeMs;
@@ -2635,6 +2636,38 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       this.lyricSeekListener = listener;
    }
 
+   /**
+    * A tapped lyric line is only "picked" now: the host shows its small seek pill and the
+    * actual jump happens when that pill's play button is pressed. Stops the one-tap misfire
+    * that used to seek onto the next line.
+    */
+   public void setOnLyricLinePickedListener(@Nullable OnLyricLinePickedListener listener) {
+      this.lyricLinePickedListener = listener;
+   }
+
+   /** Bounds of one lyric row inside this view, so the host's seek pill can ride along with it. */
+   public boolean getRowBoundsForSource(int sourceIndex, float[] out) {
+      for(int i = 0; i < this.rowHolders.size(); ++i) {
+         RowHolder h = (RowHolder)this.rowHolders.get(i);
+         if (h.sourceIndex == sourceIndex) {
+            float offset = (float)this.getPaddingTop() + this.trackContainer.getTranslationY();
+            out[0] = offset + (float)h.top;
+            out[1] = offset + (float)h.bottom;
+            return true;
+         }
+      }
+      return false;
+   }
+
+   /** Time of the last lyric line, so the pill can place its dot along the whole lyric. */
+   public long getLyricTailTimeMs() {
+      long tail = 0L;
+      for(int i = 0; i < this.sourceGroups.size(); ++i) {
+         tail = Math.max(tail, ((SourceGroup)this.sourceGroups.get(i)).timeMs);
+      }
+      return tail;
+   }
+
    public void setOnBlankTapListener(@Nullable Runnable listener) {
       this.blankTapListener = listener;
    }
@@ -3940,14 +3973,23 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    }
 
    private void dispatchLyricLineClick(float localY) {
-      if (this.lyricSeekListener != null && !this.sourceGroups.isEmpty()) {
+      if (!this.sourceGroups.isEmpty()) {
          int holderIndex = this.findRowHolderIndexAtLocalY(localY);
          if (holderIndex >= 0 && holderIndex < this.rowHolders.size()) {
             RowHolder holder = (RowHolder)this.rowHolders.get(holderIndex);
             long seekMs = this.resolveSeekTimeForSource(holder.sourceIndex);
             if (seekMs >= 0L) {
-               this.lyricSeekListener.onLyricSeekRequested(Math.max(0L, seekMs + this.lyricsDelayMs));
-               return;
+               long target = Math.max(0L, seekMs + this.lyricsDelayMs);
+               if (this.lyricLinePickedListener != null) {
+                  float offset = (float)this.getPaddingTop() + this.trackContainer.getTranslationY();
+                  this.lyricLinePickedListener.onLyricLinePicked(holder.sourceIndex, target,
+                     offset + (float)holder.top, offset + (float)holder.bottom);
+                  return;
+               }
+               if (this.lyricSeekListener != null) {
+                  this.lyricSeekListener.onLyricSeekRequested(target);
+                  return;
+               }
             }
          }
       }
@@ -9008,6 +9050,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
 
    public interface OnLyricSeekListener {
       void onLyricSeekRequested(long var1);
+   }
+
+   public interface OnLyricLinePickedListener {
+      void onLyricLinePicked(int sourceIndex, long seekMs, float topPx, float bottomPx);
    }
 
    public interface OnRowsReadyListener {

@@ -368,6 +368,7 @@ private fun BubblePlayerPanel(
 ) {
     val colors = MaterialTheme.colorScheme
     val navigation = LocalCornerNavigation.current
+    val landscapeCard = LocalLyricsViewport.current.landscape
     val backLabel = "返回"
     val playing = playback.state == TransportState.PLAYING || (playback.loading && playback.state != TransportState.PAUSED)
     val hasTrack = playback.queueLength > 0
@@ -536,10 +537,12 @@ private fun BubblePlayerPanel(
         val art = children[0].measure(Constraints.fixed(artWidth, artHeight))
         val creditsX = mix(edge+60.dp.toPx(), edge)
         val creditsWidth = (w-creditsX-edge).roundToInt().coerceAtLeast(0)
-        // 浮光画布 = 封面 ×1.6，贴着封面中心落位；只在还是 48dp 封面时出现。
+        // 浮光画布：竖屏跟头像同一套 2.35 倍，轨道带才铺得开；横屏长条卡右侧紧贴歌名，
+        // 只给 1.6 倍的一圈，免得又糊到字上。裁在自己的画布里，超界不会溢出去。
         val haloShow = silkHalo && cover != null && f < .02f
+        val haloScale = if (landscapeCard) 1.6f else 2.35f
         val halo = if (haloShow) children[3].measure(
-            Constraints.fixed((artWidth*1.6f).roundToInt(), (artWidth*1.6f).roundToInt())) else null
+            Constraints.fixed((artWidth*haloScale).roundToInt(), (artWidth*haloScale).roundToInt())) else null
         val credits = children[1].measure(Constraints.fixed(creditsWidth, mix(48.dp.toPx(),0f).roundToInt()))
         val transport = children[2].measure(Constraints.fixed((w-2*edge).roundToInt().coerceAtLeast(0), 48.dp.roundToPx()))
         val artY = mix(12.dp.toPx(), 0f)
