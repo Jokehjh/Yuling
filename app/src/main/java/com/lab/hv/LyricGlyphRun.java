@@ -66,23 +66,6 @@ final class LyricGlyphRun {
     @NonNull private final View owner;
     @NonNull private final Paints paints;
 
-    /** 彩虹歌词：整条歌词逐字沿色相环取色，唱到的字满色，没唱到的字沿用原来的低透明度。 */
-    static volatile boolean rainbowLyrics = false;
-
-    static void setRainbowLyricsEnabled(boolean enabled) {
-        rainbowLyrics = enabled;
-    }
-
-    /** 这个 run 在整句里的字符起点，决定它在彩虹上的色相。 */
-    private int rainbowIndex = 0;
-
-    void setRainbowIndex(int index) {
-        if (rainbowIndex != index) {
-            rainbowIndex = index;
-            owner.invalidate();
-        }
-    }
-
     @NonNull private String text = "";
     private float textSizePx = 1f;
     private int textColor = 0xFF1A1A1A;
@@ -808,10 +791,9 @@ final class LyricGlyphRun {
         float scanFrontX = textX + (revealScanFrontPx * presentationTextScale);
         float scanFeatherPx = revealScanFeatherPx * presentationTextScale;
         LinearGradient shader = revealShader;
-        // 彩虹歌词走 8 位色，扫描的起止色也换成这一句的彩虹色，免得逐字扫描时又变回墨色。
-        int scanFromColor = rainbowLyrics ? rainbowTint(revealScanColor) : revealScanColor;
-        int scanToColor = rainbowLyrics ? rainbowTint(textColor) : textColor;
-        if (!rainbowLyrics && revealScanWide && textColorWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        int scanFromColor = revealScanColor;
+        int scanToColor = textColor;
+        if (revealScanWide && textColorWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (shader == null || !revealShaderWide || revealShaderFrom != revealScanColorLong
                     || revealShaderTo != textColorLong || revealShaderFeatherPx != scanFeatherPx) {
                 shader = new LinearGradient(-scanFeatherPx, 0f, 0f, 0f,
@@ -951,63 +933,11 @@ final class LyricGlyphRun {
     }
 
     private void applyPaintColor(@NonNull Paint paint) {
-        if (rainbowLyrics) {
-            paint.setColor(rainbowTint(textColor));
-            return;
-        }
         if (textColorWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             paint.setColor(textColorLong);
         } else {
             paint.setColor(textColor);
         }
-    }
-
-    /** 主题明暗由 ticker 的 applyDarkMode 写入：深色提亮、浅色压暗，两边都不过曝。 */
-    static volatile boolean rainbowDark = false;
-
-    private int rainbowTint(int argb) {
-        return rainbowColor(rainbowIndex, argb);
-    }
-
-    /**
-     * 色相环上的一格：每个字错开 31°，Alpha 沿用原色（未唱到的字还是暗的）。
-     * 亮度按目标值归一，黄/绿这类高亮度色相不会先亮到发白。
-     *
-     * 结果只由「色相格 + 深/浅主题」决定，所以按 360 格缓存起来：以前每帧、每个字都要做一次
-     * Color.HSVToColor（内部是 ColorSpace 转换）再加一次亮度归一化，还顺手 new 一个 float[3]。
-     * 一屏 200 个字、60 帧就是每秒上万次转换加上万次小对象分配，低端机上这几帧全掉在这里。
-     */
-    private static final int[] RAINBOW_LIGHT = new int[360];
-    private static final int[] RAINBOW_DARK = new int[360];
-
-    static int rainbowColor(int index, int argb) {
-        int hueKey = Math.abs(index % 360) * 31 % 360;
-        int[] cache = rainbowDark ? RAINBOW_DARK : RAINBOW_LIGHT;
-        int rgb = cache[hueKey];
-        if (rgb == 0) {
-            boolean dark = rainbowDark;
-            float sat = dark ? 0.66f : 0.86f;
-            float target = dark ? 205f : 118f;
-            int raw = Color.HSVToColor(new float[] { hueKey, sat, 0.98f });
-            rgb = normalizeLuma(raw, target) & 0x00FFFFFF;
-            cache[hueKey] = rgb;
-        }
-        return (Color.alpha(argb) << 24) | rgb;
-    }
-
-    private static int normalizeLuma(int rgb, float target) {
-        float r = (rgb >> 16) & 0xFF;
-        float g = (rgb >> 8) & 0xFF;
-        float b = rgb & 0xFF;
-        float luma = 0.299f * r + 0.587f * g + 0.114f * b;
-        if (luma <= 0f) return rgb;
-        float k = target / luma;
-        if (k < 0.45f) k = 0.45f;
-        if (k > 1.7f) k = 1.7f;
-        int nr = Math.min(255, Math.round(r * k));
-        int ng = Math.min(255, Math.round(g * k));
-        int nb = Math.min(255, Math.round(b * k));
-        return 0xFF000000 | (nr << 16) | (ng << 8) | nb;
     }
 
     /** A glyph view's alpha (no overlapping rendering): multiplied into every draw. */

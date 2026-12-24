@@ -564,11 +564,11 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             )
                         }
                         LyricsCardGroup("歌词颜色") {
-                            MonetSwitch("彩虹歌词", options.rainbowLyrics) {
+                            MonetSwitch("紫金歌词", options.rainbowLyrics) {
                                 settings.update(options.copy(rainbowLyrics = it))
                             }
                             Text(
-                                "每个字按色相环换色，唱到的字更亮",
+                                "唱到的字是岚紫、还没唱的是谷金，交界处逐字渐变",
                                 fontSize = 11.sp,
                                 color = LocalContentColor.current.copy(alpha = 0.5f),
                                 modifier = Modifier.padding(start = 4.dp),

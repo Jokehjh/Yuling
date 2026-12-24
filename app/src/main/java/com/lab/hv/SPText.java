@@ -39,8 +39,6 @@ public class SPText extends View {
     private String text = "";
     private float textSizePx;
     private int textColor = 0xFF1A1A1A;
-    /** 整行落在彩虹上的色相序号（落回整行绘制时，至少让每一句有自己的颜色）。 */
-    private int rainbowIndex = 0;
     private boolean textColorWide = false;
     private long textColorLong = 0L;
     private float weightStrengthPx = 0f;
@@ -115,14 +113,6 @@ public class SPText extends View {
         blurPaint.setTypeface(typeface);
         glowPaint.setTypeface(typeface);
         recalcTextMetrics();
-    }
-
-    /** 整行绘制的彩虹色相序号；CharSequence 行退化时用。 */
-    public void setRainbowIndex(int index) {
-        if (rainbowIndex != index) {
-            rainbowIndex = index;
-            invalidate();
-        }
     }
 
     public void setTextColorInt(int color) {
@@ -706,10 +696,6 @@ public class SPText extends View {
     }
 
     private void applyPaintColor(@NonNull Paint paint, int color, long colorLong, boolean wideColor) {
-        if (LyricGlyphRun.rainbowLyrics) {
-            paint.setColor(LyricGlyphRun.rainbowColor(rainbowIndex, color));
-            return;
-        }
         if (wideColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             paint.setColor(colorLong);
         } else {

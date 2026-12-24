@@ -45,8 +45,8 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     }
     private var snapshotBitmap: Bitmap? = null
     private var ticker: NowPlayingLyricsTickerView? = null
-    /** 彩虹歌词：只有莫奈并且用户开了开关才逐字换色。 */
-    private var rainbowLyrics = false
+    /** 紫金歌词：只有莫奈并且用户开了开关才把字色换成岚紫/谷金。 */
+    private var duoToneLyrics = false
     /** 底部往上飘的浮尘：莫奈歌词页的选择项，颜色跟光丝浮光走。 */
     private val dust = LyricDustLayer(context)
     private var particleDrift = false
@@ -168,7 +168,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             ticker = it
             it.visibility = View.INVISIBLE
             it.applyDarkMode(dark)
-            it.setRainbowLyrics(rainbowLyrics)
+            it.setDuoToneLyrics(duoToneLyrics)
             it.setOnLyricSeekListener { ms -> seekSnapPending = true; poster.seek(ms) }
             it.setOnBlankTapListener { poster.onBackgroundTap() }
             addView(it, LayoutParams(0, 0))
@@ -291,10 +291,10 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             if (snap) ticker?.snapToPosition(position, lyricPlaying)
             else ticker?.setPlaybackState(position, lyricPlaying)
         }
-        val wantRainbow = style == "monet" && options.rainbowLyrics
-        if (wantRainbow != rainbowLyrics) {
-            rainbowLyrics = wantRainbow
-            ticker?.setRainbowLyrics(wantRainbow)
+        val wantDuo = style == "monet" && options.rainbowLyrics
+        if (wantDuo != duoToneLyrics) {
+            duoToneLyrics = wantDuo
+            ticker?.setDuoToneLyrics(wantDuo)
         }
         particleDrift = drift
         placeDust()

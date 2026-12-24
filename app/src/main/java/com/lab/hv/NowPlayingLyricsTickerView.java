@@ -287,7 +287,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private boolean lyricsStyleRebuildPending;
    private boolean monetManagedSizing;
    private boolean monetLandscape;
-   private boolean rainbowLyricsEnabled;
+   /** 紫金歌词：唱到的字是岚紫，没唱到的是谷金，交界那一段逐字渐变。 */
+   private boolean duoToneLyrics;
+   private int duoRevealedColor = 0xFF967FA9;
+   private int duoPendingColor = 0xFFDFAE54;
    private boolean monetMetricsPending;
    private final Runnable lyricsStyleRebuild = () -> {
       this.lyricsStyleRebuildPosted = false;
@@ -750,11 +753,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       return executor;
    }
 
-   /** 彩虹歌词：整条歌词逐字换色（打开/关闭都会立刻按当前颜色重画）。 */
-   public void setRainbowLyrics(boolean enabled) {
-      if (this.rainbowLyricsEnabled != enabled) {
-         this.rainbowLyricsEnabled = enabled;
-         com.lab.hv.LyricGlyphRun.setRainbowLyricsEnabled(enabled);
+   /** 紫金歌词：唱到的字岚紫、没唱到的字谷金（打开/关闭都会立刻重画）。 */
+   public void setDuoToneLyrics(boolean enabled) {
+      if (this.duoToneLyrics != enabled) {
+         this.duoToneLyrics = enabled;
          this.refreshRowColors();
          this.invalidateLyricRows();
          this.invalidate();
@@ -762,9 +764,27 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    }
 
    /**
-    * 彩虹色是绘制期按 rainbowDark / rainbowLyrics 现算的，基础字色并不会变，所以
-    * setTextColor 的"颜色没变就早退"会把重绘也一起省掉：开关彩虹、切换深浅主题后歌词要等到
-    * 下一次换行才变颜色。这里把每个行 view 直接标脏。
+    * 岚紫/谷金按主题归一：深色提亮、浅色压暗，两色在各自背景上都不过曝、也不发灰。
+    * 归一目标分开给——金色本来就亮，压到紫色的目标值会变棕。
+    */
+   private static int duoShade(int rgb, float target) {
+      float r = (rgb >> 16) & 0xFF;
+      float g = (rgb >> 8) & 0xFF;
+      float b = rgb & 0xFF;
+      float luma = 0.299F * r + 0.587F * g + 0.114F * b;
+      if (luma <= 0.0F) return rgb;
+      float k = target / luma;
+      if (k < 0.45F) k = 0.45F;
+      if (k > 1.7F) k = 1.7F;
+      int nr = Math.min(255, Math.round(r * k));
+      int ng = Math.min(255, Math.round(g * k));
+      int nb = Math.min(255, Math.round(b * k));
+      return 0xFF000000 | (nr << 16) | (ng << 8) | nb;
+   }
+
+   /**
+    * 紫金色是绘制期按行状态现算的（唱到的行岚紫、没唱的行谷金），基础字色并不会变，所以
+    * setTextColor 的"颜色没变就早退"会把重绘也一起省掉。这里把每个行 view 直接标脏。
     */
    private void invalidateLyricRows() {
       for (int i = 0; i < this.rowHolders.size(); i++) {
@@ -774,14 +794,16 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
 
    public void applyDarkMode(boolean darkMode) {
       this.darkMode = darkMode;
-      com.lab.hv.LyricGlyphRun.rainbowDark = darkMode;
+      // 岚紫 RGB 150,127,169 / 谷金 RGB 223,174,84（图里那套水墨紫金）。
+      this.duoRevealedColor = duoShade(0x967FA9, darkMode ? 208.0F : 122.0F);
+      this.duoPendingColor = duoShade(0xDFAE54, darkMode ? 212.0F : 150.0F);
       this.activeTextColor = darkMode ? -527380 : -15066598;
       this.inactiveTextColor = darkMode ? -1493699604 : -1944446438;
       int hintColor = darkMode ? -1191709716 : -1726342630;
       this.nonLyricHintView.setTextColorInt(hintColor);
       this.pressedRowCardView.setCardColor(darkMode ? this.withColorAlpha(-527380, 0.12F) : this.withColorAlpha(-15066598, 0.07F));
       this.refreshRowColors();
-      if (this.rainbowLyricsEnabled) {
+      if (this.duoToneLyrics) {
          this.invalidateLyricRows();
       }
    }
@@ -5104,12 +5126,22 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
          boolean active = holder.sourceIndex == this.visualSourceIndex;
          float hdrProgress = useHdrHighlight ? this.resolveSourceHdrHighlightProgress(holder.sourceIndex) : 0.0F;
          float blurRadiusPx = this.resolveRowBlurRadiusPx(holder, allowBlur, collapsedSpan);
+         // 紫金歌词：唱过的那几行（含当前这一行）整行岚紫，还没唱到的行整行谷金；
+         // 当前行再由逐字扫描把唱到的部分换成岚紫，交界处就是逐字渐变。
+         int mainColor = activeMainColor;
+         int translationColor = activeTranslationColor;
+         if (this.duoToneLyrics) {
+            int duoBase = holder.sourceIndex <= this.visualSourceIndex ? this.duoRevealedColor : this.duoPendingColor;
+            mainColor = this.withColorAlpha(duoBase, 1.0F);
+            translationColor = this.withColorAlpha(duoBase, TRANSLATION_ALPHA);
+         }
+         boolean hdrOn = useHdrHighlight && hdrProgress > 0.001F && !this.duoToneLyrics;
          if (holder.translation) {
             long activeTranslationHdrColor = useHdrHighlight ? this.hdrHighlightTextColor(TRANSLATION_ALPHA, hdrProgress, this.hdrWhiteRatio) : 0L;
-            holder.row.setRowVisualState(active, activeTranslationColor, inactiveTranslationColor, activeTranslationHdrColor, useHdrHighlight && hdrProgress > 0.001F, blurRadiusPx);
+            holder.row.setRowVisualState(active, translationColor, translationColor, activeTranslationHdrColor, hdrOn, blurRadiusPx);
          } else {
             long activeMainHdrColor = useHdrHighlight ? this.hdrHighlightTextColor(1.0F, hdrProgress, this.hdrWhiteRatio) : 0L;
-            holder.row.setRowVisualState(active, activeMainColor, inactiveMainColor, activeMainHdrColor, useHdrHighlight && hdrProgress > 0.001F, blurRadiusPx);
+            holder.row.setRowVisualState(active, mainColor, mainColor, activeMainHdrColor, hdrOn, blurRadiusPx);
          }
       }
 
@@ -5385,15 +5417,21 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                float hdrProgress = useHdrHighlight ? this.resolveSourceHdrHighlightProgress(sourceIndex) : 0.0F;
                boolean useSourceHdrHighlight = useHdrHighlight && hdrProgress > 0.001F;
                if (mainTimeline != null) {
-                  int activeColor = this.withColorAlpha(this.activeTextColor, 1.0F);
-                  int pendingColor = this.withColorAlpha(this.activeTextColor, KARAOKE_STANDBY_ALPHA);
+                  int activeColor = this.duoToneLyrics ? this.duoRevealedColor : this.withColorAlpha(this.activeTextColor, 1.0F);
+                  int pendingColor = this.duoToneLyrics
+                        ? this.withColorAlpha(this.duoPendingColor, KARAOKE_STANDBY_ALPHA)
+                        : this.withColorAlpha(this.activeTextColor, KARAOKE_STANDBY_ALPHA);
                   this.applyKaraokeTimelineToRows(group.firstMainRowIndex, group.mainRowCount, false, mainTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(1.0F, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(KARAOKE_STANDBY_ALPHA, hdrProgress, 1.0F));
                }
 
                if (this.translationVisible && translationTimeline != null && group.firstTranslationRowIndex >= 0 && group.translationRowCount > 0) {
                   float pendingTranslationAlpha = KARAOKE_STANDBY_ALPHA * TRANSLATION_ALPHA;
-                  int activeColor = this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
-                  int pendingColor = this.withColorAlpha(this.activeTextColor, pendingTranslationAlpha);
+                  int activeColor = this.duoToneLyrics
+                        ? this.withColorAlpha(this.duoRevealedColor, TRANSLATION_ALPHA)
+                        : this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
+                  int pendingColor = this.duoToneLyrics
+                        ? this.withColorAlpha(this.duoPendingColor, pendingTranslationAlpha)
+                        : this.withColorAlpha(this.activeTextColor, pendingTranslationAlpha);
                   this.applyKaraokeTimelineToRows(group.firstTranslationRowIndex, group.translationRowCount, true, translationTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(TRANSLATION_ALPHA, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(pendingTranslationAlpha, hdrProgress, 1.0F));
                }
 
@@ -7933,7 +7971,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                int start = Math.max(0, Math.min(this.visibleCharCount, this.glyphCodePointStart[i]));
                int count = Math.max(0, Math.min(this.visibleCharCount - start, this.glyphCodePointCount[i]));
                charView.setTextContent(count > 0 ? new String(this.rowCodePoints, start, count) : "");
-               charView.setRainbowIndex(i < this.glyphCodePointStart.length ? this.glyphCodePointStart[i] : i);
                charView.setPresentationBlurRadiusPx(0.0F);
                charView.setLongNoteGlow(0.0F, this.karaokeGlyphLongNoteGlowInnerRadiusPx, this.karaokeGlyphLongNoteGlowOuterRadiusPx);
                if (this.usingGlyphViews && charView.getVisibility() != 0) {
@@ -8801,7 +8838,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
 
       private void applySolidVisualState() {
          // 整行绘制时按这句第一个字定色相，彩虹歌词至少逐句不同色。
-         this.rowTextView.setRainbowIndex(this.visibleCharCount > 0 ? this.rowCodePoints[0] : 0);
          if (this.currentUseHdrColor) {
             this.rowTextView.setTextColorLong(this.currentHdrColor);
          } else {
