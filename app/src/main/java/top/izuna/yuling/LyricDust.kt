@@ -13,7 +13,7 @@ import kotlin.random.Random
 
 /**
  * 莫奈歌词页底部的氛围：底边一层很淡的上扬光，加上从频谱那条线上方慢慢升起来的圆形浮尘。
- * 浮尘最高只到屏幕 55% 高度（不到歌词区中部），飘到那儿正好淡完散掉；配色取光丝浮光。
+ * 浮尘最高只到屏幕 48% 高度（歌词区中部那条线以下），飘到那儿正好淡完散掉；配色取光丝浮光。
  */
 internal class LyricDustLayer(context: Context) : View(context) {
     private class Mote {
@@ -148,7 +148,7 @@ internal class LyricDustLayer(context: Context) : View(context) {
         if (h <= 0f || colors.isEmpty()) return null
         val key = (h.toInt() shl 3) or (colors[0] xor colors[2])
         if (ambient != null && ambientKey == key) return ambient
-        val start = h * 0.66f
+        val start = h * 0.74f
         val shader = LinearGradient(
             0f, start, 0f, h,
             intArrayOf(
@@ -185,7 +185,7 @@ internal class LyricDustLayer(context: Context) : View(context) {
     }
 
     private companion object {
-        /** 浮尘最高点：屏幕高度的这个比例，落在歌词区中部以下。 */
-        const val CEILING = 0.55f
+        /** 浮尘最高点：屏幕高度的这个比例，正好停在歌词区中部那条线以下。 */
+        const val CEILING = 0.48f
     }
 }
