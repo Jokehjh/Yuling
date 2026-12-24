@@ -96,7 +96,7 @@ internal fun CornerBubble(
             TurningDock(radius.dp, dx*carry*density, dy*carry*density, backTurn!![4])
             else RoundedCornerShape(radius.dp)
         val glass=subcompose("glass") {
-            val base=if(covered) Modifier else if(frost!=null) Modifier.frostedBackdrop(frost,dark,sampled=false)
+            val base=if(covered) Modifier else if(frost!=null) Modifier.frostedBackdrop(frost,dark)
                 else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
             // Opacity belongs to the glass only; the foreground glyph stays crisp.
             Box(Modifier.graphicsLayer { alpha=1f+(dockGlassAlpha-1f)*(1f-motion.progress) }.clip(dockShape)
@@ -105,7 +105,7 @@ internal fun CornerBubble(
                 else {
                     val share=dockFrostWeight*(1f-motion.progress)
                     Box(Modifier.matchParentSize().graphicsLayer { alpha=1f-share }.then(base))
-                    Box(Modifier.matchParentSize().graphicsLayer { alpha=share }.frostedBackdrop(dockFrost,dark,sampled=false))
+                    Box(Modifier.matchParentSize().graphicsLayer { alpha=share }.frostedBackdrop(dockFrost,dark))
                 }
             }
         }.single().measure(Constraints.fixed(max(1,(r.width*density).roundToInt()),max(1,(r.height*density).roundToInt())))

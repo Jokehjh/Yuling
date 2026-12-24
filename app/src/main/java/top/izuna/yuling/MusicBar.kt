@@ -210,6 +210,7 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
             }) {
             // Source dispatchDraw: opaque album field takes over within the first 5%.
             // No world capture/blur remains once that hand-off is complete.
+            if(g.backgroundAlpha<1) Box(Modifier.matchParentSize().frostedBackdrop(frost,dark))
             Box(Modifier.matchParentSize().graphicsLayer {alpha=g.backgroundAlpha}
                 .playerBackdrop(palette))
             val fadeMask=remember(g.fadeStart,g.fadeEnd) {
