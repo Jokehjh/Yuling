@@ -41,6 +41,7 @@ pub struct Decoder {
     pending: Vec<f32>,
     pending_from: usize,
     rate: u32,
+    channels: usize,
     last_report: Instant,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     preparing: Arc<std::sync::atomic::AtomicBool>,
@@ -65,6 +66,7 @@ impl Decoder {
             pending: Vec::new(),
             pending_from: 0,
             rate,
+            channels: channels.max(1),
             last_report: Instant::now(),
             cancelled: Default::default(),
             preparing: Default::default(),
@@ -74,6 +76,7 @@ impl Decoder {
 
     /// Runs until the control side drops its sender.
     pub fn run(mut self) {
+        raise_thread_priority();
         loop {
             let idle = self.pending_from >= self.pending.len()
                 && (self.source.is_none() || self.shared.decoder_done.load(Ordering::Acquire));
@@ -182,7 +185,8 @@ impl Decoder {
             }
         }
         let rest = &self.pending[self.pending_from..];
-        let count = rest.len().min(self.producer.slots());
+        // 必须整帧写入：环形缓冲里若落进半个帧，之后左右声道会永久错位，听起来就是爆音。
+        let count = rest.len().min(self.producer.slots()) / self.channels * self.channels;
         if count == 0 {
             return false;
         }
@@ -263,5 +267,21 @@ impl Decoder {
 
     fn current(&self) -> bool {
         !self.cancelled.load(Ordering::Acquire) && self.epoch == self.shared.command_epoch.load(Ordering::Acquire)
+    }
+}
+
+/// 解码线程按音频优先级调度：老机型（尤其省电/后台）默认 nice 下常追不上实时，一追不上就
+/// 掉 frames，听感是卡顿接爆音。失败就退出，不影响播放。
+fn raise_thread_priority() {
+    #[cfg(target_os = "android")]
+    {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        const PRIO_PROCESS: i32 = 0;
+        // SAFETY: who = 0 指当前线程；普通应用只能拿到有限范围，越界会失败并保持原优先级。
+        unsafe {
+            let _ = setpriority(PRIO_PROCESS, 0, -16);
+        }
     }
 }

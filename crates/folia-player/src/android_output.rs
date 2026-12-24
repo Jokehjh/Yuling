@@ -23,6 +23,9 @@ unsafe extern "C" {
     fn folia_output_set_power_save(p: *mut c_void, enable: i32);
     fn folia_output_close(p: *mut c_void);
 }
+/// 软限幅拐点：以下完全不动，越过后渐近 1.0。
+const SOFT_KNEE: f32 = 0.94;
+
 struct Callback {
     consumer: Consumer<f32>,
     tap: Producer<f32>,
@@ -31,6 +34,8 @@ struct Callback {
     token: u64,
     session: i32,
     ramp: f32,
+    /// 断流恢复后的淡入帧数，消掉硬切进来的咔哒。
+    fade: usize,
 }
 pub struct Stream {
     raw: *mut c_void,
@@ -70,10 +75,10 @@ pub struct Output {
     pub channels: usize,
 }
 pub fn open(shared: Arc<Shared>, tap: Producer<f32>) -> Result<(Output, Producer<f32>), PlayerError> {
-    let (producer, consumer) = RingBuffer::new(48000 * 2 * 2);
+    let (producer, consumer) = RingBuffer::new(48000 * 2 * 3);
     let token = bass::next_token();
     let dsp = Bass::new(48000, 2, bass::HEADROOM).ok_or_else(|| PlayerError::Output("bass initialization".into()))?;
-    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0. });
+    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0 });
     let mut session = 0;
     let raw = unsafe { folia_output_open((&mut *callback as *mut Callback).cast(), render, on_error, &mut session) };
     if raw.is_null() {
@@ -110,6 +115,7 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         }
         c.bass.reset();
         c.ramp = 0.;
+        c.fade = 0;
     }
     // API 26/27 retain dry playback; no unsupported -55 dB/DP contract is claimed there.
     if bass::ERROR.load(Ordering::Acquire) != 0 {
@@ -128,6 +134,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     c.shared.starved.store(available < out.len() && !done, Ordering::Release);
     if available < out.len() && !done && c.shared.started() {
         c.shared.add_underrun(((out.len() - available) / 2) as u64);
+        // 这次回调要垫静音：等数据回来时从 0 淡入，否则满幅硬切就是「咔」一声。
+        c.fade = 48000 / 1000 * 8;
     }
     if let Ok(chunk) = c.consumer.read_chunk(available) {
         let (a, b) = chunk.as_slices();
@@ -138,6 +146,30 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         chunk.commit_all();
     }
     c.bass.process(&mut out[..available], 2, true);
+    if c.fade > 0 {
+        let total = 48000 / 1000 * 8;
+        let step = 1. / total as f32;
+        let mut remaining = c.fade.min(total);
+        for frame in out[..available].as_chunks_mut::<2>().0 {
+            if remaining == 0 {
+                break;
+            }
+            let gain = 1. - remaining as f32 * step;
+            frame[0] *= gain;
+            frame[1] *= gain;
+            remaining -= 1;
+        }
+        c.fade = c.fade.saturating_sub(available / 2);
+    }
+    // 虚拟低音抬低频后峰值常越过 0dBFS，硬削波听起来就是破音；这里做一次软拐点收口。
+    for sample in out[..available].iter_mut() {
+        let magnitude = sample.abs();
+        if magnitude > SOFT_KNEE {
+            let over = magnitude - SOFT_KNEE;
+            let limited = SOFT_KNEE + (1. - SOFT_KNEE) * (over / (over + (1. - SOFT_KNEE)));
+            *sample = limited.copysign(*sample);
+        }
+    }
     let volume = c.shared.volume();
     let muted = bass::SYSTEM_MUTED.load(Ordering::Acquire);
     let mut mono = [0.; 256];

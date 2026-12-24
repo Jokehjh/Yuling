@@ -40,6 +40,8 @@ impl Converter {
         let resampler = match &mut self.resampler {
             Some((rate, resampler)) if *rate == block.rate => resampler,
             slot => {
+                // 采样率变了的残料还在 mapped 里，按新倍率解释就是错位爆音（链式 ogg 会这样）。
+                self.mapped.clear();
                 let resampler =
                     Fft::new(block.rate as usize, self.rate as usize, CHUNK_FRAMES, self.channels, FixedSync::Input)
                         .map_err(|err| PlayerError::Resample(err.to_string()))?;

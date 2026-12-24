@@ -65,8 +65,9 @@ extern "C" void folia_output_set_power_save(void* raw,int enable){
 extern "C" void folia_output_maintain(void* raw){
  auto* p=static_cast<FoliaOutput*>(raw);if(p->closing.load())return;
  const int count=AAudioStream_getXRunCount(p->stream);
- if(!p->power_save&&count>p->xruns&&p->buffer<p->burst*8){
-  const int result=AAudioStream_setBufferSizeInFrames(p->stream,std::min(p->capacity,std::min(p->burst*8,p->buffer+p->burst)));
+ if(!p->power_save&&count>p->xruns&&p->buffer<p->burst*16){
+  const int grow=std::max(p->burst,p->buffer/2);
+  const int result=AAudioStream_setBufferSizeInFrames(p->stream,std::min(p->capacity,std::min(p->burst*16,p->buffer+grow)));
   if(result>0)p->buffer=result;
  }
  if(count>=0)p->xruns=count;

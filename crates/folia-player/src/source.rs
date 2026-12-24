@@ -33,6 +33,8 @@ pub struct Source {
     samples: Vec<f32>,
     streaming: bool,
     linear_seek: Arc<AtomicBool>,
+    rate_hint: u32,
+    channels_hint: usize,
 }
 
 impl Source {
@@ -107,6 +109,8 @@ impl Source {
             _ => 0.0,
         };
         let (track_id, time_base) = (track.id, track.time_base);
+        let rate_hint = params.sample_rate.unwrap_or(0);
+        let channels_hint = params.channels.as_ref().map(|channels| channels.count()).unwrap_or(0);
         Ok(Self {
             format,
             decoder,
@@ -116,6 +120,8 @@ impl Source {
             samples: Vec::new(),
             streaming: input.download.as_ref().is_some_and(|download| !download.progress().1),
             linear_seek,
+            rate_hint,
+            channels_hint,
         })
     }
 
@@ -128,8 +134,15 @@ impl Source {
             }
             match self.decoder.decode(&packet) {
                 Ok(buffer) => {
-                    let channels = buffer.spec().channels().count();
-                    let rate = buffer.spec().rate();
+                    // 个别容器（链式 ogg 的尾包）会给出 0 的规格，直接拿去重建重采样器会失败停播。
+                    let channels = match buffer.spec().channels().count() {
+                        0 => self.channels_hint.max(1),
+                        count => count,
+                    };
+                    let rate = match buffer.spec().rate() {
+                        0 => self.rate_hint,
+                        rate => rate,
+                    };
                     self.samples.resize(buffer.samples_interleaved(), 0.0);
                     buffer.copy_to_slice_interleaved(&mut self.samples);
                     return Ok(Some(Block { samples: &self.samples, channels, rate }));
