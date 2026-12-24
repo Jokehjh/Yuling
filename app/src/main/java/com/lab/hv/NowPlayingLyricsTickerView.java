@@ -244,7 +244,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private Runnable lyricsErrorListener;
    @Nullable
    private OnLyricSeekListener lyricSeekListener;
-   private OnLyricLinePickedListener lyricLinePickedListener;
    private Runnable blankTapListener;
    private long reportedPlaybackPositionMs;
    private long reportedUptimeMs;
@@ -2634,88 +2633,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
 
    public void setOnLyricSeekListener(@Nullable OnLyricSeekListener listener) {
       this.lyricSeekListener = listener;
-   }
-
-   /**
-    * A tapped lyric line is only "picked" now: the host shows its small seek pill and the
-    * actual jump happens when that pill's play button is pressed. Stops the one-tap misfire
-    * that used to seek onto the next line.
-    */
-   public void setOnLyricLinePickedListener(@Nullable OnLyricLinePickedListener listener) {
-      this.lyricLinePickedListener = listener;
-   }
-
-   /** True while the user is dragging / flinging the lyric rail by hand. */
-   public boolean isManualBrowsing() {
-      // 只认真拖动/惯性，单纯按一下（tap）不算，免得点歌词也闪出定位条。
-      return this.manualScrollActive || this.manualScrollDragging || this.manualScrollFlinging;
-   }
-
-   /** The line the user is browsing: the one crossing the middle of the view. */
-   public int getBrowseAnchorSourceIndex() {
-      return this.resolveBrowseAnchorSourceIndex();
-   }
-
-   /** Seek target of one line, including the user's lyric delay. */
-   public long getSeekTimeForSource(int sourceIndex) {
-      long seekMs = this.resolveSeekTimeForSource(sourceIndex);
-      return seekMs < 0L ? -1L : Math.max(0L, seekMs + this.lyricsDelayMs);
-   }
-
-   /** Right edge of that line's text inside this view, so a floating pill can sit right after it. */
-   public float getRowTextRightForSource(int sourceIndex) {
-      for(int i = 0; i < this.rowHolders.size(); ++i) {
-         RowHolder h = (RowHolder)this.rowHolders.get(i);
-         if (h.sourceIndex == sourceIndex) {
-            return h.row.getGlyphRightPx();
-         }
-      }
-      return 0.0F;
-   }
-
-   /** Bounds of one lyric row inside this view, so the host's seek pill can ride along with it. */
-   public boolean getRowBoundsForSource(int sourceIndex, float[] out) {
-      for(int i = 0; i < this.rowHolders.size(); ++i) {
-         RowHolder h = (RowHolder)this.rowHolders.get(i);
-         if (h.sourceIndex == sourceIndex) {
-            float offset = (float)this.getPaddingTop() + this.trackContainer.getTranslationY();
-            out[0] = offset + (float)h.top;
-            out[1] = offset + (float)h.bottom;
-            return true;
-         }
-      }
-      return false;
-   }
-
-   /**
-    * Tail of one lyric source: the last wrapped visual row, so a two-line sentence does not get the
-    * seek pill dropped on top of its own widest line. out = top, bottom, glyph right, block bottom.
-    */
-   public boolean getRowTailForSource(int sourceIndex, float[] out) {
-      RowHolder tail = null;
-      float blockBottom = -Float.MAX_VALUE;
-      for(int i = 0; i < this.rowHolders.size(); ++i) {
-         RowHolder h = (RowHolder)this.rowHolders.get(i);
-         if (h.sourceIndex != sourceIndex) continue;
-         blockBottom = Math.max(blockBottom, (float)h.bottom);
-         if (tail == null || (float)h.bottom > (float)tail.bottom) tail = h;
-      }
-      if (tail == null) return false;
-      float offset = (float)this.getPaddingTop() + this.trackContainer.getTranslationY();
-      out[0] = offset + (float)tail.top;
-      out[1] = offset + (float)tail.bottom;
-      out[2] = tail.row.getGlyphRightPx();
-      out[3] = offset + blockBottom;
-      return true;
-   }
-
-   /** Time of the last lyric line, so the pill can place its dot along the whole lyric. */
-   public long getLyricTailTimeMs() {
-      long tail = 0L;
-      for(int i = 0; i < this.sourceGroups.size(); ++i) {
-         tail = Math.max(tail, ((SourceGroup)this.sourceGroups.get(i)).timeMs);
-      }
-      return tail;
    }
 
    public void setOnBlankTapListener(@Nullable Runnable listener) {
@@ -7316,16 +7233,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       /** Runs placed by the last child layout; any past the row's right edge are not drawn. */
       private int laidOutGlyphCount = 0;
 
-      /** Right edge of the last laid-out glyph, so a caller can sit just after the text. */
-      float getGlyphRightPx() {
-         float maxRight = 0.0F;
-         for(int i = 0; i < this.charViews.size(); ++i) {
-            LyricGlyphRun run = (LyricGlyphRun)this.charViews.get(i);
-            if (run.getVisibility() == 8) continue;
-            maxRight = Math.max(maxRight, (float)(run.getLeft() + run.getMeasuredWidth()));
-         }
-         return maxRight;
-      }
       @NonNull
       private String currentRowText = "";
       @NonNull
@@ -9097,9 +9004,6 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       void onLyricSeekRequested(long var1);
    }
 
-   public interface OnLyricLinePickedListener {
-      void onLyricLinePicked(int sourceIndex, long seekMs, float topPx, float bottomPx);
-   }
 
    public interface OnRowsReadyListener {
       void onRowsReady();

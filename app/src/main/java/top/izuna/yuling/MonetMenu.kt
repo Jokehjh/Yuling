@@ -134,6 +134,16 @@ internal class MonetPreferences(context: Context) {
         rainbowBars = store.getBoolean("rainbowBars", false)))
         private set
 
+    /** 莫奈歌词页底部往上飘的浮尘，配色跟光丝浮光同一套。 */
+    var particleDrift by mutableStateOf(store.getBoolean("particleDrift", false))
+        private set
+
+    fun updateParticleDrift(on: Boolean) {
+        if (on == particleDrift) return
+        particleDrift = on
+        store.edit().putBoolean("particleDrift", on).apply()
+    }
+
     private fun readNebbia(): NebbiaOptions = nebbiaDefaults.copy(
         fontScale = store.getFloat("nebbiaFontScale", nebbiaDefaults.fontScale),
         strokeWidth = store.getFloat("nebbiaStrokeWidth", nebbiaDefaults.strokeWidth),
@@ -542,6 +552,16 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                                     }
                                 }
                             }
+                            LyricsDivider()
+                            MonetSwitch("粒子漂浮", settings.particleDrift) {
+                                settings.updateParticleDrift(it)
+                            }
+                            Text(
+                                "频谱上方往上飘一些细小的光尘，飘一会儿淡掉散开，颜色跟光丝浮光一致",
+                                fontSize = 11.sp,
+                                color = LocalContentColor.current.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
                         }
                         LyricsCardGroup("歌词颜色") {
                             MonetSwitch("彩虹歌词", options.rainbowLyrics) {
