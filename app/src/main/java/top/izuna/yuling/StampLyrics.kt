@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -128,13 +129,17 @@ internal fun StampLyrics(
         val rowPx = with(density) { rowH.dp.toPx() }
         val midPx = with(density) { currentLineY.toPx() }
         val areaTopPx = with(density) { lyricTop.toPx() }
-        val scroll = remember { Animatable(midPx - areaTopPx - rowPx * 0.5f) }
-        val targetY = midPx - areaTopPx - (current * rowPx + rowPx * 0.5f)
-        LaunchedEffect(targetY) {
-            // 换歌、拖进度这类大跳直接落位，只有正常播放的一行一行走才走动画。
-            if (abs(targetY - scroll.value) > rowPx * 2.2f) scroll.snapTo(targetY)
-            else scroll.animateTo(targetY, spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow))
-        }
+        val bottomPx = with(density) { (screenH * (if (landscape) 0.185f else 0.1f)).toPx() }
+        val screenHPx = with(density) { screenH.toPx() }
+        // 换行时整列平滑上移一行，位置完全由行号算出来，不依赖任何滚动容器。
+        val shift by animateFloatAsState(
+            targetValue = -current * rowPx,
+            animationSpec = tween(durationMillis = 320, easing = LinearEasing),
+            label = "stampLineShift",
+        )
+        // 行槽高不等于字高：基准要按「字」的高度对中，否则整列会比目标位置高半行字。
+        val textHPx = with(density) { (lyricSp * 1.32f).dp.toPx() }
+        val baseY = midPx - textHPx * 0.5f
 
         StampBackdrop(Modifier.fillMaxSize(), landscape = landscape)
 
@@ -185,77 +190,64 @@ internal fun StampLyrics(
                 .size(if (landscape) screenH * 0.3f else screenW * 0.235f),
         )
 
-        // 歌词：整列按当前行居中的位置整体上移；整块从标题下方裁到频谱上方，超出的直接裁掉。
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(top = lyricTop, bottom = screenH * (if (landscape) 0.185f else 0.1f))
-                .clipToBounds(),
-        ) {
-            if (lines.isEmpty()) {
-                BasicText(
-                    "歌词加载中…",
-                    style = TextStyle(
-                        color = STAMP_ARTIST.copy(alpha = 0.7f),
-                        fontSize = (12f * unit).coerceIn(10f, 18f).sp,
+        // 歌词：每一行按行号算绝对坐标直接放上去，当前行永远压在 midPx 上。
+        if (lines.isEmpty()) {
+            BasicText(
+                "歌词加载中…",
+                style = TextStyle(
+                    color = STAMP_ARTIST.copy(alpha = 0.7f),
+                    fontSize = (12f * unit).coerceIn(10f, 18f).sp,
+                    fontFamily = FontFamily.Serif,
+                ),
+                modifier = Modifier
+                    .offset(x = sidePad, y = with(density) { baseY.toDp() })
+                    .width(lyricWidth),
+            )
+        } else {
+            val firstIndex = (current - 6).coerceAtLeast(0)
+            val lastIndex = (current + 6).coerceAtMost(lines.lastIndex)
+            for (index in firstIndex..lastIndex) {
+                val line = lines[index]
+                val distance = index - current
+                // 跟莫奈一样：唱过的行实，往下逐行淡下去。
+                val alpha = when {
+                    distance < 0 -> 0.9f
+                    distance == 0 -> 1f
+                    distance == 1 -> 0.82f
+                    distance == 2 -> 0.62f
+                    distance == 3 -> 0.4f
+                    distance == 4 -> 0.24f
+                    else -> 0.14f
+                }
+                val yPx = baseY + index * rowPx + shift
+                // 只画歌词区里的行，超出范围的直接跳过，省一层裁剪。
+                if (yPx + textHPx < areaTopPx || yPx > screenHPx - bottomPx) continue
+                val style = if (distance == 0) {
+                    TextStyle(
+                        brush = gradient,
+                        fontSize = lyricSp.sp,
+                        lineHeight = (lyricSp * 1.32f).sp,
                         fontFamily = FontFamily.Serif,
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = sidePad, top = rowH.dp * 0.4f),
-                )
-            }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .offset {
-                        val dy = scroll.value
-                        IntOffset(0, if (dy.isFinite()) dy.roundToInt() else 0)
-                    },
-            ) {
-                // 行距靠上下内边距撑开，比固定行高稳，字永远不会被行框吃掉。
-                val gapV = ((rowH - lyricSp * 1.32f) / 2f).coerceAtLeast(0f)
-                lines.forEachIndexed { index, line ->
-                    val distance = index - current
-                    // 跟莫奈一样：唱过的行实，往下逐行淡下去。
-                    val alpha = when {
-                        distance < 0 -> 0.9f
-                        distance == 0 -> 1f
-                        distance == 1 -> 0.82f
-                        distance == 2 -> 0.62f
-                        distance == 3 -> 0.4f
-                        distance == 4 -> 0.24f
-                        else -> 0.14f
-                    }
-                    // 当前行整行粉紫渐变（brush 直接给文字，不叠离屏图层）。
-                    val style = if (distance == 0) {
-                        TextStyle(
-                            brush = gradient,
-                            fontSize = lyricSp.sp,
-                            lineHeight = (lyricSp * 1.32f).sp,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Normal,
-                        )
-                    } else {
-                        TextStyle(
-                            color = STAMP_INK,
-                            fontSize = lyricSp.sp,
-                            lineHeight = (lyricSp * 1.32f).sp,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Normal,
-                        )
-                    }
-                    BasicText(
-                        line.text.ifBlank { " " },
-                        style = style,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(start = sidePad, top = gapV.dp, bottom = gapV.dp)
-                            .width(lyricWidth)
-                            .graphicsLayer { this.alpha = alpha },
+                        fontWeight = FontWeight.Normal,
+                    )
+                } else {
+                    TextStyle(
+                        color = STAMP_INK.copy(alpha = alpha),
+                        fontSize = lyricSp.sp,
+                        lineHeight = (lyricSp * 1.32f).sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Normal,
                     )
                 }
+                BasicText(
+                    line.text.ifBlank { "♪" },
+                    style = style,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .offset(x = sidePad, y = with(density) { yPx.toDp() })
+                        .width(lyricWidth),
+                )
             }
         }
 
@@ -475,7 +467,10 @@ private fun rememberStampLines(
         }
         val id = owner.id
         withContext(Dispatchers.IO) {
-            runCatching { bridge.selectMonet(id, owner.provider, owner.song) }
+            // 在线 id 为空就别硬催：空 onlineId 会把当前曲目的歌词槽冲掉，反而永远取不到。
+            if (owner.song.isNotBlank()) {
+                runCatching { bridge.selectMonet(id, owner.provider, owner.song) }
+            }
         }
         onStatus(0)
         val fast = longArrayOf(
@@ -504,7 +499,10 @@ private fun rememberStampLines(
             if (sinceKick >= 3000L) {
                 sinceKick = 0L
                 withContext(Dispatchers.IO) {
-                    runCatching { bridge.selectMonet(id, owner.provider, owner.song) }
+                    // 慢网用重试接口，别重复 select 打断已经开始的取词。
+                    if (owner.song.isNotBlank()) {
+                        runCatching { bridge.retryMonetLyrics(id, owner.provider, owner.song) }
+                    }
                 }
             }
             val ready = withContext(Dispatchers.IO) {
