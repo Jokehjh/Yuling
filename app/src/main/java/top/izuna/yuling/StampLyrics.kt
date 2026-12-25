@@ -96,6 +96,8 @@ internal data class StampOptions(
     val sungColor: String = "",
     /** 未唱歌词颜色，空串用莫奈默认（主题次要色）。 */
     val unsungColor: String = "",
+    /** 节奏频谱条颜色，空串用莫奈默认。 */
+    val spectrumColor: String = "",
 )
 
 private val STAMP_INK = Color(0xFF26313B)
@@ -375,12 +377,16 @@ internal fun StampLyrics(
             )
         }
 
+        val spectrumColor = remember(options.spectrumColor) {
+            parseLyricColor(options.spectrumColor)?.let { Color(it) } ?: Color(0xFF44403C)
+        }
         StampSpectrum(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .size(screenW, screenH * (if (landscape) 0.17f else 0.095f)),
-            unit = unit,
+            bridge = bridge,
+            barColor = spectrumColor,
         )
     }
 }
@@ -518,26 +524,59 @@ private fun StampMark(cover: ImageBitmap?, user: String, modifier: Modifier) {
     }
 }
 
-/** 底部竖条频谱。素材里它随音乐轻轻起伏，这里用相位差驱动，避免每帧读音频。 */
+/** 节奏频谱条：按真实音频能量逐帧起伏，低频一冲就整排弹一下，卡在鼓点上。 */
 @Composable
-private fun StampSpectrum(modifier: Modifier, unit: Float) {
-    val phase by rememberInfiniteTransition(label = "stampSpectrum")
-        .animateFloat(
-            0f, (Math.PI * 2).toFloat(),
-            animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-            label = "stampSpectrumPhase",
-        )
+private fun StampSpectrum(modifier: Modifier, bridge: FoliaBridge, barColor: Color) {
+    val bars = 58
+    val heights = remember { FloatArray(bars) }
+    val tick = remember { mutableIntStateOf(0) }
+    val bassSmooth = remember { floatArrayOf(0f) }
+    val kick = remember { floatArrayOf(0f) }
+    LaunchedEffect(bridge) {
+        var frame = 0L
+        while (true) {
+            withFrameNanos { _ ->
+                frame++
+                // 30fps 采样就够跟鼓点，省电也不抖。
+                if (frame % 2L != 0L) return@withFrameNanos
+                val levels = bridge.audioLevels()
+                val playing = levels.hasSpectrum
+                val bands = floatArrayOf(
+                    (levels.bass / 255.0).toFloat(),
+                    (levels.lowMid / 255.0).toFloat(),
+                    (levels.mid / 255.0).toFloat(),
+                    (levels.vocal / 255.0).toFloat(),
+                    (levels.treble / 255.0).toFloat(),
+                )
+                // 低频冲上来就是一下鼓点，整排条跟着弹一下。
+                val bass = bands[0]
+                val rising = bass > bassSmooth[0] + 0.05f && bass > 0.16f
+                bassSmooth[0] = bassSmooth[0] * 0.70f + bass * 0.30f
+                if (rising) kick[0] = 1f
+                kick[0] *= 0.78f
+                val weights = intArrayOf(0, 0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4)
+                for (i in 0 until bars) {
+                    val bandIndex = weights[(i * weights.size) / bars]
+                    val energy = if (playing) bands[bandIndex] else 0f
+                    val shape = 0.55f + 0.45f * abs(sin(i * 0.37f))
+                    val target = (energy * shape * 1.35f + kick[0] * 0.22f * shape).coerceIn(0f, 1f)
+                    // 冲上去快，落下来慢一点，看着才有弹性。
+                    heights[i] = if (target > heights[i]) target else heights[i] * 0.82f + target * 0.18f
+                }
+                tick.intValue++
+            }
+        }
+    }
+    val frameTick = tick.intValue
     Canvas(modifier) {
-        val bars = 58
+        if (frameTick < 0) return@Canvas
         val gap = size.width / bars
         val barW = (gap * 0.30f).coerceAtLeast(1f)
-        val maxH = size.height * 0.78f
+        val maxH = size.height * 0.92f
         for (i in 0 until bars) {
-            val t = i / bars.toFloat()
-            val wave = 0.32f + 0.68f * abs(sin(phase + i * 0.42f)) * (0.55f + 0.45f * abs(sin(i * 0.17f + phase * 0.6f)))
-            val h = maxH * wave.coerceIn(0.12f, 1f) * (0.5f + 0.5f * (1f - abs(t - 0.5f) * 1.4f).coerceIn(0f, 1f))
+            val h = (maxH * heights[i].coerceIn(0.04f, 1f)).coerceAtLeast(1f)
             drawRect(
-                color = Color(0xFF243040).copy(alpha = 0.42f),
+                color = barColor.copy(alpha = 0.78f),
                 topLeft = Offset(i * gap + (gap - barW) * 0.5f, size.height - h),
                 size = Size(barW, h),
             )

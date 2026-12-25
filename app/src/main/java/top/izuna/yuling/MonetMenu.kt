@@ -157,6 +157,7 @@ internal class MonetPreferences(context: Context) {
             fontScaleWide = store.getFloat("stampFontScaleWide", store.getFloat("stampFontScale", 1f)),
             sungColor = dropLegacyStampColor(store.getString("stampSungColor", "").orEmpty()),
             unsungColor = dropLegacyStampColor(store.getString("stampUnsungColor", "").orEmpty()),
+            spectrumColor = store.getString("stampSpectrumColor", "").orEmpty(),
         )
     )
         private set
@@ -172,6 +173,7 @@ internal class MonetPreferences(context: Context) {
             .putFloat("stampFontScaleWide", next.fontScaleWide)
             .putString("stampSungColor", next.sungColor)
             .putString("stampUnsungColor", next.unsungColor)
+            .putString("stampSpectrumColor", next.spectrumColor)
             .apply()
     }
 
@@ -558,8 +560,13 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                                 LyricColorRow("未唱颜色", settings.stamp.unsungColor.ifBlank { "#8A8785" }) {
                                     settings.updateStamp(settings.stamp.copy(unsungColor = it.ifBlank { "#8A8785" }))
                                 }
+                                Spacer(Modifier.height(8.dp))
+                                LyricColorRow("节奏频谱条颜色", settings.stamp.spectrumColor.ifBlank { "#44403C" }) {
+                                    settings.updateStamp(settings.stamp.copy(spectrumColor = it.ifBlank { "#44403C" }))
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "唱到的字用已唱颜色，还没唱到的用未唱颜色；留空就是莫奈默认（已唱 #1C1917、未唱 #8A8785）",
+                                    "唱到的字用已唱颜色，还没唱到的用未唱颜色；留空就是莫奈默认（已唱 #1C1917、未唱 #8A8785）。节奏频谱条会跟着鼓点起伏，填 #RRGGBB 就能换色",
                                     fontSize = 11.sp,
                                     color = LocalContentColor.current.copy(alpha = 0.5f),
                                     modifier = Modifier.padding(top = 8.dp, start = 38.dp),
