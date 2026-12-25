@@ -1,1 +1,1 @@
-{"version": "0.5.121", "url": "https://aka.doubaocdn.com/s/6lVJXT5vDD", "notes": "邮票歌词：逐字逐渐推进不再回退闪动，唱过的行分层模糊后退，已唱/未唱歌词颜色可自定义（默认莫奈 #1C1917 / #8A8785）"}
+{"version": "0.5.122", "url": "https://aka.doubaocdn.com/s/0ANjmnffWm", "notes": "修复邮票歌词在歌词为空时崩溃（IndexOutOfBoundsException）"}
