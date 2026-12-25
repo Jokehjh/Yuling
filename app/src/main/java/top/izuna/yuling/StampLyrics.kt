@@ -261,17 +261,7 @@ internal fun StampLyrics(
                 )
                 .size(if (landscape) screenH * 0.34f else screenW * 0.235f),
         )
-        // 横屏右下角再挂一枚圆形音乐头像封面。
-        if (landscape) {
-            CircleCoverMark(
-                cover = cover,
-                playing = playback.state == TransportState.PLAYING,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = screenW * 0.035f, bottom = screenH * 0.235f)
-                    .size(screenH * 0.3f),
-            )
-        }
+        // 横屏右下角那枚圆形头像由播放器自己出（收起态就是它），这里不再重复画一个。
 
         // 歌词：按可用宽度折行量高，再按累积高度排布。当前行加粗清晰，其余按距离变淡、变糊。
         val measurer = rememberTextMeasurer()
