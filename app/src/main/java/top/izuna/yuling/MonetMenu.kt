@@ -153,6 +153,7 @@ internal class MonetPreferences(context: Context) {
             sungColor = dropLegacyStampColor(store.getString("stampSungColor", "").orEmpty()),
             unsungColor = dropLegacyStampColor(store.getString("stampUnsungColor", "").orEmpty()),
             spectrumColor = store.getString("stampSpectrumColor", "").orEmpty(),
+            immersive = store.getBoolean("stampImmersive", false),
         )
     )
         private set
@@ -169,6 +170,7 @@ internal class MonetPreferences(context: Context) {
             .putString("stampSungColor", next.sungColor)
             .putString("stampUnsungColor", next.unsungColor)
             .putString("stampSpectrumColor", next.spectrumColor)
+            .putBoolean("stampImmersive", next.immersive)
             .apply()
     }
 
@@ -509,6 +511,16 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         }
                     } else if (isStamp) {
                         LyricsCardGroup("邮票") {
+                            MonetSwitch("沉浸模式", settings.stamp.immersive) {
+                                settings.updateStamp(settings.stamp.copy(immersive = it))
+                            }
+                            Text(
+                                "只留正在唱的这句，下方小字预告下一句",
+                                fontSize = 11.sp,
+                                color = LocalContentColor.current.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 14.dp, bottom = 10.dp),
+                            )
+                            LyricsDivider()
                             LyricsSlider("竖屏字号", "${(settings.stamp.fontScale * 100).roundToInt()}%",
                                 settings.stamp.fontScale, .7f..1.5f) {
                                 settings.updateStamp(settings.stamp.copy(fontScale = (it * 20).roundToInt() / 20f))

@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -102,6 +104,8 @@ internal data class StampOptions(
     val unsungColor: String = "",
     /** 节奏频谱条颜色，空串用莫奈默认。 */
     val spectrumColor: String = "",
+    /** 沉浸模式：只留正在唱的这句，字号放大、折行错落，下方一行小字预告下一句。 */
+    val immersive: Boolean = false,
 )
 
 private val STAMP_INK = Color(0xFF26313B)
@@ -356,104 +360,119 @@ internal fun StampLyrics(
             )
         }
         val textLeft = with(density) { sidePad.toPx() }
-        // 景深连续：贴着当前行越近越清晰，往上（唱过）和往下（没唱到）都是一级一级糊下去、淡下去。
-        // 深色底是纯黑，浅色那套 alpha 压下去等于字直接消失，所以深色单独一套：
-        // 模糊收一档、透明度整体抬高、最远的层也不许低到看不见。
-        val depthLayers = if (dark) listOf(
-            0.8f to 0.94f,
-            1.8f to 0.86f,
-            3.0f to 0.76f,
-            4.2f to 0.66f,
-        ) else listOf(
-            1.0f to 0.88f,
-            2.4f to 0.70f,
-            4.0f to 0.50f,
-            6.0f to 0.30f,
-        )
-        val depthFloor = if (dark) 0.52f else 0.16f
-        val depthStep = if (dark) 0.03f else 0.05f
-        val trDepthFactor = if (dark) 0.88f else 0.72f
-        depthLayers.forEachIndexed { layerIndex, spec ->
-            val blurDp = spec.first
-            val baseAlpha = spec.second
+        if (options.immersive) {
+            ImmersiveStamp(
+                line = lines.getOrNull(current),
+                nextLine = lines.getOrNull(current + 1),
+                key = current,
+                clock = clock,
+                sungColor = sungColor,
+                unsungColor = unsungColor,
+                baseSp = lyricSp,
+                landscape = landscape,
+                screenW = screenW,
+                screenH = screenH,
+            )
+        } else {
+            // 景深连续：贴着当前行越近越清晰，往上（唱过）和往下（没唱到）都是一级一级糊下去、淡下去。
+            // 深色底是纯黑，浅色那套 alpha 压下去等于字直接消失，所以深色单独一套：
+            // 模糊收一档、透明度整体抬高、最远的层也不许低到看不见。
+            val depthLayers = if (dark) listOf(
+                0.8f to 0.94f,
+                1.8f to 0.86f,
+                3.0f to 0.76f,
+                4.2f to 0.66f,
+            ) else listOf(
+                1.0f to 0.88f,
+                2.4f to 0.70f,
+                4.0f to 0.50f,
+                6.0f to 0.30f,
+            )
+            val depthFloor = if (dark) 0.52f else 0.16f
+            val depthStep = if (dark) 0.03f else 0.05f
+            val trDepthFactor = if (dark) 0.88f else 0.72f
+            depthLayers.forEachIndexed { layerIndex, spec ->
+                val blurDp = spec.first
+                val baseAlpha = spec.second
+                Canvas(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(screenH)
+                        .blur(blurDp.dp),
+                ) {
+                    layouts.forEachIndexed { index, layout ->
+                        if (index == current && index > sungUpTo) return@forEachIndexed
+                        val sung = index <= sungUpTo
+                        val rawD = if (sung) sungUpTo - index else index - current
+                        val d = rawD.coerceAtLeast(1)
+                        val tier = when {
+                            d == 1 -> 0
+                            d == 2 -> 1
+                            d == 3 -> 2
+                            else -> 3
+                        }
+                        if (tier != layerIndex) return@forEachIndexed
+                        val top = tops[index] + shift
+                        val h = layout.size.height.toFloat()
+                        if (top < areaTopPx || top + h > screenHPx - bottomPx) return@forEachIndexed
+                        val alpha = if (tier == 3) (baseAlpha - (d - 4) * depthStep).coerceAtLeast(depthFloor) else baseAlpha
+                        drawText(
+                            layout,
+                            color = (if (sung) sungColor else unsungColor).copy(alpha = alpha),
+                            topLeft = Offset(textLeft, top),
+                        )
+                        trLayouts.getOrNull(index)?.let { tr ->
+                            drawText(
+                                tr,
+                                color = (if (sung) sungColor else unsungColor).copy(alpha = alpha * trDepthFactor),
+                                topLeft = Offset(textLeft, top + h + innerGapPx),
+                            )
+                        }
+                    }
+                }
+            }
+            // 正在唱的这一行：唱到哪儿黑到哪儿，唱完就退场。
             Canvas(
                 Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .height(screenH)
-                    .blur(blurDp.dp),
+                    .height(screenH),
             ) {
-                layouts.forEachIndexed { index, layout ->
-                    if (index == current && index > sungUpTo) return@forEachIndexed
-                    val sung = index <= sungUpTo
-                    val rawD = if (sung) sungUpTo - index else index - current
-                    val d = rawD.coerceAtLeast(1)
-                    val tier = when {
-                        d == 1 -> 0
-                        d == 2 -> 1
-                        d == 3 -> 2
-                        else -> 3
-                    }
-                    if (tier != layerIndex) return@forEachIndexed
-                    val top = tops[index] + shift
-                    val h = layout.size.height.toFloat()
-                    if (top < areaTopPx || top + h > screenHPx - bottomPx) return@forEachIndexed
-                    val alpha = if (tier == 3) (baseAlpha - (d - 4) * depthStep).coerceAtLeast(depthFloor) else baseAlpha
-                    drawText(
-                        layout,
-                        color = (if (sung) sungColor else unsungColor).copy(alpha = alpha),
-                        topLeft = Offset(textLeft, top),
-                    )
-                    trLayouts.getOrNull(index)?.let { tr ->
-                        drawText(
-                            tr,
-                            color = (if (sung) sungColor else unsungColor).copy(alpha = alpha * trDepthFactor),
-                            topLeft = Offset(textLeft, top + h + innerGapPx),
-                        )
-                    }
-                }
-            }
-        }
-        // 正在唱的这一行：唱到哪儿黑到哪儿，唱完就退场。
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH),
-        ) {
-            val index = current
-            if (index <= sungUpTo) return@Canvas
-            val dim = dimLayouts.getOrNull(index) ?: return@Canvas
-            val lit = litLayouts.getOrNull(index) ?: return@Canvas
-            val top = tops.getOrNull(index)?.plus(shift) ?: return@Canvas
-            val h = layouts.getOrNull(index)?.size?.height?.toFloat() ?: return@Canvas
-            if (top + h < areaTopPx || top > screenHPx - bottomPx) return@Canvas
-            drawSungLine(
-                dim = dim,
-                lit = lit,
-                line = lines[index],
-                positionMs = clock.longValue,
-                top = top,
-                left = textLeft,
-                widthPx = widthPx,
-            )
-            trLayouts.getOrNull(index)?.let { tr ->
-                val raw = lines[index].text.ifBlank { "♪" }
-                val trText = lines[index].translation?.trim().orEmpty()
-                val ratio = if (raw.isEmpty()) 0f else
-                    stampSungProgress(lines[index], clock.longValue, raw.length) / raw.length
-                // 译文跟着原文的演唱比例逐字推进，同样原地变实、不做位移。
-                drawSungProgress(
-                    dim = tr,
-                    dimColor = unsungColor.copy(alpha = 0.62f),
-                    lit = tr,
-                    litColor = sungColor.copy(alpha = 0.90f),
-                    textLength = trText.length,
-                    progress = ratio.coerceIn(0f, 1f) * trText.length,
-                    top = top + h + innerGapPx,
+                val index = current
+                if (index <= sungUpTo) return@Canvas
+                val dim = dimLayouts.getOrNull(index) ?: return@Canvas
+                val lit = litLayouts.getOrNull(index) ?: return@Canvas
+                val top = tops.getOrNull(index)?.plus(shift) ?: return@Canvas
+                val h = layouts.getOrNull(index)?.size?.height?.toFloat() ?: return@Canvas
+                if (top + h < areaTopPx || top > screenHPx - bottomPx) return@Canvas
+                drawSungLine(
+                    dim = dim,
+                    lit = lit,
+                    line = lines[index],
+                    positionMs = clock.longValue,
+                    top = top,
                     left = textLeft,
                     widthPx = widthPx,
                 )
+                trLayouts.getOrNull(index)?.let { tr ->
+                    val raw = lines[index].text.ifBlank { "♪" }
+                    val trText = lines[index].translation?.trim().orEmpty()
+                    val ratio = if (raw.isEmpty()) 0f else
+                        stampSungProgress(lines[index], clock.longValue, raw.length) / raw.length
+                    // 译文跟着原文的演唱比例逐字推进，同样原地变实、不做位移。
+                    drawSungProgress(
+                        dim = tr,
+                        dimColor = unsungColor.copy(alpha = 0.62f),
+                        lit = tr,
+                        litColor = sungColor.copy(alpha = 0.90f),
+                        textLength = trText.length,
+                        progress = ratio.coerceIn(0f, 1f) * trText.length,
+                        top = top + h + innerGapPx,
+                        left = textLeft,
+                        widthPx = widthPx,
+                    )
+                }
             }
         }
 
@@ -472,6 +491,216 @@ internal fun StampLyrics(
             barColor = spectrumColor,
         )
     }
+}
+
+/**
+ * 沉浸模式：只留正在唱的这句。
+ * 字号放大一档，折行时第一行靠左、第二行靠右错落；唱到的字清晰、还没唱到的字轻微虚化，
+ * 屏幕下方一行小字预告下一句。颜色沿用邮票自己的已唱/未唱色，不跟参考里的紫粉。
+ */
+@Composable
+private fun BoxScope.ImmersiveStamp(
+    line: MonetTickerLine?,
+    nextLine: MonetTickerLine?,
+    key: Int,
+    clock: MutableLongState,
+    sungColor: Color,
+    unsungColor: Color,
+    baseSp: Float,
+    landscape: Boolean,
+    screenW: Dp,
+    screenH: Dp,
+) {
+    val density = LocalDensity.current
+    val screenWPx = with(density) { screenW.toPx() }
+    val screenHPx = with(density) { screenH.toPx() }
+    val sidePadPx = screenWPx * (if (landscape) 0.07f else 0.08f)
+    val widthPx = (screenWPx - sidePadPx * 2f).roundToInt().coerceAtLeast(1)
+    val sp = (baseSp * (if (landscape) 1.06f else 1.18f)).coerceIn(12f, if (landscape) 36f else 42f)
+    val style = remember(sp) {
+        TextStyle(
+            fontSize = sp.sp,
+            lineHeight = (sp * 1.62f).sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Normal,
+        )
+    }
+    val measurer = rememberTextMeasurer()
+    val layout = remember(line?.text, style, widthPx) {
+        line?.let {
+            measurer.measure(
+                it.text.ifBlank { "♪" },
+                style,
+                constraints = Constraints(maxWidth = widthPx),
+            )
+        }
+    }
+    val nextStyle = remember(sp) {
+        TextStyle(
+            fontSize = (sp * 0.42f).sp,
+            lineHeight = (sp * 0.52f).sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Normal,
+        )
+    }
+    val nextLayout = remember(nextLine?.text, nextStyle, widthPx) {
+        nextLine?.let {
+            measurer.measure(
+                it.text.ifBlank { "♪" },
+                nextStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = widthPx),
+            )
+        }
+    }
+    // 换句时轻轻上浮一下再落定，别硬切。
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(key) {
+        appear.snapTo(0f)
+        appear.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+    }
+    val rise = with(density) { (if (landscape) 7.dp else 9.dp).toPx() }
+    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) -
+        ((layout?.size?.height ?: 0).toFloat() * 0.5f)
+
+    val cur = line
+    if (layout != null && cur != null) {
+        // 没唱到的部分：整段先糊一层铺未唱色。
+        Canvas(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(screenH)
+                .blur(if (landscape) 1.6f.dp else 2.2f.dp),
+        ) {
+            val pos = clock.longValue
+            val gone = goneOut(cur, pos)
+            if (gone < 1f) {
+                val a = appear.value * (1f - gone)
+                val dy = (1f - appear.value) * rise
+                drawStaggered(
+                    layout = layout,
+                    top = blockTop + dy,
+                    left = sidePadPx,
+                    widthPx = widthPx,
+                    color = unsungColor.copy(alpha = 0.92f * a),
+                )
+            }
+        }
+        // 唱到的部分：按字裁出来盖上去，清晰、用已唱色。
+        Canvas(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(screenH),
+        ) {
+            val pos = clock.longValue
+            val gone = goneOut(cur, pos)
+            if (gone < 1f) {
+                val a = appear.value * (1f - gone)
+                val raw = cur.text.ifBlank { "♪" }
+                val dy = (1f - appear.value) * rise
+                drawStaggeredSung(
+                    layout = layout,
+                    progress = stampSungProgress(cur, pos, raw.length),
+                    top = blockTop + dy,
+                    left = sidePadPx,
+                    widthPx = widthPx,
+                    color = sungColor.copy(alpha = a),
+                )
+            }
+        }
+    }
+    if (nextLayout != null) {
+        Canvas(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(screenH),
+        ) {
+            drawText(
+                nextLayout,
+                topLeft = Offset(
+                    x = (screenWPx - nextLayout.size.width) * 0.5f,
+                    y = screenHPx * (if (landscape) 0.80f else 0.775f),
+                ),
+                color = unsungColor.copy(alpha = 0.58f),
+            )
+        }
+    }
+}
+
+/** 一句唱完到下一句之间留白：唱完 260ms 内淡出。 */
+private fun goneOut(line: MonetTickerLine, positionMs: Long): Float {
+    val over = positionMs - line.endMs
+    if (over <= 0L) return 0f
+    return (over / 260f).coerceIn(0f, 1f)
+}
+
+/**
+ * 折行错落绘制：第一行靠左，第二行及以后靠右对齐到同一右边缘。
+ * 每行单独裁一次，避免整块重复叠加把透明度越画越实。
+ */
+private fun DrawScope.drawStaggered(
+    layout: TextLayoutResult,
+    top: Float,
+    left: Float,
+    widthPx: Int,
+    color: Color,
+) {
+    for (i in 0 until layout.lineCount) {
+        val dx = lineOffset(layout, i, widthPx)
+        clipRect(
+            left = left + dx + layout.getLineLeft(i),
+            top = top + layout.getLineTop(i),
+            right = left + dx + layout.getLineRight(i) + 2f,
+            bottom = top + layout.getLineBottom(i),
+        ) {
+            drawText(layout, topLeft = Offset(left + dx, top), color = color)
+        }
+    }
+}
+
+/** 同上，但只画到第 progress 个字为止（可带小数，正在唱的那个字原地推进）。 */
+private fun DrawScope.drawStaggeredSung(
+    layout: TextLayoutResult,
+    progress: Float,
+    top: Float,
+    left: Float,
+    widthPx: Int,
+    color: Color,
+) {
+    if (progress <= 0f) return
+    val committed = progress.toInt()
+    val frac = (progress - committed).coerceIn(0f, 1f)
+    for (i in 0 until layout.lineCount) {
+        val ls = layout.getLineStart(i)
+        val le = layout.getLineEnd(i)
+        if (progress <= ls) continue
+        val dx = lineOffset(layout, i, widthPx)
+        val edge = if (progress >= le) {
+            layout.getLineRight(i)
+        } else {
+            val idx = (committed - 1).coerceIn(ls, (le - 1).coerceAtLeast(ls))
+            val box = layout.getBoundingBox(idx)
+            box.right + box.width * frac
+        }
+        clipRect(
+            left = left + dx + layout.getLineLeft(i),
+            top = top + layout.getLineTop(i),
+            right = left + dx + edge + 1f,
+            bottom = top + layout.getLineBottom(i),
+        ) {
+            drawText(layout, topLeft = Offset(left + dx, top), color = color)
+        }
+    }
+}
+
+/** 第 i 行的横向错落量：第一行 0，其余右对齐到可用宽度。 */
+private fun lineOffset(layout: TextLayoutResult, i: Int, widthPx: Int): Float {
+    if (i == 0) return 0f
+    return (widthPx - layout.getLineRight(i)).coerceAtLeast(0f)
 }
 
 /**
