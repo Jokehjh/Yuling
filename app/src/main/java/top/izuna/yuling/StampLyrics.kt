@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
@@ -495,8 +496,9 @@ internal fun StampLyrics(
 
 /**
  * 沉浸模式：只留正在唱的这句。
- * 字号放大一档，折行时第一行靠左、第二行靠右错落；唱到的字清晰、还没唱到的字轻微虚化，
- * 屏幕下方一行小字预告下一句。颜色沿用邮票自己的已唱/未唱色，不跟参考里的紫粉。
+ * 字号放大一档，折行时第一行靠左、第二行靠右错落；唱到的字清晰、还没唱到的字轻微虚化。
+ * 换句的节奏是：这句唱完先淡出并往左上飘走，下一句从屏幕右侧飘进来、略小一点弹到满号，
+ * 屏幕下方一行小字预告再下一句，同样淡入飘入。颜色沿用邮票自己的已唱/未唱色。
  */
 @Composable
 private fun BoxScope.ImmersiveStamp(
@@ -525,6 +527,14 @@ private fun BoxScope.ImmersiveStamp(
             fontWeight = FontWeight.Normal,
         )
     }
+    val nextStyle = remember(sp) {
+        TextStyle(
+            fontSize = (sp * 0.42f).sp,
+            lineHeight = (sp * 0.52f).sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Normal,
+        )
+    }
     val measurer = rememberTextMeasurer()
     val layout = remember(line?.text, style, widthPx) {
         line?.let {
@@ -534,14 +544,6 @@ private fun BoxScope.ImmersiveStamp(
                 constraints = Constraints(maxWidth = widthPx),
             )
         }
-    }
-    val nextStyle = remember(sp) {
-        TextStyle(
-            fontSize = (sp * 0.42f).sp,
-            lineHeight = (sp * 0.52f).sp,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Normal,
-        )
     }
     val nextLayout = remember(nextLine?.text, nextStyle, widthPx) {
         nextLine?.let {
@@ -554,38 +556,53 @@ private fun BoxScope.ImmersiveStamp(
             )
         }
     }
-    // 换句时轻轻上浮一下再落定，别硬切。
-    val appear = remember { Animatable(0f) }
-    LaunchedEffect(key) {
-        appear.snapTo(0f)
-        appear.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+    // 进场：从右侧偏出一成屏宽处飘回来，同时由 0.94 弹到满号。
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(key, line?.text) {
+        enter.snapTo(0f)
+        enter.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
     }
-    val rise = with(density) { (if (landscape) 7.dp else 9.dp).toPx() }
-    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) -
-        ((layout?.size?.height ?: 0).toFloat() * 0.5f)
+    // 底下一句预告：换句时重新飘入。
+    val nextEnter = remember { Animatable(1f) }
+    LaunchedEffect(nextLine?.text) {
+        nextEnter.snapTo(0f)
+        nextEnter.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+    }
+    val rise = with(density) { (if (landscape) 3.dp else 4.dp).toPx() }
+    val drift = screenWPx * (if (landscape) 0.08f else 0.10f)
+    // 淡出：往左上飘出去，别原地消失。
+    val leaveShift = screenWPx * (if (landscape) 0.05f else 0.06f)
+    val leaveRise = with(density) { 8.dp.toPx() }
+    val blockH = (layout?.size?.height ?: 0).toFloat()
+    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) - blockH * 0.5f
+    val pivot = Offset(sidePadPx + widthPx * 0.5f, blockTop + blockH * 0.5f)
 
     val cur = line
     if (layout != null && cur != null) {
-        // 没唱到的部分：整段先糊一层铺未唱色。
+        // 没唱到的部分：整段先糊一层铺未唱色，唱完跟着整句一起加深虚化再走。
         Canvas(
             Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .height(screenH)
-                .blur(if (landscape) 1.6f.dp else 2.2f.dp),
+                .blur((if (landscape) 1.6f else 2.2f).dp),
         ) {
             val pos = clock.longValue
             val gone = goneOut(cur, pos)
-            if (gone < 1f) {
-                val a = appear.value * (1f - gone)
-                val dy = (1f - appear.value) * rise
-                drawStaggered(
-                    layout = layout,
-                    top = blockTop + dy,
-                    left = sidePadPx,
-                    widthPx = widthPx,
-                    color = unsungColor.copy(alpha = 0.92f * a),
-                )
+            if (gone < 1f && enter.value > 0f) {
+                val a = enter.value * (1f - gone)
+                val dx = (1f - enter.value) * drift - gone * leaveShift
+                val dy = (1f - enter.value) * rise - gone * leaveRise
+                val sc = 0.94f + 0.06f * enter.value
+                scale(scaleX = sc, scaleY = sc, pivot = pivot) {
+                    drawStaggered(
+                        layout = layout,
+                        top = blockTop + dy,
+                        left = sidePadPx + dx,
+                        widthPx = widthPx,
+                        color = unsungColor.copy(alpha = 0.92f * a),
+                    )
+                }
             }
         }
         // 唱到的部分：按字裁出来盖上去，清晰、用已唱色。
@@ -597,18 +614,22 @@ private fun BoxScope.ImmersiveStamp(
         ) {
             val pos = clock.longValue
             val gone = goneOut(cur, pos)
-            if (gone < 1f) {
-                val a = appear.value * (1f - gone)
+            if (gone < 1f && enter.value > 0f) {
+                val a = enter.value * (1f - gone)
                 val raw = cur.text.ifBlank { "♪" }
-                val dy = (1f - appear.value) * rise
-                drawStaggeredSung(
-                    layout = layout,
-                    progress = stampSungProgress(cur, pos, raw.length),
-                    top = blockTop + dy,
-                    left = sidePadPx,
-                    widthPx = widthPx,
-                    color = sungColor.copy(alpha = a),
-                )
+                val dx = (1f - enter.value) * drift - gone * leaveShift
+                val dy = (1f - enter.value) * rise - gone * leaveRise
+                val sc = 0.94f + 0.06f * enter.value
+                scale(scaleX = sc, scaleY = sc, pivot = pivot) {
+                    drawStaggeredSung(
+                        layout = layout,
+                        progress = stampSungProgress(cur, pos, raw.length),
+                        top = blockTop + dy,
+                        left = sidePadPx + dx,
+                        widthPx = widthPx,
+                        color = sungColor.copy(alpha = a),
+                    )
+                }
             }
         }
     }
@@ -619,14 +640,19 @@ private fun BoxScope.ImmersiveStamp(
                 .fillMaxWidth()
                 .height(screenH),
         ) {
-            drawText(
-                nextLayout,
-                topLeft = Offset(
-                    x = (screenWPx - nextLayout.size.width) * 0.5f,
-                    y = screenHPx * (if (landscape) 0.80f else 0.775f),
-                ),
-                color = unsungColor.copy(alpha = 0.58f),
-            )
+            val a = 0.58f * nextEnter.value
+            val dx = (1f - nextEnter.value) * screenWPx * 0.05f
+            if (a > 0.01f) {
+                drawText(
+                    nextLayout,
+                    topLeft = Offset(
+                        x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
+                        y = screenHPx * (if (landscape) 0.80f else 0.775f) +
+                            (1f - nextEnter.value) * rise,
+                    ),
+                    color = unsungColor.copy(alpha = a),
+                )
+            }
         }
     }
 }
