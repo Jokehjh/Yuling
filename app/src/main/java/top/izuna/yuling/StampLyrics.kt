@@ -391,7 +391,7 @@ internal fun StampLyrics(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .size(screenW, screenH * (if (landscape) 0.17f else 0.095f)),
+                .size(screenW, screenH * (if (landscape) 0.105f else 0.075f)),
             bridge = bridge,
             barColor = spectrumColor,
         )
@@ -562,7 +562,7 @@ private fun CircleCoverMark(cover: ImageBitmap?, playing: Boolean, modifier: Mod
 /** 节奏频谱条：按真实音频能量逐帧起伏，低频一冲就整排弹一下，卡在鼓点上。 */
 @Composable
 private fun StampSpectrum(modifier: Modifier, bridge: FoliaBridge, barColor: Color) {
-    val bars = 58
+    val bars = 76
     val heights = remember { FloatArray(bars) }
     val tick = remember { mutableIntStateOf(0) }
     val bassSmooth = remember { floatArrayOf(0f) }
@@ -606,15 +606,38 @@ private fun StampSpectrum(modifier: Modifier, bridge: FoliaBridge, barColor: Col
     Canvas(modifier) {
         if (frameTick < 0) return@Canvas
         val gap = size.width / bars
-        val barW = (gap * 0.30f).coerceAtLeast(1f)
-        val maxH = size.height * 0.92f
+        val barW = (gap * 0.16f).coerceIn(1.1f, 3.2f)
+        val maxH = size.height * 0.82f
+        val clock = frameTick * 0.30f
         for (i in 0 until bars) {
-            val h = (maxH * heights[i].coerceIn(0.04f, 1f)).coerceAtLeast(1f)
-            drawRect(
-                color = barColor.copy(alpha = 0.78f),
-                topLeft = Offset(i * gap + (gap - barW) * 0.5f, size.height - h),
-                size = Size(barW, h),
-            )
+            val level = heights[i].coerceIn(0.05f, 1f)
+            val h = (maxH * level).coerceAtLeast(1.5f)
+            val left = i * gap + (gap - barW) * 0.5f
+            val top = size.height - h
+            drawRect(barColor.copy(alpha = 0.70f), Offset(left, top), Size(barW, h))
+            // 柱顶一亮点，像被鼓点烫了一下。
+            drawRect(barColor.copy(alpha = 0.95f), Offset(left, top),
+                Size(barW, (h * 0.10f).coerceIn(1f, 2.5f)))
+
+            // 三颗小粒子绕着这根柱子打转：只围着柱子本身抖，绝对不往上升。
+            val seed = i * 0.83f
+            val spread = 0.9f + level * 2.6f
+            repeat(3) { k ->
+                val angle = seed + k * 2.0944f + clock * (0.8f + k * 0.22f)
+                val radius = (barW * 0.75f + k * 1.15f) * spread * 0.55f
+                val cx = left + barW * 0.5f + kotlin.math.cos(angle.toDouble()).toFloat() * radius
+                // 纵向锚在柱身上（顶端往下 12%~46%），sin 只做小幅绕动，粒子不会向上飘。
+                val anchorY = top + h * (0.12f + 0.17f * k)
+                val cy = anchorY + kotlin.math.sin(angle.toDouble()).toFloat() * radius * 0.85f
+                val outside = cx < -4f || cx > size.width + 4f || cy < -4f || cy > size.height + 4f
+                if (!outside) {
+                    drawCircle(
+                        color = barColor.copy(alpha = (0.22f + 0.45f * level).coerceIn(0f, 0.8f)),
+                        radius = 0.8f + 0.45f * k,
+                        center = Offset(cx, cy),
+                    )
+                }
+            }
         }
     }
 }
