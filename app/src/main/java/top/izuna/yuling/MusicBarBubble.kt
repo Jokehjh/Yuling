@@ -548,8 +548,10 @@ private fun BubblePlayerPanel(
         // 整圈被封面压住 —— 这就是横屏看不到轨道、一收一放像脱开的原因。
         val haloGap = 9.dp.toPx()
         val halo = if (haloShow) {
-            val box = if (landscapeCard) ((artWidth + 2f * haloGap) / .662f).roundToInt()
-            else (artWidth * mix(2.35f, 1.12f)).roundToInt()
+            // 横竖屏用同一个式子：画布 = (封面 + 2*gap) / .662，任何 fusion 值下
+            // 环/花瓣的外缘都恰好落在封面外 gap 处。倍数（2.35→1.12）做不到这件事，
+            // 因为封面和画布的变化速率不同，中间每一帧都在错开 —— 那就是脱模。
+            val box = ((artWidth + 2f * haloGap) / .662f).roundToInt()
             children[3].measure(Constraints.fixed(box, box))
         } else null
         val credits = children[1].measure(Constraints.fixed(creditsWidth, mix(48.dp.toPx(),0f).roundToInt()))
