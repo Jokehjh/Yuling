@@ -337,11 +337,13 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
     val playerFootprint = if (fullscreenMusicBarEnabled) 88.dp else MusicBarDockBottom + CORNER_BUTTON_DIAMETER.dp
     val clearance = remember { PlayerClearance() }
     val screenCorner=playerDisplayRadius()
+    // 邮票样式不要全局播放卡（右侧那张带折叠箭头/齿轮/封面/控件/进度条的大卡），整块框架都不挂。
+    val stampMode = LyricsStyleStore.style == "stamp"
     val playerInFront by remember(playerProgress,playerExpanded) {
         androidx.compose.runtime.derivedStateOf { playerExpanded || playerProgress.floatValue>0f }
     }
     val gripGate = remember { GripGate() }
-    val dockTouch = if (!fullscreenMusicBarEnabled && route == "home") {
+    val dockTouch = if (!fullscreenMusicBarEnabled && route == "home" && !stampMode) {
         val grip = remember { GripContact() }
         ObserveGripSensors(grip)
         Modifier.observeMusicBarSide(dockLeft, grip, gripGate)
@@ -349,8 +351,8 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
     androidx.compose.runtime.CompositionLocalProvider(LocalGripGate provides gripGate,
         LocalPlayerClearance provides clearance) {
     LyricsViewportHost(bridge) {
-    AppCornerWindows(bridge,modifier=dockTouch,playerInFront=fullscreenMusicBarEnabled && route=="home" && playerInFront,player={
-        if (route == "home") {
+    AppCornerWindows(bridge,modifier=dockTouch,playerInFront=!stampMode && fullscreenMusicBarEnabled && route=="home" && playerInFront,player={
+        if (route == "home" && !stampMode) {
             if (fullscreenMusicBarEnabled) MusicBar(bridge,shell.playback,playerFrost,playerExpanded,{playerExpanded=it},
                 toggle,action,playerProgress,screenCorner)
             else MusicBarBubble(bridge,shell.playback,playerFrost,playerExpanded,{playerExpanded=it},toggle,action,
