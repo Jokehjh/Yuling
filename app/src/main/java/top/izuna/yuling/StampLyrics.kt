@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -184,8 +185,11 @@ internal fun StampLyrics(
     // 没自定义过的时候跟着主题走：浅色模式是墨黑，深色模式（纯黑底）是浅色。
     val sungDefault = if (dark) Color(0xFFF5F3EF) else Color(0xFF1C1917)
     val unsungDefault = if (dark) Color(0xFF9C9995) else Color(0xFF8A8785)
+    // 深色底是纯黑：自定义色若偏暗（比如深蓝、暗橄榄），在黑上唱过的行根本看不清，
+    // 这里按色相往白里提亮到能读的亮度，颜色还是他自己选的，只是变浅。
     val sungColor = remember(options.sungColor, dark) {
-        parseLyricColor(options.sungColor)?.let { Color(it) } ?: sungDefault
+        val picked = parseLyricColor(options.sungColor)?.let { Color(it) } ?: sungDefault
+        if (dark) liftForDark(picked) else picked
     }
     val unsungColor = remember(options.unsungColor, dark) {
         parseLyricColor(options.unsungColor)?.let { Color(it) } ?: unsungDefault
@@ -390,6 +394,27 @@ internal fun StampLyrics(
             )
         }
 
+        // 外语歌的翻译：贴在频谱条上方居中，小字淡色，不挤歌词的景深行距。
+        val currentTranslation = lines.getOrNull(current)?.translation?.trim().orEmpty()
+        if (currentTranslation.isNotEmpty()) {
+            BasicText(
+                text = currentTranslation,
+                style = TextStyle(
+                    color = unsungColor.copy(alpha = 0.92f),
+                    fontSize = (if (landscape) 14f * unit else 11.4f * unit).coerceIn(9f, 20f).sp,
+                    lineHeight = (if (landscape) 19f * unit else 15.5f * unit).coerceIn(12f, 27f).sp,
+                    fontFamily = FontFamily.Serif,
+                    textAlign = TextAlign.Center,
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(if (landscape) 0.6f else 0.72f)
+                    .padding(bottom = screenH * (if (landscape) 0.105f else 0.075f) + 26.dp),
+            )
+        }
+
         val spectrumColor = remember(options.spectrumColor, dark) {
             parseLyricColor(options.spectrumColor)?.let { Color(it) }
                 ?: if (dark) Color(0xFFEDEAE5) else Color(0xFF44403C)
@@ -527,6 +552,19 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
             )
         }
     }
+}
+
+/** 深色模式下把偏暗的歌词色按色相往白里提，直到在黑底上够亮。 */
+private fun liftForDark(color: Color): Color {
+    val lum = (0.299f * color.red + 0.587f * color.green + 0.114f * color.blue).coerceIn(0f, 0.999f)
+    if (lum >= 0.78f) return color
+    val t = ((0.82f - lum) / (1f - lum)).coerceIn(0f, 1f)
+    return Color(
+        red = color.red + (1f - color.red) * t,
+        green = color.green + (1f - color.green) * t,
+        blue = color.blue + (1f - color.blue) * t,
+        alpha = color.alpha,
+    )
 }
 
 /**
