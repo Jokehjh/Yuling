@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -76,14 +77,6 @@ internal data class StampOptions(
     val fontScale: Float = 1f,
     val activeStart: String = "#F2A6DC",
     val activeEnd: String = "#B48BE6",
-)
-
-private val STAMP_SKY = listOf(
-    0.00f to Color(0xFFE9F2F7),
-    0.26f to Color(0xFFD8E7EF),
-    0.52f to Color(0xFFBED4E2),
-    0.76f to Color(0xFF9FBACD),
-    1.00f to Color(0xFF86A0B4),
 )
 
 private val STAMP_INK = Color(0xFF26313B)
@@ -123,7 +116,8 @@ internal fun StampLyrics(
         val landscape = screenW.value > screenH.value * 1.15f
         val fontBase = if (landscape) screenH.value * 0.74f else screenW.value
         val unit = fontBase / 393f
-        val lyricSp = ((if (landscape) 20f else 22f) * unit * options.fontScale).coerceIn(11f, 40f)
+        val safeScale = options.fontScale.takeIf { it.isFinite() && it > 0.25f } ?: 1f
+        val lyricSp = ((if (landscape) 20f else 22f) * unit * safeScale).coerceIn(11f, 40f)
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
         val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
@@ -191,18 +185,36 @@ internal fun StampLyrics(
                 .size(if (landscape) screenH * 0.3f else screenW * 0.235f),
         )
 
-        // 歌词：整列按当前行居中的位置整体上移。整块从标题下方开始，超出的直接裁掉。
+        // 歌词：整列按当前行居中的位置整体上移；整块从标题下方裁到频谱上方，超出的直接裁掉。
         Box(
             Modifier
                 .fillMaxSize()
                 .padding(top = lyricTop, bottom = screenH * (if (landscape) 0.185f else 0.1f))
                 .clipToBounds(),
         ) {
+            if (lines.isEmpty()) {
+                BasicText(
+                    "歌词加载中…",
+                    style = TextStyle(
+                        color = STAMP_ARTIST.copy(alpha = 0.7f),
+                        fontSize = (12f * unit).coerceIn(10f, 18f).sp,
+                        fontFamily = FontFamily.Serif,
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = sidePad, top = rowH.dp * 0.4f),
+                )
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .offset { IntOffset(0, scroll.value.roundToInt()) },
+                    .offset {
+                        val dy = scroll.value
+                        IntOffset(0, if (dy.isFinite()) dy.roundToInt() else 0)
+                    },
             ) {
+                // 行距靠上下内边距撑开，比固定行高稳，字永远不会被行框吃掉。
+                val gapV = ((rowH - lyricSp * 1.32f) / 2f).coerceAtLeast(0f)
                 lines.forEachIndexed { index, line ->
                     val distance = index - current
                     // 跟莫奈一样：唱过的行实，往下逐行淡下去。
@@ -215,40 +227,34 @@ internal fun StampLyrics(
                         distance == 4 -> 0.24f
                         else -> 0.14f
                     }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(rowH.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        BasicText(
-                            line.text.ifBlank { " " },
-                            style = TextStyle(
-                                color = STAMP_INK,
-                                fontSize = lyricSp.sp,
-                                lineHeight = (lyricSp * 1.3f).sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(start = sidePad)
-                                .width(lyricWidth)
-                                .graphicsLayer {
-                                    this.alpha = alpha
-                                    // 当前行要横向渐变上色：先画字形再拿渐变 SrcIn 蒙上去。
-                                    compositingStrategy = if (distance == 0) CompositingStrategy.Offscreen
-                                    else CompositingStrategy.Auto
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    if (distance == 0) {
-                                        drawRect(brush = gradient, blendMode = BlendMode.SrcIn)
-                                    }
-                                },
+                    // 当前行整行粉紫渐变（brush 直接给文字，不叠离屏图层）。
+                    val style = if (distance == 0) {
+                        TextStyle(
+                            brush = gradient,
+                            fontSize = lyricSp.sp,
+                            lineHeight = (lyricSp * 1.32f).sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Normal,
+                        )
+                    } else {
+                        TextStyle(
+                            color = STAMP_INK,
+                            fontSize = lyricSp.sp,
+                            lineHeight = (lyricSp * 1.32f).sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Normal,
                         )
                     }
+                    BasicText(
+                        line.text.ifBlank { " " },
+                        style = style,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(start = sidePad, top = gapV.dp, bottom = gapV.dp)
+                            .width(lyricWidth)
+                            .graphicsLayer { this.alpha = alpha },
+                    )
                 }
             }
         }
@@ -263,51 +269,101 @@ internal fun StampLyrics(
     }
 }
 
-/** 天空纸面：竖向渐变、一条斜雾、右上折痕和半个大邮戳。 */
+/** 天空纸面：渐变走带 dither 的位图，避免逐阶色带被看成噪点；折痕和邮戳照旧用矢量画。 */
 @Composable
 private fun StampBackdrop(modifier: Modifier, landscape: Boolean) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(
-            Brush.verticalGradient(STAMP_SKY.map { it.second }, startY = 0f, endY = h),
-            size = size,
-        )
-        // 斜向薄雾，压在画面中段，让上下渐变不至于像纯色板。
-        drawRect(
-            Brush.linearGradient(
-                colors = listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0f)),
-                start = Offset(w * 0.1f, h * 0.62f),
-                end = Offset(w * 0.95f, h * 0.34f),
-            ),
-            size = size,
-        )
-        drawRect(
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFF6D8AA2).copy(alpha = 0f), Color(0xFF6D8AA2).copy(alpha = 0.22f)),
-                startY = h * 0.88f,
-                endY = h,
-            ),
-            size = size,
-        )
-        // 折痕 + 半个更大的邮戳：竖屏放右上、横屏也放右上（横屏邮票更靠角，不会压住）。
-        rotate(degrees = if (landscape) -14f else -18f, pivot = Offset(w, h * 0.03f)) {
-            repeat(3) { i ->
-                val y = h * (0.012f + i * (if (landscape) 0.03f else 0.016f))
-                drawLine(
-                    color = Color(0xFF5B7186).copy(alpha = 0.16f),
-                    start = Offset(w * (if (landscape) 0.7f else 0.58f), y),
-                    end = Offset(w * 1.02f, y + h * 0.006f),
-                    strokeWidth = 1.6f.dp.toPx(),
-                )
+    Box(modifier) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val hPx = with(LocalDensity.current) { maxHeight.toPx().roundToInt().coerceIn(2, 4096) }
+            val sky = remember(hPx) { skyPaperBitmap(hPx) }
+            val mist = remember { mistBitmap() }
+            val shade = remember(hPx) { bottomShadeBitmap(hPx) }
+            Canvas(Modifier.fillMaxSize()) {
+                val dst = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+                drawImage(sky, dstSize = dst)
+                drawImage(mist, dstSize = dst)
+                drawImage(shade, dstSize = dst)
             }
         }
-        drawPostmark(
-            center = Offset(w * 0.965f, h * (if (landscape) 0.02f else 0.048f)),
-            radius = if (landscape) h * 0.2f else w * 0.155f,
-            color = Color(0xFF5B7186).copy(alpha = 0.12f),
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            // 折痕 + 半个更大的邮戳。
+            rotate(degrees = if (landscape) -14f else -18f, pivot = Offset(w, h * 0.03f)) {
+                repeat(3) { i ->
+                    val y = h * (0.012f + i * (if (landscape) 0.03f else 0.016f))
+                    drawLine(
+                        color = Color(0xFF5B7186).copy(alpha = 0.16f),
+                        start = Offset(w * (if (landscape) 0.7f else 0.58f), y),
+                        end = Offset(w * 1.02f, y + h * 0.006f),
+                        strokeWidth = 1.6f.dp.toPx(),
+                    )
+                }
+            }
+            drawPostmark(
+                center = Offset(w * 0.965f, h * (if (landscape) 0.02f else 0.048f)),
+                radius = if (landscape) h * 0.2f else w * 0.155f,
+                color = Color(0xFF5B7186).copy(alpha = 0.12f),
+            )
+        }
+    }
+}
+
+private const val SKY_TOP = 0xFFE9F2F7.toInt()
+private const val SKY_A = 0xFFD8E7EF.toInt()
+private const val SKY_B = 0xFFBED4E2.toInt()
+private const val SKY_C = 0xFF9FBACD.toInt()
+private const val SKY_BOTTOM = 0xFF86A0B4.toInt()
+
+/** 竖向天空渐变：宽 8px 的窄条，逐像素带抖动，拉伸后没有任何色带。 */
+private fun skyPaperBitmap(h: Int): ImageBitmap {
+    val w = 8
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint().apply {
+        isDither = true
+        shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, h.toFloat(),
+            intArrayOf(SKY_TOP, SKY_A, SKY_B, SKY_C, SKY_BOTTOM),
+            floatArrayOf(0f, 0.26f, 0.52f, 0.76f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
         )
     }
+    android.graphics.Canvas(bmp).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    return bmp.asImageBitmap()
+}
+
+/** 斜向薄雾：小图带抖动，拉伸后是柔和的一道，不会出现阶梯。 */
+private fun mistBitmap(): ImageBitmap {
+    val n = 96
+    val bmp = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint().apply {
+        isDither = true
+        shader = android.graphics.LinearGradient(
+            0f, n.toFloat(), n.toFloat(), 0f,
+            intArrayOf(0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0.1f, 0.5f, 0.95f),
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
+    android.graphics.Canvas(bmp).drawRect(0f, 0f, n.toFloat(), n.toFloat(), paint)
+    return bmp.asImageBitmap()
+}
+
+/** 底部压一层灰蓝，让天空收得住。 */
+private fun bottomShadeBitmap(h: Int): ImageBitmap {
+    val w = 4
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint().apply {
+        isDither = true
+        shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, h.toFloat(),
+            intArrayOf(0x006D8AA2, 0x386D8AA2),
+            floatArrayOf(0.86f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
+    android.graphics.Canvas(bmp).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    return bmp.asImageBitmap()
 }
 
 /** 半透明圆形邮戳：双环、中间一颗星、环里几段小字。 */
