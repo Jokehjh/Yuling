@@ -85,7 +85,6 @@ internal object LyricsStyleStore {
                 .getString("lyricsStyle", "monet")
             style = when (saved) {
                 "nebbia" -> "nebbia"
-                "candy" -> "candy"
                 "hanabi" -> "hanabi"
                 "stamp" -> "stamp"
                 else -> "monet"
@@ -97,7 +96,6 @@ internal object LyricsStyleStore {
     fun set(context: Context, next: String) {
         val normalized = when (next) {
             "nebbia" -> "nebbia"
-            "candy" -> "candy"
             "hanabi" -> "hanabi"
             "stamp" -> "stamp"
             else -> "monet"
@@ -116,7 +114,6 @@ internal class MonetPreferences(context: Context) {
     private val store = appContext.getSharedPreferences("monet_lyrics", Context.MODE_PRIVATE)
     val defaults = MonetOptions(fontScale = 1.2f, keywordColoring = true, showDescription = true,
         showSpectrum = true, lineSpectrum = false, rainbowLyrics = false, rainbowBars = false)
-    val candyDefaults = CandyOptions()
     val hanabiDefaults = HanabiOptions()
 
     init {
@@ -125,8 +122,6 @@ internal class MonetPreferences(context: Context) {
         // 否则升级上来的人会一直卡在紫金、自定义色看着不起作用。
         if (store.getBoolean("rainbowLyrics", false)) store.edit().putBoolean("rainbowLyrics", false).apply()
     }
-    var candy by mutableStateOf(readCandy())
-        private set
     var hanabi by mutableStateOf(readHanabi())
         private set
     val nebbiaDefaults = NebbiaOptions(fontScale = 1.0f, strokeWidth = 0.09f, writeSpeed = 1.0f,
@@ -202,13 +197,6 @@ internal class MonetPreferences(context: Context) {
         LyricsStyleStore.set(appContext, next)
     }
 
-    private fun readCandy(): CandyOptions = candyDefaults.copy(
-        flightSpeed = store.getFloat("candyFlightSpeed", candyDefaults.flightSpeed),
-        depth = store.getFloat("candyDepth", candyDefaults.depth),
-        spring = store.getFloat("candySpring", candyDefaults.spring),
-        beat = store.getFloat("candyBeat", candyDefaults.beat),
-        transparent = store.getBoolean("candyTransparent", candyDefaults.transparent),
-        renderScale = store.getFloat("candyScale", candyDefaults.renderScale))
 
     /**
      * 0.4.2 之前的「烟花」默认值是我按当时缺封面搭的（拼贴 0、色块 92%、整体辉光 1.0…），
@@ -257,19 +245,6 @@ internal class MonetPreferences(context: Context) {
             .putBoolean("hanabiLaunches", next.launches)
             .putBoolean("hanabiFrame", next.overlayFrame)
             .putBoolean("hanabiTextOnly", next.textOnly)
-            .apply()
-    }
-
-    fun updateCandy(next: CandyOptions) {
-        if (next == candy) return
-        candy = next
-        store.edit()
-            .putFloat("candyFlightSpeed", next.flightSpeed)
-            .putFloat("candyDepth", next.depth)
-            .putFloat("candySpring", next.spring)
-            .putFloat("candyBeat", next.beat)
-            .putBoolean("candyTransparent", next.transparent)
-            .putFloat("candyScale", next.renderScale)
             .apply()
     }
 
@@ -400,11 +375,9 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 val style = settings.style
                 val isNebbia = style == "nebbia"
-                val isCandy = style == "candy"
                 val isHanabi = style == "hanabi"
                 val isStamp = style == "stamp"
                 val nebbia = settings.nebbia
-                val candy = settings.candy
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     LyricsStylePicker(style) { settings.updateStyle(it) }
                     val app = FoliaApp.from(LocalContext.current)
@@ -580,42 +553,6 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             },
                             onDone = { open = false },
                         )
-                    } else if (isCandy) {
-                        LyricsCardGroup("糖果派对") {
-                            LyricsSlider("穿梭速度", "${(candy.flightSpeed * 100).roundToInt()}%",
-                                candy.flightSpeed, 0.55f..1.2f) {
-                                settings.updateCandy(candy.copy(flightSpeed = (it * 20).roundToInt() / 20f))
-                            }
-                            LyricsDivider()
-                            LyricsSlider("纵深距离", "${(candy.depth * 100).roundToInt()}%",
-                                candy.depth, 0.55f..1.65f) {
-                                settings.updateCandy(candy.copy(depth = (it * 20).roundToInt() / 20f))
-                            }
-                            LyricsDivider()
-                            LyricsSlider("文字弹性", "${(candy.spring * 100).roundToInt()}%",
-                                candy.spring, 0f..1.5f) {
-                                settings.updateCandy(candy.copy(spring = (it * 20).roundToInt() / 20f))
-                            }
-                            LyricsDivider()
-                            LyricsSlider("唱词律动", "${(candy.beat * 100).roundToInt()}%",
-                                candy.beat, 0f..1.5f) {
-                                settings.updateCandy(candy.copy(beat = (it * 20).roundToInt() / 20f))
-                            }
-                        }
-                        LyricsCardGroup("画面") {
-                            MonetSwitch("透明背景", candy.transparent) {
-                                settings.updateCandy(candy.copy(transparent = it))
-                            }
-                            LyricsDivider()
-                            LyricsSegmentedRow("渲染精度", "省电", "清晰", candy.renderScale >= 0.9f) {
-                                settings.updateCandy(candy.copy(renderScale = if (it) 1f else 0.8f))
-                            }
-                        }
-                        LyricsFooterActions(
-                            resetEnabled = true,
-                            onReset = { settings.updateCandy(settings.candyDefaults) },
-                            onDone = { open = false },
-                        )
                     } else {
                         LyricsCardGroup("排版与频谱") {
                             LyricsSlider("歌词字号", "${(options.fontScale * 100).roundToInt()}%",
@@ -775,14 +712,6 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StylePreviewCard(
-                title = "糖果派对",
-                subtitle = "Candy",
-                selected = style == "candy",
-                variant = "candy",
-                modifier = Modifier.weight(1f),
-                onClick = { onSelect("candy") },
-            )
-            StylePreviewCard(
                 title = "烟花",
                 subtitle = "Hanabi",
                 selected = style == "hanabi",
@@ -815,7 +744,6 @@ private fun StylePreviewCard(
     onClick: () -> Unit,
 ) {
     val nebbia = variant == "nebbia"
-    val candy = variant == "candy"
     val hanabi = variant == "hanabi"
     val stamp = variant == "stamp"
     val accent = MaterialTheme.colorScheme.primary
@@ -831,20 +759,17 @@ private fun StylePreviewCard(
     val shape = RoundedCornerShape(16.dp)
     val bgBrush = when {
         nebbia -> Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
-        candy -> Brush.linearGradient(listOf(Color(0xFFFDE7F3), Color(0xFFE9E4FF), Color(0xFFDFF6F3)))
         hanabi -> Brush.linearGradient(listOf(Color(0xFF0B0D24), Color(0xFF1B1F44), Color(0xFF2A1B3D)))
         stamp -> Brush.linearGradient(listOf(Color(0xFFE9F2F7), Color(0xFFC6DBE8), Color(0xFF8FA9BD)))
         else -> Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
     }
     val textPrimary = when {
         nebbia || hanabi -> Color(0xFFF4F6FA)
-        candy -> Color(0xFF3B2B3F)
         stamp -> Color(0xFF20272E)
         else -> Color(0xFF1C1917)
     }
     val textSecondary = when {
         nebbia || hanabi -> Color(0xFFA8B5CC)
-        candy -> Color(0xFF8A6E93)
         stamp -> Color(0xFF66737F)
         else -> Color(0xFF78716C)
     }
@@ -906,23 +831,6 @@ private fun StylePreviewCard(
                 }
                 drawCircle(Color(0x99FFFFFF), radius = size.height * 0.06f,
                     center = Offset(size.width * 0.80f, size.height * 0.28f))
-            } else if (candy) {
-                // Sugar pearls and a soft candy sheen on pastel glass.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x66FFFFFF), Color.Transparent),
-                        center = Offset(size.width * 0.30f, size.height * 0.26f),
-                        radius = size.height * 0.62f,
-                    ),
-                    radius = size.height * 0.62f,
-                    center = Offset(size.width * 0.30f, size.height * 0.26f),
-                )
-                drawCircle(Color(0x99FFFFFF), radius = size.height * 0.13f,
-                    center = Offset(size.width * 0.82f, size.height * 0.32f))
-                drawCircle(Color(0x55FF9EC7), radius = size.height * 0.09f,
-                    center = Offset(size.width * 0.72f, size.height * 0.72f))
-                drawCircle(Color(0x5566D9F2), radius = size.height * 0.07f,
-                    center = Offset(size.width * 0.90f, size.height * 0.66f))
             } else {
                 // Subtle editorial layout lines on warm paper.
                 drawRoundRect(

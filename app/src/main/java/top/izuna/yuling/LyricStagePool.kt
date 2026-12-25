@@ -8,15 +8,14 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 
 /**
- * 歌词舞台池：糖果 / 烟花的 WebView 建一次就不再拆。
+ * 歌词舞台池：烟花的 WebView 建一次就不再拆。
  *
  * 以前每次进播放页都新建 WebView、退出就 destroy：内核要重载、页面要重新解析、着色器要重新编译，
- * 表现出来就是「点进糖果要等半天，还要先看一屏预热」。现在页面离开只是把舞台搬回窗口角落的
+ * 表现出来就是「点进烟花要等半天，还要先看一屏预热」。现在页面离开只是把舞台搬回窗口角落的
  * 1×1 宿主里（仍然 attached 在窗口上，GL 资源不会被回收），下次进来直接搬回页面 ——
  * 真正的建台子只发生在整个 App 的第一次（启动后空闲时预热）。
  */
 internal object LyricStagePool {
-    const val CANDY = "candy"
     const val HANABI = "hanabi"
 
     private var host: FrameLayout? = null
@@ -78,7 +77,6 @@ internal object LyricStagePool {
         if (!placed) {
             stages.remove(key)
             when (view) {
-                is CandyLyricsView -> view.release()
                 is HanabiLyricsView -> view.release()
             }
         }
@@ -101,7 +99,6 @@ internal object LyricStagePool {
         val view = stages.remove(key) ?: return
         (view.parent as? ViewGroup)?.removeView(view)
         when (view) {
-            is CandyLyricsView -> view.release()
             is HanabiLyricsView -> view.release()
         }
     }
@@ -113,10 +110,7 @@ internal object LyricStagePool {
         if (hostActivity != null && hostActivity !== activity) return
         stages.values.toList().forEach { view ->
             (view.parent as? ViewGroup)?.removeView(view)
-            when (view) {
-                is CandyLyricsView -> view.release()
-                is HanabiLyricsView -> view.release()
-            }
+            (view as? HanabiLyricsView)?.release()
         }
         stages.clear()
         host?.let { (it.parent as? ViewGroup)?.removeView(it) }

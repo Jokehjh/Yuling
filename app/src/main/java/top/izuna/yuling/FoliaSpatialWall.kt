@@ -152,7 +152,7 @@ internal fun FoliaSpatialWall(bridge: FoliaBridge,items: List<WallItem>,shell: S
                     val matches = key == playingKey || (card?.kind == "explore-song" &&
                         identities[key] == (playback.provider to playback.onlineId))
                     // 展开的这张卡本来就在放这首歌，那它现在就是整屏播放页：自动切到下一首之后也要
-                    // 继续用用户选的样式（糖果/烟花），不能因为 playingKey 换了一首就缩回原生渲染。
+                    // 继续用用户选的样式（烟花），不能因为 playingKey 换了一首就缩回原生渲染。
                     var player by remember(key) { mutableStateOf(false) }
                     if (matches) player = true
                     MonetLyrics(bridge, playback, dark, player, card?.kind == "fm")

@@ -96,7 +96,7 @@ pub(crate) struct Input {
 }
 
 /// 一帧音频电平，0..255，和 Web Audio 的 byte frequency data 同一量纲。
-/// 糖果派对与烟花的律动都吃这一份数据。
+/// 烟花的律动吃这一份数据。
 #[derive(uniffi::Record, Clone, Copy, Debug, Default)]
 pub struct AudioLevels {
     pub power: f64,

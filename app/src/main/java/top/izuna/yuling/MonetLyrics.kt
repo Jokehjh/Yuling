@@ -45,7 +45,7 @@ import kotlin.math.abs
 private val nebbiaStrokesInstalled = AtomicBoolean(false)
 
 /**
- * 舞台互斥：糖果/烟花渲染器是整屏常驻的，但同屏可以同时存在好几个 MonetLyrics 实例
+ * 舞台互斥：烟花的 WebView 渲染器是整屏常驻的，但同屏可以同时存在好几个 MonetLyrics 实例
  * （播放页 selected=true 起舞台，空间墙卡片 / 收藏详情 selected=false 仍按选中的样式走原生
  * 莫奈分支画 ticker）。两边一起画，用户看到的就是「莫奈的多行歌词叠在烟花上」。
  * 舞台一旦挂上就登记占用，其余实例整体停渲染，只留舞台这一套。
@@ -79,30 +79,28 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val context = LocalContext.current
     val settings = remember(context) { MonetPreferences(context) }
     val isNebbia = settings.style == "nebbia"
-    val isCandy = settings.style == "candy"
     val isHanabi = settings.style == "hanabi"
     val isStamp = settings.style == "stamp"
-    // 糖果派对的画布是常驻的：换歌时别把「加载中」整屏糊回去，等引擎自己报状态。
-    var status by remember(if (isCandy) Unit else source) { mutableIntStateOf(0) }
+    var status by remember(source) { mutableIntStateOf(0) }
     val viewport = LocalLyricsViewport.current
     // 卡片里的歌词仍是原生渲染：一页一个 WebView 就够了，小卡片不值得再起一个。
-    val candyStage = (isCandy || isHanabi) && selected
-    // 舞台占用：只有 candyStage 实例去抢，卡片/背景实例只负责避让，免得抢掉真正该显示的那一套。
+    val stage = isHanabi && selected
+    // 舞台占用：只有舞台实例去抢，卡片/背景实例只负责避让，免得抢掉真正该显示的那一套。
     val stageToken = remember { Any() }
-    val stageBusy = !candyStage && LyricStageOccupancy.holder != null
-    DisposableEffect(candyStage) {
-        if (candyStage) LyricStageOccupancy.holder = stageToken
+    val stageBusy = !stage && LyricStageOccupancy.holder != null
+    DisposableEffect(stage) {
+        if (stage) LyricStageOccupancy.holder = stageToken
         onDispose { if (LyricStageOccupancy.holder === stageToken) LyricStageOccupancy.holder = null }
     }
-    val effectiveDark = isNebbia || (dark && !candyStage)
+    val effectiveDark = isNebbia || (dark && !stage)
     val ground = when {
-        candyStage -> Color(0xFF0D0A18)
+        stage -> Color(0xFF0D0A18)
         isNebbia -> Color(0xFF0A0D14)
         isStamp -> Color(0xFFBED4E2)
         dark -> Color(0xFF09090B)
         else -> Color(0xFFF9F7F3)
     }
-    var failure by remember(if (isCandy) Unit else source) { mutableStateOf<String?>(null) }
+    var failure by remember(source) { mutableStateOf<String?>(null) }
     LaunchedEffect(isNebbia) {
         if (isNebbia && nebbiaStrokesInstalled.compareAndSet(false, true)) {
             withContext(Dispatchers.IO) {
@@ -161,12 +159,12 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val frost = rememberFrostBackdrop()
     Box(Modifier.fillMaxSize().background(ground)) {
         // The settings surface stays outside its source throughout expansion and reversal.
-        // The candy scene is a WebView, which cannot be recorded into the frost layer, so its
+        // The stage scene is a WebView, which cannot be recorded into the frost layer, so its
         // glass panels fall back to the tinted surface instead of blurring a blank source.
         // 自定义背景已整块下线，画布回到纸色（或有声源的封面底）。
         LaunchedEffect(posterView) { posterView?.clearBackdrop() }
-        Box(if (candyStage) Modifier.fillMaxSize() else Modifier.fillMaxSize().frostSource(frost)) {
-            if (isHanabi && candyStage) {
+        Box(if (stage) Modifier.fillMaxSize() else Modifier.fillMaxSize().frostSource(frost)) {
+            if (isHanabi && stage) {
                 HanabiLyrics(
                     bridge = bridge,
                     playback = playback,
@@ -188,21 +186,6 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                     onStatus = { result -> status = result; onStatus(result) },
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else if (candyStage) {
-                CandyLyrics(
-                    bridge = bridge,
-                    playback = playback,
-                    options = settings.candy,
-                    active = rendering && source != null,
-                    modifier = Modifier.fillMaxSize(),
-                    onStatus = { result ->
-                        // 换歌后重新画起来就把上一次的错误提示撤掉。
-                        if (result == 1) failure = null
-                        status = result
-                        onStatus(result)
-                    },
-                    onFailure = { message -> failure = message },
-                )
             } else {
                 AndroidView(factory = { MonetPosterView(it, bridge).also { view -> posterView = view } }, modifier = Modifier.fillMaxSize(),
                     onRelease = { if (posterView === it) posterView = null; it.release() }, update = {
@@ -222,22 +205,22 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                             }
                         }
                         it.report = { result -> status = result; onStatus(result) }
-                        // 卡片预览始终交给原生渲染：样式选成糖果派对时也让 Rust 按莫奈画，
+                        // 卡片预览始终交给原生渲染：舞台样式也让 Rust 按莫奈画，
                         // 否则卡片会因为没有 ticker 而只剩背景。
-                        it.update(source, playback, dark, if (isCandy || isHanabi) "monet" else settings.style,
+                        it.update(source, playback, dark, if (isHanabi) "monet" else settings.style,
                             settings.value, settings.nebbia, rendering, viewport, settings.particleDrift)
                         it.applyLyricColor(settings.lyricColorActive, settings.lyricColorPending)
                     })
             }
-            // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden. The candy scene has nothing to scroll, so it toggles the chrome from a full-size catcher.
-            if (controlsVisible && (isNebbia || candyStage || isStamp) && (tapToHideEnabled || chromeHidden)) {
-                Box(Modifier.fillMaxSize().pointerInput(navigation, isNebbia, candyStage, tapToHideEnabled) {
+            // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden. The stage scene has nothing to scroll, so it toggles the chrome from a full-size catcher.
+            if (controlsVisible && (isNebbia || stage || isStamp) && (tapToHideEnabled || chromeHidden)) {
+                Box(Modifier.fillMaxSize().pointerInput(navigation, isNebbia, stage, tapToHideEnabled) {
                     detectTapGestures {
                         navigation?.let { nav ->
                             if (nav.nebbiaChromeHidden) {
                                 nav.nebbiaChromeHidden = false
                                 nav.bumpNebbiaInteraction()
-                            } else if ((isNebbia || candyStage) && tapToHideEnabled) {
+                            } else if ((isNebbia || stage) && tapToHideEnabled) {
                                 nav.nebbiaChromeHidden = true
                                 nav.bumpNebbiaInteraction()
                             }
@@ -247,23 +230,23 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
             }
             // 莫奈不铺全屏点击层：横屏收起后那颗圆形头像是常驻的，铺一层会把它盖住点不开。
             // 空白处唤回控制交给 ticker 的空白点击（onBackgroundTap），它只在歌词区内生效。
-            // 糖果派对冷启时页面还在引导：这时候整屏大字「加载中…」看着像卡死，直接留底色。
-            val candyBooting = candyStage && source != null && status == 0
-            if ((source == null || status != 1) && !candyBooting) {
-                val background = if (!candyStage && source != null && status == 2) Color.Transparent else ground
+            // 舞台冷启时页面还在引导：这时候整屏大字「加载中…」看着像卡死，直接留底色。
+            val stageBooting = stage && source != null && status == 0
+            if ((source == null || status != 1) && !stageBooting) {
+                val background = if (!stage && source != null && status == 2) Color.Transparent else ground
                 Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(when {
                             source == null -> bridge.t("ui.noTrack")
-                            failure != null -> "糖果派对渲染失败：$failure"
+                            failure != null -> "舞台渲染失败：$failure"
                             status == 2 -> bridge.t("ui.noLyricsAvailable")
                             status == 3 -> bridge.t("playlist.loadFailed").replace("{{error}}", bridge.t("ui.visualizer"))
                             status == 5 -> bridge.t("playlist.loadFailed").replace("{{error}}", bridge.t("localMusic.lyrics"))
                             else -> bridge.t("home.loading")
                         }, color = if (effectiveDark) Color(0xFFB8B8BD) else Color(0xFF8C7F92), fontSize = 15.sp)
-                        // 重试按钮只对原生海报有效：糖果舞台的重试走引擎自己的启动重试与上下文重建，
-                        // 而 posterView 在糖果模式下从来不会被创建（是 null），点这个按钮什么都不会发生。
-                        if (source != null && (status == 3 || status == 5) && !candyStage) {
+                        // 重试按钮只对原生海报有效：舞台的重试走引擎自己的启动重试与上下文重建，
+                        // 而 posterView 在舞台模式下从来不会被创建（是 null），点这个按钮什么都不会发生。
+                        if (source != null && (status == 3 || status == 5) && !stage) {
                             TextButton(onClick = { posterView?.retryLyrics() }) { Text(bridge.t("search.retry")) }
                         }
                     }
