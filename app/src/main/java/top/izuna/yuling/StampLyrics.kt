@@ -400,17 +400,17 @@ internal fun StampLyrics(
 }
 
 /**
- * 邮票页的背景：把当前这首歌的封面去色、压到 72×72 再拉满全屏 —— 小图放大自带的柔化就是水汽，
- * 上面盖一层缓慢漂移的柔光带和几道水纹，看起来像灰调的水在背景里流。
- * 没有封面时退回原来的天空纸面，不至于开天窗。
+ * 邮票页的背景：从当前这首歌的封面取一个主色，直接铺成纯色底（不拿封面图当底，封面上的字不会透出来），
+ * 再用同色系的柔光带和几道水纹缓慢流动，看起来像有水流过。
+ * 没有封面时退回中性浅色，不是固定蓝。
  */
 @Composable
 private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBitmap?) {
-    val washed = remember(cover) { cover?.let { washedBackdropBitmap(it) } }
-    // 每首歌自己的底色：从封面里取一个主色，压成很淡的一层调子，换歌就换色。
-    val tint = remember(cover) { cover?.let { coverTint(it) } } ?: Color(0xFF7FA3BC)
+    val palette = remember(cover) { cover?.let { coverTint(it) } }
+    val base = palette?.first ?: Color(0xFFE9EFF4)
+    val accent = palette?.second ?: Color(0xFFC2D5E2)
     val flow = remember { mutableStateOf(0f) }
-    LaunchedEffect(washed) {
+    LaunchedEffect(cover) {
         var previous = 0L
         while (true) {
             withFrameNanos { now ->
@@ -423,54 +423,36 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
     }
     val phase = flow.value
     BoxWithConstraints(modifier) {
-        val hPx = with(LocalDensity.current) { maxHeight.toPx().roundToInt().coerceIn(2, 8192) }
-        val sky = remember(hPx) { skyPaperBitmap(hPx) }
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            if (washed != null) {
-                drawImage(
-                    washed,
-                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                )
-                // 封面去色后压上这首歌的主色，再整体提亮：每首歌底色都不一样，但都很淡。
-                drawRect(color = tint.copy(alpha = 0.30f))
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.50f),
-                            Color.White.copy(alpha = 0.58f),
-                            tint.copy(alpha = 0.16f),
-                            tint.copy(alpha = 0.26f),
-                        ),
-                        startY = 0f,
-                        endY = h,
-                    ),
-                )
-            } else {
-                drawImage(sky, dstSize = IntSize(w.roundToInt().coerceAtLeast(1), hPx))
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0x006D8AA2), Color(0x386D8AA2)),
-                        startY = h * 0.86f,
-                        endY = h,
-                    ),
-                )
-            }
 
-            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏，不上下翻腾。
+            // 纯色底：这首歌封面取出来的颜色。
+            drawRect(color = base)
+            // 一点点体积，别是一块死平的颜色：上面亮一点，下面沉一点。
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.26f),
+                        Color.White.copy(alpha = 0.05f),
+                        Color(0xFF2F3B47).copy(alpha = 0.05f),
+                    ),
+                    startY = 0f,
+                    endY = h,
+                ),
+            )
+
+            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏，白与同色系深一点的色交替。
             repeat(5) { k ->
                 val drift = ((phase * (0.050f + k * 0.012f) + k * 0.19f) % 1.35f) - 0.18f
                 val cx = drift * w
                 val cy = h * (0.16f + 0.19f * k) +
                     kotlin.math.sin(phase * 0.7f + k * 1.9f) * h * 0.035f
                 val radius = h * (0.30f + 0.07f * (k % 3))
+                val glow = if (k % 2 == 0) Color.White else accent
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            androidx.compose.ui.graphics.lerp(Color.White, tint, 0.35f).copy(alpha = 0.20f),
-                            Color.Transparent,
-                        ),
+                        colors = listOf(glow.copy(alpha = if (k % 2 == 0) 0.15f else 0.12f), Color.Transparent),
                         center = Offset(cx, cy),
                         radius = radius,
                     ),
@@ -499,7 +481,7 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
                 }
                 drawPath(
                     path,
-                    androidx.compose.ui.graphics.lerp(Color.White, tint, 0.55f).copy(alpha = 0.22f),
+                    androidx.compose.ui.graphics.lerp(Color.White, accent, 0.45f).copy(alpha = 0.28f),
                     style = Stroke(width = 1.1f.dp.toPx()),
                 )
             }
@@ -525,8 +507,11 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
     }
 }
 
-/** 从封面取主色：缩到 8×8 求平均，丢掉过暗过亮的像素，再压到很高的明度、很低的饱和度。 */
-private fun coverTint(cover: ImageBitmap): Color {
+/**
+ * 从封面取主色：缩到 8×8 求平均，丢掉纯黑纯白，再转 HSV 出两个色 ——
+ * first 是铺底用的纯色（低饱和高明度），second 是同色相浓一点的色，用来做流动的柔光。
+ */
+private fun coverTint(cover: ImageBitmap): Pair<Color, Color> {
     val side = 8
     val small = android.graphics.Bitmap.createScaledBitmap(cover.asAndroidBitmap(), side, side, true)
     var red = 0f
@@ -542,7 +527,6 @@ private fun coverTint(cover: ImageBitmap): Color {
             val g = android.graphics.Color.green(pixel) / 255f
             val b = android.graphics.Color.blue(pixel) / 255f
             val lum = 0.299f * r + 0.587f * g + 0.114f * b
-            // 纯黑纯白对"歌的色调"没贡献，直接跳过。
             if (lum < 0.06f || lum > 0.96f) continue
             red += r * a
             green += g * a
@@ -550,32 +534,15 @@ private fun coverTint(cover: ImageBitmap): Color {
             weight += a
         }
     }
-    if (weight <= 0f) return Color(0xFF7FA3BC)
+    if (weight <= 0f) return Color(0xFFE9EFF4) to Color(0xFFC2D5E2)
     red /= weight
     green /= weight
     blue /= weight
     val hsv = FloatArray(3)
     android.graphics.Color.RGBToHSV((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(), hsv)
-    // 饱和度压到 0.20、明度提到 0.93：是这首歌的颜色，但只是一层很淡的水。
-    val argb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.20f, 0.93f))
-    return Color(argb)
-}
-
-/** 封面去色：只取 72×72，拉满全屏时的那点模糊刚好当水汽，内存和 CPU 都可以忽略。 */
-private fun washedBackdropBitmap(cover: ImageBitmap): ImageBitmap {
-    val side = 72
-    val bitmap = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
-    val paint = android.graphics.Paint().apply {
-        isFilterBitmap = true
-        isDither = true
-        colorFilter = android.graphics.ColorMatrixColorFilter(
-            android.graphics.ColorMatrix().apply { setSaturation(0.12f) },
-        )
-    }
-    android.graphics.Canvas(bitmap).drawBitmap(
-        cover.asAndroidBitmap(), null, android.graphics.Rect(0, 0, side, side), paint,
-    )
-    return bitmap.asImageBitmap()
+    val baseArgb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.28f, 0.965f))
+    val accentArgb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.60f, 0.99f))
+    return Color(baseArgb) to Color(accentArgb)
 }
 
 /** 天空竖向渐变：宽 2px、高等于屏幕像素，绘制时纵向 1:1 不缩放；每行带抖动，色阶不会成条。 */
