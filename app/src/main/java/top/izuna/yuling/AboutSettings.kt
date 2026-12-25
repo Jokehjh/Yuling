@@ -83,8 +83,8 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                             status = if (percent >= 0) "正在下载 $percent%" else "正在下载…"
                         }
                         val file = withContext(Dispatchers.IO) {
-                            YulingUpdater.download(context, info.url, info.version, progress)
-                                ?: run { kotlinx.coroutines.delay(2_000); YulingUpdater.download(context, info.url, info.version, progress) }
+                            YulingUpdater.download(context, info.url, info.version, info.sha256, progress)
+                                ?: run { kotlinx.coroutines.delay(2_000); YulingUpdater.download(context, info.url, info.version, info.sha256, progress) }
                         }
                         busy = false
                         status = if (file == null) "下载失败：网络中断或安装包校验未通过，请稍后重试"

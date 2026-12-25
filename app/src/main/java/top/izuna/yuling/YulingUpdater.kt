@@ -3,6 +3,7 @@ package top.izuna.yuling
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -28,7 +29,7 @@ internal object YulingUpdater {
             .ifBlank { FALLBACK_SOURCE }
     }
 
-    data class Info(val version: String, val url: String, val notes: String)
+    data class Info(val version: String, val url: String, val notes: String, val sha256: String = "")
 
     /**
      * 通道加固（都踩过）：
@@ -61,7 +62,33 @@ internal object YulingUpdater {
         val json = JSONObject(manifestJson(text) ?: return null)
         val version = json.optString("version").ifBlank { return null }
         val url = json.optString("url").ifBlank { return null }
-        return Info(version, url, json.optString("notes"))
+        return Info(version, url, json.optString("notes"), json.optString("sha256"))
+    }
+
+    /**
+     * 安装包签名指纹（证书 DER 的 SHA-256）。
+     * 更新链路只比包名是不够的：任何人打一个同名 top.izuna.Yuling 都能被装上。
+     * 这里拿「当前已安装包的签名」跟「下载到的包」比，换签名也仍然成立。
+     */
+    private fun signatureOf(context: Context, path: String?): String? {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        }
+        val archive = runCatching {
+            context.packageManager.getPackageArchiveInfo(path ?: context.packageCodePath, flags)
+        }.getOrNull() ?: return null
+        val certificate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = archive.signingInfo ?: return null
+            if (signing.hasMultipleSigners()) signing.apkContentsSigners.firstOrNull()
+            else signing.signingCertificateHistory?.firstOrNull()
+        } else {
+            @Suppress("DEPRECATION") archive.signatures?.firstOrNull()
+        } ?: return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(certificate.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     /** 取出清单 JSON：优先 @@MANIFEST@@ 标记后的第一个完整对象，其次把整段当 JSON 试。 */
@@ -103,16 +130,24 @@ internal object YulingUpdater {
         return false
     }
 
-    fun download(context: Context, url: String, expectedVersion: String? = null, onProgress: (Int) -> Unit = {}): File? = runCatching {
+    fun download(context: Context, url: String, expectedVersion: String? = null,
+                 expectedSha256: String = "", onProgress: (Int) -> Unit = {}): File? = runCatching {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "Yuling-update.apk")
+        val installedSignature = signatureOf(context, null)
+        fun verified(file: File): Boolean {
+            if (file.length() <= 1_000_000L) return false
+            val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return false
+            if (archive.packageName != context.packageName) return false
+            if (expectedVersion != null && archive.versionName != expectedVersion) return false
+            if (expectedSha256.isNotBlank() && !sha256Of(file).equals(expectedSha256.trim(), ignoreCase = true)) return false
+            // 只比包名挡不住同名包：签名必须与当前安装的一致。
+            val candidate = signatureOf(context, file.absolutePath)
+            return installedSignature != null && candidate != null && candidate.equals(installedSignature, ignoreCase = true)
+        }
         // A previous attempt may already have fetched the very same build (for example the
         // install-permission prompt interrupted it); reuse it instead of pulling 40 MB again.
-        if (target.length() > 1_000_000L) {
-            val existing = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
-            if (existing?.packageName == context.packageName &&
-                (expectedVersion == null || existing.versionName == expectedVersion)) return@runCatching target
-        }
+        if (verified(target)) return@runCatching target
         dir.listFiles()?.forEach { it.delete() }
         val connection = open(url)
         try {
@@ -143,12 +178,26 @@ internal object YulingUpdater {
         } finally {
             connection.disconnect()
         }
-        if (target.length() <= 1_000_000L) throw IllegalStateException("downloaded ${target.length()} bytes")
-        val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
-            ?: throw IllegalStateException("not an apk")
-        if (archive.packageName != context.packageName) throw IllegalStateException("package mismatch: ${archive.packageName}")
+        if (!verified(target)) {
+            // 校验不过就当这次下载作废，别把可疑文件留在缓存里等下一次复用。
+            target.delete()
+            throw IllegalStateException("downloaded package failed verification")
+        }
         target
     }.onFailure { android.util.Log.w("YulingUpdater", "download failed for $url", it) }.getOrNull()
+
+    private fun sha256Of(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** One manual hop loop: HttpURLConnection skips some cross-host redirects on older devices. */
     private fun open(address: String): HttpURLConnection {

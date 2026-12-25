@@ -2,6 +2,7 @@
 
 mod analyser;
 pub mod bass;
+pub mod beat;
 mod convert;
 mod decoder;
 #[cfg(not(target_os = "android"))]
@@ -53,6 +54,8 @@ pub enum PlayerError {
     Resample(String),
     #[error("cannot start the decoder thread")]
     Thread(#[source] std::io::Error),
+    #[error("analysis was cancelled")]
+    Cancelled,
 }
 
 /// What the UI needs to draw the transport: state, position and length in seconds.

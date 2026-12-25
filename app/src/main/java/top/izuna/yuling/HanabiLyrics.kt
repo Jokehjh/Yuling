@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -97,6 +98,12 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     private var clockRawAt = 0L
     private var clockSent = -1L
     private var pingAttempts = 0
+    // 节拍分析：只在缓存里读，播放路径上不算任何 FFT。
+    @Volatile private var beatPath = ""
+    @Volatile private var beatPosition = 0.0
+    @Volatile private var beatPositionAt = 0L
+    private var beatQueued: String? = null
+    private var playSince = 0L
     private var renderedOnce = false
     private var lastFailure: String? = null
 
@@ -250,6 +257,39 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
             lastClockAt = 0L
         }
         if (active) pushClock(snapshot)
+        trackBeat(snapshot, playingNow)
+    }
+
+    /**
+     * 节拍表：分析放后台最低优先级线程，播放路径只查缓存。
+     * 播放刚起步的 4 秒先不排（那一段在建帧、在拉封面，别再加负担）。
+     */
+    private fun trackBeat(snapshot: PlaybackSnapshot, playing: Boolean) {
+        if (snapshot.path != beatPath) {
+            beatPath = snapshot.path
+            beatQueued = null
+            BeatAnalysis.cancel()
+        }
+        beatPosition = snapshot.positionSeconds
+        beatPositionAt = SystemClock.uptimeMillis()
+        if (playing) {
+            if (playSince == 0L) playSince = SystemClock.uptimeMillis()
+        } else {
+            playSince = 0L
+        }
+        val settled = !playing || (playSince != 0L && SystemClock.uptimeMillis() - playSince > 4_000L)
+        if (settled && beatPath.isNotBlank() && beatQueued != beatPath) {
+            beatQueued = beatPath
+            BeatAnalysis.request(context, beatPath)
+        }
+    }
+
+    /** 当前时刻的击打脉冲；没分析过或纯器乐无拍点时为 0，原样退回实时能量。 */
+    private fun burst(): Float {
+        val path = beatPath
+        if (path.isBlank() || !playerPlaying) return 0f
+        val map = BeatAnalysis.cached(context, path) ?: return 0f
+        return map.pulse(BeatAnalysis.positionAt(beatPosition, beatPositionAt))
     }
 
     /**
@@ -288,10 +328,15 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
 
     private fun audioPayload(): String {
         val levels = bridge.audioLevels()
+        val beat = burst()
+        val power = (levels.power / 255.0).coerceIn(0.0, 1.0)
+        val bass = (levels.bass / 255.0).coerceIn(0.0, 1.0)
         return JSONObject().apply {
             put("k", "audio")
-            put("power", (levels.power / 255.0).coerceIn(0.0, 1.0))
-            put("bass", (levels.bass / 255.0).coerceIn(0.0, 1.0))
+            // 拍点叠到 power/bass 上：页面拿到的是「踩拍的能量」，不用改压缩过的运行时。
+            put("power", maxOf(power, (beat * 0.94f).toDouble()))
+            put("bass", maxOf(bass, beat.toDouble()))
+            put("beat", beat.toDouble())
             put("lowMid", (levels.lowMid / 255.0).coerceIn(0.0, 1.0))
             put("mid", (levels.mid / 255.0).coerceIn(0.0, 1.0))
             put("vocal", (levels.vocal / 255.0).coerceIn(0.0, 1.0))
@@ -514,6 +559,7 @@ internal class HanabiLyricsView(context: Context, private val bridge: FoliaBridg
     fun release() {
         if (released) return
         released = true
+        BeatAnalysis.cancel()
         songJob?.cancel()
         scope.cancel()
         main.removeCallbacksAndMessages(null)
