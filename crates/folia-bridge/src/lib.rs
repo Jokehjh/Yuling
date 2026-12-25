@@ -28,9 +28,6 @@ mod android;
 mod lyric_rows;
 
 #[cfg(target_os = "android")]
-mod beat;
-
-#[cfg(target_os = "android")]
 mod monet;
 
 uniffi::setup_scaffolding!();
