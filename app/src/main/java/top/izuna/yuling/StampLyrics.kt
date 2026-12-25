@@ -1,6 +1,7 @@
 package top.izuna.yuling
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -226,7 +227,7 @@ internal fun StampLyrics(
                 .size(if (landscape) screenH * 0.3f else screenW * 0.235f),
         )
 
-        // 歌词：每行先按可用宽度折好，再按累积高度往下排；长句完整显示，不截断加省略号。
+        // 歌词：按可用宽度折行量高，再按累积高度排布。当前行加粗清晰，其余按距离变淡、变糊。
         val measurer = rememberTextMeasurer()
         val lyricStyle = remember(lyricSp) {
             TextStyle(
@@ -236,25 +237,17 @@ internal fun StampLyrics(
                 fontWeight = FontWeight.Normal,
             )
         }
+        val boldStyle = remember(lyricStyle) { lyricStyle.copy(fontWeight = FontWeight.Bold) }
+        val dimStyle = remember(boldStyle) { boldStyle.copy(color = STAMP_INK.copy(alpha = 0.42f)) }
         val widthPx = with(density) { lyricWidth.toPx() }.roundToInt().coerceAtLeast(1)
         val layouts = remember(lines, lyricStyle, widthPx) {
-            lines.map { line ->
-                measurer.measure(
-                    text = line.text.ifBlank { "♪" },
-                    style = lyricStyle,
-                    constraints = Constraints(maxWidth = widthPx),
-                )
-            }
+            lines.map { measurer.measure(it.text.ifBlank { "♪" }, lyricStyle, constraints = Constraints(maxWidth = widthPx)) }
         }
-        // 同一段文字再量一份带渐变画刷的布局，绘制时不用每帧重新排版。
-        val sungLayouts = remember(layouts, lyricStyle, gradient, widthPx) {
-            lines.map { line ->
-                measurer.measure(
-                    text = line.text.ifBlank { "♪" },
-                    style = lyricStyle.copy(brush = gradient),
-                    constraints = Constraints(maxWidth = widthPx),
-                )
-            }
+        val dimLayouts = remember(lines, dimStyle, widthPx) {
+            lines.map { measurer.measure(it.text.ifBlank { "♪" }, dimStyle, constraints = Constraints(maxWidth = widthPx)) }
+        }
+        val litLayouts = remember(lines, boldStyle, gradient, widthPx) {
+            lines.map { measurer.measure(it.text.ifBlank { "♪" }, boldStyle.copy(brush = gradient), constraints = Constraints(maxWidth = widthPx)) }
         }
         val lineGapPx = with(density) { (lyricSp * 1.45f).dp.toPx() }
         val tops = remember(layouts, lineGapPx) {
@@ -268,10 +261,10 @@ internal fun StampLyrics(
         }
         val curTop = tops.getOrElse(current) { 0f }
         val curHeight = layouts.getOrNull(current)?.size?.height?.toFloat() ?: (lyricSp * 1.36f)
-        // 当前这一行的中心永远压在 midPx：整列只做一次位移，不依赖任何滚动容器。
+        // 换行整列上移：短促的 ease-out，跟视频一样一顿就到位。
         val shift by animateFloatAsState(
             targetValue = midPx - (curTop + curHeight * 0.5f),
-            animationSpec = tween(durationMillis = 320, easing = LinearEasing),
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
             label = "stampLineShift",
         )
         if (lines.isEmpty()) {
@@ -287,32 +280,47 @@ internal fun StampLyrics(
                     .width(lyricWidth),
             )
         }
-        // 远景区：离当前行两行以上的，模糊后退，只画这一块，省渲染面积。
-        val farTopPx = with(density) { (screenH * 0.16f).toPx() }
+        val textLeft = with(density) { sidePad.toPx() }
+        // 远景：三行以外，最糊最淡。
+        val farTopPx = with(density) { (screenH * 0.14f).toPx() }
         Canvas(
             Modifier
                 .align(Alignment.TopStart)
-                .offset(y = screenH * 0.16f)
+                .offset(y = screenH * 0.14f)
                 .fillMaxWidth()
-                .height(screenH * 0.8f)
-                .blur(6.dp),
+                .height(screenH * 0.82f)
+                .blur(8.dp),
         ) {
             layouts.forEachIndexed { index, layout ->
-                if (abs(index - current) < 2) return@forEachIndexed
+                if (abs(index - current) < 3) return@forEachIndexed
                 val top = tops[index] + shift - farTopPx
                 val h = layout.size.height.toFloat()
                 if (top + h < areaTopPx - farTopPx || top > screenHPx - bottomPx - farTopPx) return@forEachIndexed
-                val distance = abs(index - current)
-                val alpha = when (distance) {
-                    2 -> 0.52f
-                    3 -> 0.34f
-                    4 -> 0.2f
-                    else -> 0.12f
+                val alpha = when (abs(index - current)) {
+                    3 -> 0.3f
+                    4 -> 0.18f
+                    else -> 0.1f
                 }
-                drawText(layout, color = STAMP_INK.copy(alpha = alpha), topLeft = Offset(sidePad.toPx(), top))
+                drawText(layout, color = STAMP_INK.copy(alpha = alpha), topLeft = Offset(textLeft, top))
             }
         }
-        // 相邻一行：不模糊，只有远近的淡。
+        // 次远：往前数第二行，轻轻糊一层。
+        Canvas(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(screenH)
+                .blur(3.5.dp),
+        ) {
+            for (index in intArrayOf(current - 2, current + 2)) {
+                val layout = layouts.getOrNull(index) ?: continue
+                val top = tops[index] + shift
+                val h = layout.size.height.toFloat()
+                if (top + h < areaTopPx || top > screenHPx - bottomPx) continue
+                drawText(layout, color = STAMP_INK.copy(alpha = 0.5f), topLeft = Offset(textLeft, top))
+            }
+        }
+        // 相邻一行：清晰，只淡一档。
         Canvas(
             Modifier
                 .align(Alignment.TopStart)
@@ -324,14 +332,10 @@ internal fun StampLyrics(
                 val top = tops[index] + shift
                 val h = layout.size.height.toFloat()
                 if (top + h < areaTopPx || top > screenHPx - bottomPx) continue
-                drawText(
-                    layout,
-                    color = STAMP_INK.copy(alpha = if (index < current) 0.92f else 0.8f),
-                    topLeft = Offset(sidePad.toPx(), top),
-                )
+                drawText(layout, color = STAMP_INK.copy(alpha = 0.72f), topLeft = Offset(textLeft, top))
             }
         }
-        // 当前行：清晰、逐字、字跳、字级淡入。
+        // 当前行：加粗、清晰、逐字推进，唱到的字浮起并淡入。
         Canvas(
             Modifier
                 .align(Alignment.TopStart)
@@ -339,17 +343,18 @@ internal fun StampLyrics(
                 .height(screenH),
         ) {
             val index = current
-            val layout = layouts.getOrNull(index) ?: return@Canvas
+            val dim = dimLayouts.getOrNull(index) ?: return@Canvas
+            val lit = litLayouts.getOrNull(index) ?: return@Canvas
             val top = tops[index] + shift
-            val h = layout.size.height.toFloat()
+            val h = layouts[index].size.height.toFloat()
             if (top + h < areaTopPx || top > screenHPx - bottomPx) return@Canvas
             drawSungLine(
-                plain = layout,
-                sung = sungLayouts[index],
+                dim = dim,
+                lit = lit,
                 line = lines[index],
                 positionMs = clock.longValue,
                 top = top,
-                left = sidePad.toPx(),
+                left = textLeft,
                 widthPx = widthPx,
                 amp = with(density) { (lyricSp * 0.2f).dp.toPx() },
             )
@@ -593,10 +598,10 @@ private fun rememberStampLines(
     return lines
 }
 
-/** 当前正在唱的这行：笔尖按「第几个字 + 字内进度」平滑推进，正在唱的那个字轻轻跳一下。 */
+/** 当前正在唱的这行：加粗打底，笔尖按「第几个字 + 字内进度」平滑推进，唱到的字浮起淡入。 */
 private fun DrawScope.drawSungLine(
-    plain: TextLayoutResult,
-    sung: TextLayoutResult,
+    dim: TextLayoutResult,
+    lit: TextLayoutResult,
     line: MonetTickerLine,
     positionMs: Long,
     top: Float,
@@ -605,52 +610,45 @@ private fun DrawScope.drawSungLine(
     amp: Float,
 ) {
     val text = line.text.ifBlank { "♪" }
-    // 没唱到的部分先铺一层淡墨。
-    drawText(plain, color = STAMP_INK.copy(alpha = 0.42f), topLeft = Offset(left, top))
+    drawText(dim, topLeft = Offset(left, top))
     val progress = stampSungProgress(line, positionMs, text.length)
     if (progress <= 0f) return
     val committed = progress.toInt().coerceIn(0, text.length)
     val frac = (progress - committed).coerceIn(0f, 1f)
     val w = widthPx.toFloat()
-    val paint: DrawScope.() -> Unit = { drawText(sung, topLeft = Offset(left, top)) }
-    // 笔尖横坐标：整字之间插值，扫过的字是渐变，笔画连续往前推。
+    val paint: DrawScope.() -> Unit = { drawText(lit, topLeft = Offset(left, top)) }
     val tip = if (committed >= text.length) {
         Float.MAX_VALUE
     } else {
-        val a = sung.getHorizontalPosition(committed, usePrimaryDirection = true)
-        val b = sung.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
+        val a = lit.getHorizontalPosition(committed, usePrimaryDirection = true)
+        val b = lit.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
         a + (b - a) * frac
     }
-    for (i in 0 until sung.lineCount) {
-        val ls = sung.getLineStart(i)
-        val le = sung.getLineEnd(i)
-        val topEdge = top + sung.getLineTop(i)
-        val bottomEdge = top + sung.getLineBottom(i)
+    for (i in 0 until lit.lineCount) {
+        val ls = lit.getLineStart(i)
+        val le = lit.getLineEnd(i)
+        val topEdge = top + lit.getLineTop(i)
+        val bottomEdge = top + lit.getLineBottom(i)
         when {
             committed >= le -> clipRect(left = left, top = topEdge, right = left + w, bottom = bottomEdge, block = paint)
             committed <= ls -> Unit
-            else -> {
-                // 部分内行：交叉处的字按笔尖裁，带一点淡入。
-                clipRect(left = left, top = topEdge, right = left + tip, bottom = bottomEdge, block = paint)
-            }
+            else -> clipRect(left = left, top = topEdge, right = left + tip, bottom = bottomEdge, block = paint)
         }
     }
-    // 字跳：正在唱的这个字抬起来，字一开始最明显，唱完落回。
     if (committed < text.length && frac < 1f) {
-        val li = sung.getLineForOffset(committed)
-        val x0 = sung.getHorizontalPosition(committed, usePrimaryDirection = true)
-        val x1 = sung.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
+        val li = lit.getLineForOffset(committed)
+        val x0 = lit.getHorizontalPosition(committed, usePrimaryDirection = true)
+        val x1 = lit.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
         val lift = (1f - frac) * amp
-        // 这个字刚被唱到：从淡到实地浮起来，配合上抬就是「跳一下」。
-        val fade = 0.2f + 0.8f * frac.coerceIn(0f, 1f)
+        val fade = 0.25f + 0.75f * frac.coerceIn(0f, 1f)
         translate(top = -lift) {
             clipRect(
                 left = left + x0,
-                top = top + sung.getLineTop(li) - amp,
+                top = top + lit.getLineTop(li) - amp,
                 right = left + x1,
-                bottom = top + sung.getLineBottom(li) + 1f,
+                bottom = top + lit.getLineBottom(li) + 1f,
             ) {
-                drawText(sung, topLeft = Offset(left, top), alpha = fade)
+                drawText(lit, topLeft = Offset(left, top), alpha = fade)
             }
         }
     }
