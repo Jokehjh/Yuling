@@ -216,7 +216,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                         // 否则卡片会因为没有 ticker 而只剩背景。
                         it.update(source, playback, dark, if (isCandy || isHanabi) "monet" else settings.style,
                             settings.value, settings.nebbia, rendering, viewport, settings.particleDrift)
-                        it.applyLyricColor(settings.lyricColor)
+                        it.applyLyricColor(settings.lyricColorActive, settings.lyricColorPending)
                     })
             }
             // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden. The candy scene has nothing to scroll, so it toggles the chrome from a full-size catcher.

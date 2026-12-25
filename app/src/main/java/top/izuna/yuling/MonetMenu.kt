@@ -117,7 +117,12 @@ internal class MonetPreferences(context: Context) {
     val candyDefaults = CandyOptions()
     val hanabiDefaults = HanabiOptions()
 
-    init { migrateHanabiDefaults() }
+    init {
+        migrateHanabiDefaults()
+        // 紫金歌词已下线，颜色全交给自定义的已唱/未唱两色。老版本存过 true 的直接清掉，
+        // 否则升级上来的人会一直卡在紫金、自定义色看着不起作用。
+        if (store.getBoolean("rainbowLyrics", false)) store.edit().putBoolean("rainbowLyrics", false).apply()
+    }
     var candy by mutableStateOf(readCandy())
         private set
     var hanabi by mutableStateOf(readHanabi())
@@ -127,8 +132,11 @@ internal class MonetPreferences(context: Context) {
     val style: String get() = LyricsStyleStore.ensureLoaded(appContext)
     var nebbia by mutableStateOf(readNebbia())
         private set
-    /** 自定义歌词主色，存用户填的原文（`#RRGGBB` 之类）；空串表示跟主题。 */
-    var lyricColor by mutableStateOf(store.getString("lyricColor", "").orEmpty())
+    /** 自定义已唱歌词色，存用户填的原文（`#RRGGBB` 之类）；空串表示跟主题。 */
+    var lyricColorActive by mutableStateOf(store.getString("lyricColor", "").orEmpty())
+        private set
+    /** 自定义未唱歌词色；空串表示跟已唱同色。 */
+    var lyricColorPending by mutableStateOf(store.getString("lyricColorPending", "").orEmpty())
         private set
     var value by mutableStateOf(defaults.copy(
         fontScale = store.getFloat("fontScale", defaults.fontScale),
@@ -136,7 +144,7 @@ internal class MonetPreferences(context: Context) {
         showDescription = store.getBoolean("description", true),
         showSpectrum = store.getBoolean("spectrum", true),
         lineSpectrum = store.getBoolean("line", false),
-        rainbowLyrics = store.getBoolean("rainbowLyrics", false),
+        rainbowLyrics = false,
         rainbowBars = store.getBoolean("rainbowBars", false)))
         private set
 
@@ -252,11 +260,17 @@ internal class MonetPreferences(context: Context) {
             .apply()
     }
 
-    fun useLyricColor(text: String) {
+    fun useLyricColor(active: Boolean, text: String) {
         val clean = text.trim()
-        if (clean == lyricColor) return
-        lyricColor = clean
-        store.edit().putString("lyricColor", clean).apply()
+        val current = if (active) lyricColorActive else lyricColorPending
+        if (clean == current) return
+        if (active) {
+            lyricColorActive = clean
+            store.edit().putString("lyricColor", clean).apply()
+        } else {
+            lyricColorPending = clean
+            store.edit().putString("lyricColorPending", clean).apply()
+        }
     }
 
     fun update(next: MonetOptions) {
@@ -577,16 +591,7 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             )
                         }
                         LyricsCardGroup("歌词颜色") {
-                            MonetSwitch("紫金歌词", options.rainbowLyrics) {
-                                settings.update(options.copy(rainbowLyrics = it))
-                            }
-                            Text(
-                                "唱到的字是岚紫、还没唱的是谷金，交界处逐字渐变",
-                                fontSize = 11.sp,
-                                color = LocalContentColor.current.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                            LyricColorField(settings, options.rainbowLyrics)
+                            LyricColorField(settings)
                         }
                         LyricsFooterActions(
                             resetEnabled = true,
@@ -600,30 +605,51 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
     }
 }
 
-/** 自定义歌词颜色：直接粘贴网页上抄来的颜色编号，认出来就立刻生效。 */
+/** 自定义歌词颜色：已唱、未唱各一色，粘贴网页上抄来的编号就立刻生效。 */
 @Composable
-private fun LyricColorField(settings: MonetPreferences, rainbow: Boolean) {
-    val stored = settings.lyricColor
-    var draft by remember { mutableStateOf(stored) }
-    // 外部改动（恢复默认、重启读回）要同步进输入框。
-    LaunchedEffect(stored) { if (stored != draft) draft = stored }
+private fun LyricColorField(settings: MonetPreferences) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("自定义歌词颜色", fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            color = LocalContentColor.current.copy(alpha = .72f), modifier = Modifier.padding(start = 4.dp))
+        LyricColorRow(
+            label = "已唱",
+            value = settings.lyricColorActive,
+            onChange = { settings.useLyricColor(true, it) },
+        )
+        LyricColorRow(
+            label = "未唱",
+            value = settings.lyricColorPending,
+            onChange = { settings.useLyricColor(false, it) },
+        )
+        Text(
+            "认 #RRGGBB / RRGGBB / #RGB / rgb(r,g,b)，填完立刻生效；未唱留空就跟已唱同色",
+            fontSize = 11.sp,
+            color = LocalContentColor.current.copy(alpha = .5f),
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun LyricColorRow(label: String, value: String, onChange: (String) -> Unit) {
+    var draft by remember { mutableStateOf(value) }
+    LaunchedEffect(value) { if (value != draft) draft = value }
     val parsed = remember(draft) { parseLyricColor(draft) }
     val ink = LocalContentColor.current
     val accent = MaterialTheme.colorScheme.primary
     val bad = draft.isNotEmpty() && parsed == null
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("自定义歌词颜色", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ink.copy(alpha = .72f),
-            modifier = Modifier.padding(start = 4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, fontSize = 12.sp, color = ink.copy(alpha = .62f), modifier = Modifier.width(30.dp))
         Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
+            Modifier.weight(1f)
+                .clip(RoundedCornerShape(12.dp))
                 .background(ink.copy(alpha = .06f))
-                .border(1.dp, if (bad) Color(0xFFE5484D).copy(alpha = .65f) else accent.copy(alpha = .26f), RoundedCornerShape(13.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .border(1.dp, if (bad) Color(0xFFE5484D).copy(alpha = .65f) else accent.copy(alpha = .26f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(19.dp).clip(CircleShape)
+            Box(Modifier.size(17.dp).clip(CircleShape)
                 .background(if (parsed != null) Color(parsed) else ink.copy(alpha = .14f))
                 .border(1.dp, ink.copy(alpha = .20f), CircleShape))
             BasicTextField(
@@ -632,7 +658,7 @@ private fun LyricColorField(settings: MonetPreferences, rainbow: Boolean) {
                     val trimmed = input.take(18)
                     draft = trimmed
                     // 只把能认出来的写进偏好，避免半截输入把歌词刷黑。
-                    if (trimmed.isBlank() || parseLyricColor(trimmed) != null) settings.useLyricColor(trimmed)
+                    if (trimmed.isBlank() || parseLyricColor(trimmed) != null) onChange(trimmed)
                 },
                 singleLine = true,
                 cursorBrush = SolidColor(accent),
@@ -647,20 +673,10 @@ private fun LyricColorField(settings: MonetPreferences, rainbow: Boolean) {
                 Text("清除", fontSize = 12.sp, color = accent.copy(alpha = .82f),
                     modifier = Modifier.springPress().clickable(role = Role.Button) {
                         draft = ""
-                        settings.useLyricColor("")
+                        onChange("")
                     })
             }
         }
-        Text(
-            when {
-                bad -> "认不出来：填 #7C5CFF、7C5CFF、#7CF 或 rgb(124,92,255)"
-                rainbow -> "开着紫金歌词时逐字取色，这个颜色不起作用"
-                else -> "认 #RRGGBB / RRGGBB / #RGB / rgb(r,g,b)，填完立刻生效"
-            },
-            fontSize = 11.sp,
-            color = if (bad) Color(0xFFE5484D) else ink.copy(alpha = .5f),
-            modifier = Modifier.padding(start = 4.dp),
-        )
     }
 }
 

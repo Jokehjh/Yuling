@@ -262,8 +262,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private boolean manualScrollAllowedForCurrentContent;
    private int activeTextColor;
    private int inactiveTextColor;
-   /** 用户自定义的歌词主色，0 表示跟主题。只作用于歌词行，不碰歌名歌手。 */
+   /** 用户自定义的已唱歌词色，0 表示跟主题。只作用于歌词行，不碰歌名歌手。 */
    private int customLyricColor;
+   /** 用户自定义的未唱歌词色，0 表示跟已唱同色（只淡下去）。 */
+   private int customPendingColor;
    private boolean darkMode;
    private boolean hdrHighlightEnabled;
    private float hdrWhiteRatio;
@@ -814,11 +816,17 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       }
    }
 
-   public void setCustomLyricColor(int argb) {
-      if (this.customLyricColor == argb) {
+   /** 未唱行的基色：没单独设过就跟已唱色走。 */
+   private int pendingBaseColor() {
+      return this.customPendingColor != 0 ? this.customPendingColor : this.activeTextColor;
+   }
+
+   public void setCustomLyricColor(int activeArgb, int pendingArgb) {
+      if (this.customLyricColor == activeArgb && this.customPendingColor == pendingArgb) {
          return;
       }
-      this.customLyricColor = argb;
+      this.customLyricColor = activeArgb;
+      this.customPendingColor = pendingArgb;
       this.applyDarkMode(this.darkMode);
    }
 
@@ -5128,8 +5136,8 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       this.clearCachedKaraokeHighlightState();
       int activeMainColor = this.withColorAlpha(this.activeTextColor, 1.0F);
       int activeTranslationColor = this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
-      int inactiveMainColor = this.withColorAlpha(this.activeTextColor, 1.0F);
-      int inactiveTranslationColor = this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
+      int inactiveMainColor = this.withColorAlpha(this.pendingBaseColor(), 1.0F);
+      int inactiveTranslationColor = this.withColorAlpha(this.pendingBaseColor(), TRANSLATION_ALPHA);
       boolean useHdrHighlight = this.shouldUseHdrHighlightColors();
       boolean allowBlur = !this.disableBlurForCurrentContent && this.lyricsDepthBlurEnabled && !this.forceDisableRowBlur && !this.manualScrollNoBlur && !this.progressScrubbingActive;
       long renderPositionMs = this.resolveRenderPositionMs();
@@ -5142,8 +5150,10 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
          float blurRadiusPx = this.resolveRowBlurRadiusPx(holder, allowBlur, collapsedSpan);
          // 紫金歌词：唱过的那几行（含当前这一行）整行岚紫，还没唱到的行整行谷金；
          // 当前行再由逐字扫描把唱到的部分换成岚紫，交界处就是逐字渐变。
-         int mainColor = activeMainColor;
-         int translationColor = activeTranslationColor;
+         // 唱过的行（含当前这一行）用已唱色，还没唱到的行用未唱色。
+         boolean sung = holder.sourceIndex <= this.visualSourceIndex;
+         int mainColor = sung ? activeMainColor : inactiveMainColor;
+         int translationColor = sung ? activeTranslationColor : inactiveTranslationColor;
          if (this.duoToneLyrics) {
             int duoBase = holder.sourceIndex <= this.visualSourceIndex ? this.duoRevealedColor : this.duoPendingColor;
             mainColor = this.withColorAlpha(duoBase, 1.0F);
@@ -5434,7 +5444,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                   int activeColor = this.duoToneLyrics ? this.duoRevealedColor : this.withColorAlpha(this.activeTextColor, 1.0F);
                   int pendingColor = this.duoToneLyrics
                         ? this.withColorAlpha(this.duoPendingColor, karaokeStandbyAlpha)
-                        : this.withColorAlpha(this.activeTextColor, karaokeStandbyAlpha);
+                        : this.withColorAlpha(this.pendingBaseColor(), karaokeStandbyAlpha);
                   this.applyKaraokeTimelineToRows(group.firstMainRowIndex, group.mainRowCount, false, mainTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(1.0F, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(karaokeStandbyAlpha, hdrProgress, 1.0F));
                }
 
@@ -5445,7 +5455,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
                         : this.withColorAlpha(this.activeTextColor, TRANSLATION_ALPHA);
                   int pendingColor = this.duoToneLyrics
                         ? this.withColorAlpha(this.duoPendingColor, pendingTranslationAlpha)
-                        : this.withColorAlpha(this.activeTextColor, pendingTranslationAlpha);
+                        : this.withColorAlpha(this.pendingBaseColor(), pendingTranslationAlpha);
                   this.applyKaraokeTimelineToRows(group.firstTranslationRowIndex, group.translationRowCount, true, translationTimeline, highlightPositionMs, liftPositionMs, activeColor, pendingColor, useSourceHdrHighlight, this.hdrHighlightTextColor(TRANSLATION_ALPHA, hdrProgress, this.hdrWhiteRatio), this.hdrHighlightTextColor(pendingTranslationAlpha, hdrProgress, 1.0F));
                }
 
