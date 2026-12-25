@@ -158,7 +158,15 @@ internal fun StampLyrics(
                 // 播放中位置只许往前，一秒都不许回退，否则逐字会来回闪。
                 val next = (predicted + correction).toLong().coerceAtLeast(0L)
                 if (next > clock.longValue) clock.longValue = next
-                val index = lines.indexOfLast { it.startMs <= clock.longValue }.coerceAtLeast(0)
+                // 歌词还没加载出来 / 空行时列表是空的，绝不能去取下标。
+                if (lines.isEmpty()) {
+                    if (current != 0) current = 0
+                    if (sungUpTo != -1) sungUpTo = -1
+                    clock.longValue = 0L
+                    return@withFrameNanos
+                }
+                val index = lines.indexOfLast { it.startMs <= clock.longValue }
+                    .coerceIn(0, lines.lastIndex)
                 if (index != current) current = index
                 val lineEnd = lines[index].endMs.coerceAtLeast(lines[index].startMs + 300L)
                 if (clock.longValue >= lineEnd && sungUpTo < index) sungUpTo = index
@@ -382,8 +390,8 @@ internal fun StampLyrics(
             if (index <= sungUpTo) return@Canvas
             val dim = dimLayouts.getOrNull(index) ?: return@Canvas
             val lit = litLayouts.getOrNull(index) ?: return@Canvas
-            val top = tops[index] + shift
-            val h = layouts[index].size.height.toFloat()
+            val top = tops.getOrNull(index)?.plus(shift) ?: return@Canvas
+            val h = layouts.getOrNull(index)?.size?.height?.toFloat() ?: return@Canvas
             if (top + h < areaTopPx || top > screenHPx - bottomPx) return@Canvas
             drawSungLine(
                 dim = dim,
