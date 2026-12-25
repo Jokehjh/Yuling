@@ -256,9 +256,9 @@ internal fun StampLyrics(
                 cover = cover,
                 playing = playback.state == TransportState.PLAYING,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = screenW * 0.055f)
-                    .size(screenH * 0.52f)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = screenW * 0.05f, bottom = screenH * 0.245f)
+                    .size(screenH * 0.3f)
                     .clickable { nav?.requestPlayerExpand() },
             )
         } else {
@@ -542,52 +542,30 @@ private fun StampMark(cover: ImageBitmap?, user: String, modifier: Modifier) {
     }
 }
 
-/** 横屏的圆形音乐头像：圆形裁封面、外圈留白、中间一枚播放/暂停标记，点开就是播放卡。 */
+/** 横屏的圆形音乐头像：就是一枚干净裁圆的封面，点它展开播放卡。 */
 @Composable
 private fun CircleCoverMark(cover: ImageBitmap?, playing: Boolean, modifier: Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val r = size.minDimension * 0.5f
-            val c = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(Color(0xFFFFFDF8), r)
-            drawCircle(Color(0xFF5B7186).copy(alpha = 0.28f), r, style = Stroke(width = 1.5.dp.toPx()))
-            drawCircle(Color(0xFF5B7186).copy(alpha = 0.14f), r * 0.9f, style = Stroke(width = 1.dp.toPx()))
+    Box(
+        modifier
+            .shadow(8.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Color(0xFFE3EDF3)),
+    ) {
+        if (cover != null) {
+            Image(
+                bitmap = cover,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(6.dp)
-                .clip(CircleShape)
-                .background(Color(0xFFB9CDDB)),
-        ) {
-            if (cover != null) {
-                Image(
-                    bitmap = cover,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            // 中间那枚半透明圆钮，跟播放卡上的样子一致。
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize(0.34f)) {
-                    drawCircle(Color(0xFF6D5A8C).copy(alpha = 0.55f), size.minDimension * 0.5f)
-                    val s = size.minDimension * 0.5f
-                    if (playing) {
-                        val w = s * 0.28f
-                        drawRect(Color.White, Offset(size.width / 2f - w, size.height / 2f - s * 0.45f), Size(w, s * 0.9f))
-                        drawRect(Color.White, Offset(size.width / 2f + w * 0.05f, size.height / 2f - s * 0.45f), Size(w, s * 0.9f))
-                    } else {
-                        val path = Path().apply {
-                            moveTo(size.width / 2f - s * 0.22f, size.height / 2f - s * 0.42f)
-                            lineTo(size.width / 2f + s * 0.40f, size.height / 2f)
-                            lineTo(size.width / 2f - s * 0.22f, size.height / 2f + s * 0.42f)
-                            close()
-                        }
-                        drawPath(path, Color.White)
-                    }
-                }
-            }
+        // 只留一道极细的边，把圆和纸面分开，不抢封面。
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color(0xFF5B7186).copy(alpha = 0.16f),
+                radius = size.minDimension * 0.5f - 0.75.dp.toPx(),
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
         }
     }
 }
