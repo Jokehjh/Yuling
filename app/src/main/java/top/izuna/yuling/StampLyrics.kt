@@ -1,0 +1,467 @@
+package top.izuna.yuling
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import top.izuna.yuling.bridge.FoliaBridge
+import top.izuna.yuling.bridge.MonetTickerLine
+import top.izuna.yuling.bridge.PlaybackSnapshot
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * 邮票样式：蓝色天空纸面、右上角齿孔邮票、宋体歌词。
+ * 当前正在唱的那一行整行粉紫横向渐变，唱过的行退回墨黑，未唱的行越远越淡。
+ */
+internal data class StampOptions(
+    val fontScale: Float = 1f,
+    val activeStart: String = "#F2A6DC",
+    val activeEnd: String = "#B48BE6",
+)
+
+private val STAMP_SKY = listOf(
+    0.00f to Color(0xFFE9F2F7),
+    0.26f to Color(0xFFD8E7EF),
+    0.52f to Color(0xFFBED4E2),
+    0.76f to Color(0xFF9FBACD),
+    1.00f to Color(0xFF86A0B4),
+)
+
+private val STAMP_INK = Color(0xFF26313B)
+private val STAMP_TITLE = Color(0xFF20272E)
+private val STAMP_ARTIST = Color(0xFF66737F)
+
+@Composable
+internal fun StampLyrics(
+    bridge: FoliaBridge,
+    playback: PlaybackSnapshot,
+    options: StampOptions,
+    onStatus: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val source = playback.artSource()
+    var cover by remember(source?.owner) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(source) {
+        val next = source?.let { art ->
+            bridge.readArtwork(art) { bytes -> decodeCover(bytes, 768) }
+        }
+        cover = next
+    }
+    val lines = rememberStampLines(bridge, source?.owner, onStatus)
+    val positionMs = (playback.positionSeconds * 1000).toLong()
+    val current = remember(lines, positionMs) {
+        lines.indexOfLast { it.startMs <= positionMs }.coerceAtLeast(0)
+    }
+    val activeStart = remember(options.activeStart) { parseLyricColor(options.activeStart)?.let { Color(it) } ?: Color(0xFFF2A6DC) }
+    val activeEnd = remember(options.activeEnd) { parseLyricColor(options.activeEnd)?.let { Color(it) } ?: Color(0xFFB48BE6) }
+    val gradient = remember(activeStart, activeEnd) { Brush.horizontalGradient(listOf(activeStart, activeEnd)) }
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // 以 393dp 为标准宽等比缩放，横竖屏都不散架。
+        val screenW = maxWidth
+        val screenH = maxHeight
+        // 横竖屏各一套比例：竖屏照莫奈，横屏按短边折算，行距收一档省空间。
+        val landscape = screenW.value > screenH.value * 1.15f
+        val fontBase = if (landscape) screenH.value * 0.74f else screenW.value
+        val unit = fontBase / 393f
+        val lyricSp = ((if (landscape) 20f else 22f) * unit * options.fontScale).coerceIn(11f, 40f)
+        val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
+        val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
+        val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
+        val lyricTop = screenH * (if (landscape) 0.2f else 0.26f)
+        val currentLineY = screenH * (if (landscape) 0.54f else 0.51f)
+        val titleSp = ((if (landscape) 15f else 18.5f) * unit).coerceIn(12f, 26f)
+        val density = LocalDensity.current
+        val rowPx = with(density) { rowH.dp.toPx() }
+        val midPx = with(density) { currentLineY.toPx() }
+        val areaTopPx = with(density) { lyricTop.toPx() }
+        val scroll = remember { Animatable(midPx - areaTopPx - rowPx * 0.5f) }
+        val targetY = midPx - areaTopPx - (current * rowPx + rowPx * 0.5f)
+        LaunchedEffect(targetY) {
+            // 换歌、拖进度这类大跳直接落位，只有正常播放的一行一行走才走动画。
+            if (abs(targetY - scroll.value) > rowPx * 2.2f) scroll.snapTo(targetY)
+            else scroll.animateTo(targetY, spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow))
+        }
+
+        StampBackdrop(Modifier.fillMaxSize(), landscape = landscape)
+
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = sidePad, top = screenH * (if (landscape) 0.075f else 0.125f)),
+        ) {
+            BasicText(
+                playback.title.ifBlank { "未知曲目" },
+                style = TextStyle(
+                    color = STAMP_TITLE,
+                    fontSize = titleSp.sp,
+                    lineHeight = (titleSp * 1.28f).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
+                ),
+                maxLines = if (landscape) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(screenW * (if (landscape) 0.46f else 0.6f)),
+            )
+            if (playback.artist.isNotBlank()) {
+                Box(Modifier.padding(top = (if (landscape) 4f else 7f).dp * unit)) {
+                    BasicText(
+                        playback.artist,
+                        style = TextStyle(
+                            color = STAMP_ARTIST,
+                            fontSize = (11.8f * unit).coerceIn(9f, 16f).sp,
+                            fontFamily = FontFamily.Serif,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(screenW * (if (landscape) 0.4f else 0.5f)),
+                    )
+                }
+            }
+        }
+
+        StampMark(
+            cover = cover,
+            user = playback.artist.ifBlank { "YULING" }.take(14),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    end = screenW * (if (landscape) 0.04f else 0.05f),
+                    top = screenH * (if (landscape) 0.06f else 0.05f),
+                )
+                .size(if (landscape) screenH * 0.3f else screenW * 0.235f),
+        )
+
+        // 歌词：整列按当前行居中的位置整体上移。整块从标题下方开始，超出的直接裁掉。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = lyricTop, bottom = screenH * (if (landscape) 0.185f else 0.1f))
+                .clipToBounds(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, scroll.value.roundToInt()) },
+            ) {
+                lines.forEachIndexed { index, line ->
+                    val distance = index - current
+                    // 跟莫奈一样：唱过的行实，往下逐行淡下去。
+                    val alpha = when {
+                        distance < 0 -> 0.9f
+                        distance == 0 -> 1f
+                        distance == 1 -> 0.82f
+                        distance == 2 -> 0.62f
+                        distance == 3 -> 0.4f
+                        distance == 4 -> 0.24f
+                        else -> 0.14f
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(rowH.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicText(
+                            line.text.ifBlank { " " },
+                            style = TextStyle(
+                                color = STAMP_INK,
+                                fontSize = lyricSp.sp,
+                                lineHeight = (lyricSp * 1.3f).sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(start = sidePad)
+                                .width(lyricWidth)
+                                .graphicsLayer {
+                                    this.alpha = alpha
+                                    // 当前行要横向渐变上色：先画字形再拿渐变 SrcIn 蒙上去。
+                                    compositingStrategy = if (distance == 0) CompositingStrategy.Offscreen
+                                    else CompositingStrategy.Auto
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    if (distance == 0) {
+                                        drawRect(brush = gradient, blendMode = BlendMode.SrcIn)
+                                    }
+                                },
+                        )
+                    }
+                }
+            }
+        }
+
+        StampSpectrum(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .size(screenW, screenH * (if (landscape) 0.17f else 0.095f)),
+            unit = unit,
+        )
+    }
+}
+
+/** 天空纸面：竖向渐变、一条斜雾、右上折痕和半个大邮戳。 */
+@Composable
+private fun StampBackdrop(modifier: Modifier, landscape: Boolean) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRect(
+            Brush.verticalGradient(STAMP_SKY.map { it.second }, startY = 0f, endY = h),
+            size = size,
+        )
+        // 斜向薄雾，压在画面中段，让上下渐变不至于像纯色板。
+        drawRect(
+            Brush.linearGradient(
+                colors = listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0f)),
+                start = Offset(w * 0.1f, h * 0.62f),
+                end = Offset(w * 0.95f, h * 0.34f),
+            ),
+            size = size,
+        )
+        drawRect(
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFF6D8AA2).copy(alpha = 0f), Color(0xFF6D8AA2).copy(alpha = 0.22f)),
+                startY = h * 0.88f,
+                endY = h,
+            ),
+            size = size,
+        )
+        // 折痕 + 半个更大的邮戳：竖屏放右上、横屏也放右上（横屏邮票更靠角，不会压住）。
+        rotate(degrees = if (landscape) -14f else -18f, pivot = Offset(w, h * 0.03f)) {
+            repeat(3) { i ->
+                val y = h * (0.012f + i * (if (landscape) 0.03f else 0.016f))
+                drawLine(
+                    color = Color(0xFF5B7186).copy(alpha = 0.16f),
+                    start = Offset(w * (if (landscape) 0.7f else 0.58f), y),
+                    end = Offset(w * 1.02f, y + h * 0.006f),
+                    strokeWidth = 1.6f.dp.toPx(),
+                )
+            }
+        }
+        drawPostmark(
+            center = Offset(w * 0.965f, h * (if (landscape) 0.02f else 0.048f)),
+            radius = if (landscape) h * 0.2f else w * 0.155f,
+            color = Color(0xFF5B7186).copy(alpha = 0.12f),
+        )
+    }
+}
+
+/** 半透明圆形邮戳：双环、中间一颗星、环里几段小字。 */
+private fun DrawScope.drawPostmark(center: Offset, radius: Float, color: Color) {
+    drawCircle(color, radius, center, style = Stroke(width = radius * 0.06f))
+    drawCircle(color, radius * 0.82f, center, style = Stroke(width = radius * 0.03f))
+    val star = Path()
+    val r = radius * 0.3f
+    repeat(10) { i ->
+        val a = Math.toRadians(-90.0 + i * 36.0)
+        val rr = if (i % 2 == 0) r else r * 0.44f
+        val x = center.x + (Math.cos(a) * rr).toFloat()
+        val y = center.y + (Math.sin(a) * rr).toFloat()
+        if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+    }
+    star.close()
+    drawPath(star, color)
+}
+
+/** 右上角邮票：白齿孔边、内嵌封面、轻微倾斜加投影，左下压一枚邮戳。 */
+@Composable
+private fun StampMark(cover: ImageBitmap?, user: String, modifier: Modifier) {
+    Box(modifier.rotate(-4f)) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .shadow(12.dp)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        ) {
+            drawRect(Color(0xFFFFFDF8))
+            // 沿四条边挖半圆缺口，就是邮票的齿孔。
+            val tooth = size.width / 13f
+            val r = tooth * 0.42f
+            for (i in 0 until 13) {
+                val c = (i + 0.5f) * tooth
+                drawCircle(Color.Transparent, r, Offset(c, 0f), blendMode = BlendMode.Clear)
+                drawCircle(Color.Transparent, r, Offset(c, size.height), blendMode = BlendMode.Clear)
+                drawCircle(Color.Transparent, r, Offset(0f, c), blendMode = BlendMode.Clear)
+                drawCircle(Color.Transparent, r, Offset(size.width, c), blendMode = BlendMode.Clear)
+            }
+        }
+        val inset = with(LocalDensity.current) { 5.dp }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(inset)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(1.dp))
+                .background(Color(0xFFB9CDDB)),
+        ) {
+            if (cover != null) {
+                Image(
+                    bitmap = cover,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        // 邮戳盖在邮票左下角、压住票面，跟素材一样是"盖上去"而不是"印在旁边"。
+        Canvas(Modifier.fillMaxSize()) {
+            drawPostmark(
+                center = Offset(size.width * 0.2f, size.height * 0.86f),
+                radius = size.width * 0.36f,
+                color = Color(0xFF3E4C58).copy(alpha = 0.2f),
+            )
+        }
+    }
+}
+
+/** 底部竖条频谱。素材里它随音乐轻轻起伏，这里用相位差驱动，避免每帧读音频。 */
+@Composable
+private fun StampSpectrum(modifier: Modifier, unit: Float) {
+    val phase by rememberInfiniteTransition(label = "stampSpectrum")
+        .animateFloat(
+            0f, (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+            label = "stampSpectrumPhase",
+        )
+    Canvas(modifier) {
+        val bars = 58
+        val gap = size.width / bars
+        val barW = (gap * 0.30f).coerceAtLeast(1f)
+        val maxH = size.height * 0.78f
+        for (i in 0 until bars) {
+            val t = i / bars.toFloat()
+            val wave = 0.32f + 0.68f * abs(sin(phase + i * 0.42f)) * (0.55f + 0.45f * abs(sin(i * 0.17f + phase * 0.6f)))
+            val h = maxH * wave.coerceIn(0.12f, 1f) * (0.5f + 0.5f * (1f - abs(t - 0.5f) * 1.4f).coerceIn(0f, 1f))
+            drawRect(
+                color = Color(0xFF243040).copy(alpha = 0.42f),
+                topLeft = Offset(i * gap + (gap - barW) * 0.5f, size.height - h),
+                size = Size(barW, h),
+            )
+        }
+    }
+}
+
+/** 取当前曲目的歌词行：先催一次，再按递增间隔轮询，慢网也不放弃。 */
+@Composable
+private fun rememberStampLines(
+    bridge: FoliaBridge,
+    owner: ArtworkOwner?,
+    onStatus: (Int) -> Unit,
+): List<MonetTickerLine> {
+    var lines by remember(owner) { mutableStateOf<List<MonetTickerLine>>(emptyList()) }
+    LaunchedEffect(owner) {
+        if (owner == null) {
+            lines = emptyList()
+            return@LaunchedEffect
+        }
+        val id = owner.id
+        withContext(Dispatchers.IO) {
+            runCatching { bridge.selectMonet(id, owner.provider, owner.song) }
+        }
+        onStatus(0)
+        val fast = longArrayOf(
+            90L, 90L, 110L, 130L, 150L, 180L, 200L, 240L, 280L, 320L,
+            380L, 450L, 520L, 620L, 750L, 900L, 1000L, 1200L, 1400L,
+        )
+        for (wait in fast) {
+            val ready = withContext(Dispatchers.IO) {
+                val current = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                if (current != id) null else runCatching { bridge.currentLyricsLines() }.getOrNull()
+            }
+            if (!ready.isNullOrEmpty()) {
+                lines = ready
+                onStatus(1)
+                return@LaunchedEffect
+            }
+            delay(wait)
+        }
+        // 慢网：继续等 45 秒，每 1.2 秒看一眼，每 3 秒再催一次。
+        var waited = fast.sum()
+        var sinceKick = 0L
+        while (waited < 45_000L) {
+            delay(1200L)
+            waited += 1200L
+            sinceKick += 1200L
+            if (sinceKick >= 3000L) {
+                sinceKick = 0L
+                withContext(Dispatchers.IO) {
+                    runCatching { bridge.selectMonet(id, owner.provider, owner.song) }
+                }
+            }
+            val ready = withContext(Dispatchers.IO) {
+                val current = runCatching { bridge.currentLyricsTrackId() }.getOrNull()
+                if (current != id) null else runCatching { bridge.currentLyricsLines() }.getOrNull()
+            }
+            if (!ready.isNullOrEmpty()) {
+                lines = ready
+                onStatus(1)
+                return@LaunchedEffect
+            }
+        }
+        onStatus(2)
+    }
+    return lines
+}
