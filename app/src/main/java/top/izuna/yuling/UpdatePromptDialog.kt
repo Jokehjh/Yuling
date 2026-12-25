@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -55,6 +56,18 @@ internal fun UpdatePromptHost(dark: Boolean) {
     val ink = if (dark) Color(0xFFF2F0EC) else sceneInk(false)
     val accent = MaterialTheme.colorScheme.primary
     val card = if (dark) Color(0xFF141416) else Color(0xFFFDFCFA)
+    // 应用图标是自适应图标（XML），painterResource 只认矢量图和位图，直接读会抛
+    // IllegalArgumentException。这里用 PackageManager 取 Drawable，自己画进位图。
+    val appIcon = remember(context) {
+        runCatching {
+            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+            val side = 168
+            val bitmap = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0, 0, side, side)
+            drawable.draw(android.graphics.Canvas(bitmap))
+            bitmap.asImageBitmap()
+        }.getOrNull()
+    }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -93,11 +106,18 @@ internal fun UpdatePromptHost(dark: Boolean) {
                             .background(ink.copy(alpha = 0.06f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        androidx.compose.foundation.Image(
-                            painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher),
-                            contentDescription = null,
-                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)),
-                        )
+                        if (appIcon != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = appIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)),
+                            )
+                        } else {
+                            BasicText(
+                                "屿",
+                                style = TextStyle(color = ink.copy(alpha = 0.7f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
