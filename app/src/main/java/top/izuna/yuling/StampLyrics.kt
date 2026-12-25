@@ -296,18 +296,46 @@ internal fun StampLyrics(
         val litLayouts = remember(lines, boldStyle, sungColor, widthPx) {
             lines.map { measurer.measure(it.text.ifBlank { "♪" }, boldStyle.copy(color = sungColor), constraints = Constraints(maxWidth = widthPx)) }
         }
-        val lineGapPx = with(density) { (lyricSp * 1.45f).dp.toPx() }
-        val tops = remember(layouts, lineGapPx) {
+        // 每行原文下面挂一行译文：小一号、最多两行，跟原文同一个条目一起走景深。
+        val trStyle = remember(lyricSp) {
+            TextStyle(
+                fontSize = (lyricSp * 0.56f).sp,
+                lineHeight = (lyricSp * 0.80f).sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Normal,
+            )
+        }
+        val trLayouts = remember(lines, trStyle, widthPx) {
+            lines.map { line ->
+                val tr = line.translation?.trim().orEmpty()
+                if (tr.isEmpty()) null else measurer.measure(
+                    tr,
+                    trStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = widthPx),
+                )
+            }
+        }
+        val innerGapPx = with(density) { (lyricSp * 0.12f).dp.toPx() }
+        val lineGapPx = with(density) { (lyricSp * 1.02f).dp.toPx() }
+        val itemHeights = remember(layouts, trLayouts, innerGapPx) {
+            FloatArray(layouts.size) { i ->
+                layouts[i].size.height +
+                    (trLayouts.getOrNull(i)?.let { it.size.height + innerGapPx } ?: 0f)
+            }
+        }
+        val tops = remember(layouts, itemHeights, lineGapPx) {
             FloatArray(layouts.size).also { arr ->
                 var y = 0f
-                layouts.forEachIndexed { i, layout ->
+                for (i in layouts.indices) {
                     arr[i] = y
-                    y += layout.size.height + lineGapPx
+                    y += itemHeights[i] + lineGapPx
                 }
             }
         }
         val curTop = tops.getOrElse(current) { 0f }
-        val curHeight = layouts.getOrNull(current)?.size?.height?.toFloat() ?: (lyricSp * 1.36f)
+        val curHeight = itemHeights.getOrElse(current) { (lyricSp * 1.36f) }
         // 换行整列上移：短促的 ease-out，跟视频一样一顿就到位。
         val shift by animateFloatAsState(
             targetValue = midPx - (curTop + curHeight * 0.5f),
@@ -366,6 +394,13 @@ internal fun StampLyrics(
                         color = (if (sung) sungColor else unsungColor).copy(alpha = alpha),
                         topLeft = Offset(textLeft, top),
                     )
+                    trLayouts.getOrNull(index)?.let { tr ->
+                        drawText(
+                            tr,
+                            color = (if (sung) sungColor else unsungColor).copy(alpha = alpha * 0.72f),
+                            topLeft = Offset(textLeft, top + h + innerGapPx),
+                        )
+                    }
                 }
             }
         }
@@ -392,32 +427,31 @@ internal fun StampLyrics(
                 left = textLeft,
                 widthPx = widthPx,
             )
+            trLayouts.getOrNull(index)?.let { tr ->
+                val raw = lines[index].text.ifBlank { "♪" }
+                val trText = lines[index].translation?.trim().orEmpty()
+                val ratio = if (raw.isEmpty()) 0f else
+                    stampSungProgress(lines[index], clock.longValue, raw.length) / raw.length
+                // 译文跟着原文的演唱比例逐字推进，同样原地变实、不做位移。
+                drawSungProgress(
+                    dim = tr,
+                    dimColor = unsungColor.copy(alpha = 0.62f),
+                    lit = tr,
+                    litColor = sungColor.copy(alpha = 0.90f),
+                    textLength = trText.length,
+                    progress = ratio.coerceIn(0f, 1f) * trText.length,
+                    top = top + h + innerGapPx,
+                    left = textLeft,
+                    widthPx = widthPx,
+                )
+            }
         }
 
-        // 外语歌的翻译：贴在频谱条上方居中，小字淡色，不挤歌词的景深行距。
-        val currentTranslation = lines.getOrNull(current)?.translation?.trim().orEmpty()
-        if (currentTranslation.isNotEmpty()) {
-            BasicText(
-                text = currentTranslation,
-                style = TextStyle(
-                    color = unsungColor.copy(alpha = 0.92f),
-                    fontSize = (if (landscape) 14f * unit else 11.4f * unit).coerceIn(9f, 20f).sp,
-                    lineHeight = (if (landscape) 19f * unit else 15.5f * unit).coerceIn(12f, 27f).sp,
-                    fontFamily = FontFamily.Serif,
-                    textAlign = TextAlign.Center,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(if (landscape) 0.6f else 0.72f)
-                    .padding(bottom = screenH * (if (landscape) 0.105f else 0.075f) + 26.dp),
-            )
-        }
-
+        // 深色底下频谱条同样是纯黑，自定义色太暗会看不见，跟歌词一样按色相提到浅色。
         val spectrumColor = remember(options.spectrumColor, dark) {
-            parseLyricColor(options.spectrumColor)?.let { Color(it) }
+            val picked = parseLyricColor(options.spectrumColor)?.let { Color(it) }
                 ?: if (dark) Color(0xFFEDEAE5) else Color(0xFF44403C)
+            if (dark) liftForDark(picked) else picked
         }
         StampSpectrum(
             Modifier
@@ -885,18 +919,46 @@ private fun DrawScope.drawSungLine(
     widthPx: Int,
 ) {
     val text = line.text.ifBlank { "♪" }
-    drawText(dim, topLeft = Offset(left, top))
-    val progress = stampSungProgress(line, positionMs, text.length)
-    if (progress <= 0f) return
-    val committed = progress.toInt().coerceIn(0, text.length)
+    drawSungProgress(
+        dim = dim,
+        dimColor = Color.Unspecified,
+        lit = lit,
+        litColor = Color.Unspecified,
+        textLength = text.length,
+        progress = stampSungProgress(line, positionMs, text.length),
+        top = top,
+        left = left,
+        widthPx = widthPx,
+    )
+}
+
+/**
+ * 按「唱到第几个字（可带小数）」把已唱部分裁出来画在原文上：
+ * 先整行铺淡色，再逐行 clipRect 盖一层实色，正在唱的那个字原地由淡到实。
+ * 译文也复用同一套 —— 它没有自己的时间轴，按原文唱到的比例映射到译文字数上。
+ */
+private fun DrawScope.drawSungProgress(
+    dim: TextLayoutResult,
+    dimColor: Color,
+    lit: TextLayoutResult,
+    litColor: Color,
+    textLength: Int,
+    progress: Float,
+    top: Float,
+    left: Float,
+    widthPx: Int,
+) {
+    drawText(dim, topLeft = Offset(left, top), color = dimColor)
+    if (progress <= 0f || textLength <= 0) return
+    val committed = progress.toInt().coerceIn(0, textLength)
     val frac = (progress - committed).coerceIn(0f, 1f)
     val w = widthPx.toFloat()
-    val paint: DrawScope.() -> Unit = { drawText(lit, topLeft = Offset(left, top)) }
-    val tip = if (committed >= text.length) {
+    val paint: DrawScope.() -> Unit = { drawText(lit, topLeft = Offset(left, top), color = litColor) }
+    val tip = if (committed >= textLength) {
         Float.MAX_VALUE
     } else {
         val a = lit.getHorizontalPosition(committed, usePrimaryDirection = true)
-        val b = lit.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
+        val b = lit.getHorizontalPosition((committed + 1).coerceAtMost(textLength), usePrimaryDirection = true)
         a + (b - a) * frac
     }
     for (i in 0 until lit.lineCount) {
@@ -910,10 +972,10 @@ private fun DrawScope.drawSungLine(
             else -> clipRect(left = left, top = topEdge, right = left + tip, bottom = bottomEdge, block = paint)
         }
     }
-    if (committed < text.length && frac < 1f) {
+    if (committed < textLength && frac < 1f) {
         val li = lit.getLineForOffset(committed)
         val x0 = lit.getHorizontalPosition(committed, usePrimaryDirection = true)
-        val x1 = lit.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
+        val x1 = lit.getHorizontalPosition((committed + 1).coerceAtMost(textLength), usePrimaryDirection = true)
         // 正在唱的那个字：原地由淡到实，不做上下位移，也不跳。
         val fade = 0.42f + 0.58f * frac.coerceIn(0f, 1f)
         clipRect(
@@ -922,7 +984,7 @@ private fun DrawScope.drawSungLine(
             right = left + x1,
             bottom = top + lit.getLineBottom(li) + 1f,
         ) {
-            drawText(lit, topLeft = Offset(left, top), alpha = fade)
+            drawText(lit, topLeft = Offset(left, top), alpha = fade, color = litColor)
         }
     }
 }

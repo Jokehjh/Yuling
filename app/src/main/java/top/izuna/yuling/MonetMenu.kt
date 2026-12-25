@@ -526,23 +526,23 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             }
                             LyricsDivider()
                             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                LyricColorRow("已唱颜色", settings.stamp.sungColor.ifBlank { "#1C1917" }) {
-                                    settings.updateStamp(settings.stamp.copy(sungColor = it.ifBlank { "#1C1917" }))
+                                LyricColorRow("已唱", settings.stamp.sungColor) {
+                                    settings.updateStamp(settings.stamp.copy(sungColor = it))
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                LyricColorRow("未唱颜色", settings.stamp.unsungColor.ifBlank { "#8A8785" }) {
-                                    settings.updateStamp(settings.stamp.copy(unsungColor = it.ifBlank { "#8A8785" }))
+                                LyricColorRow("未唱", settings.stamp.unsungColor) {
+                                    settings.updateStamp(settings.stamp.copy(unsungColor = it))
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                LyricColorRow("节奏频谱条颜色", settings.stamp.spectrumColor.ifBlank { "#44403C" }) {
-                                    settings.updateStamp(settings.stamp.copy(spectrumColor = it.ifBlank { "#44403C" }))
+                                LyricColorRow("频谱", settings.stamp.spectrumColor) {
+                                    settings.updateStamp(settings.stamp.copy(spectrumColor = it))
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "唱到的字用已唱颜色，还没唱到的用未唱颜色；留空就是莫奈默认（已唱 #1C1917、未唱 #8A8785）。节奏频谱条会跟着鼓点起伏，填 #RRGGBB 就能换色",
+                                    "留空跟随主题；填 #RRGGBB 立刻生效",
                                     fontSize = 11.sp,
                                     color = LocalContentColor.current.copy(alpha = 0.5f),
-                                    modifier = Modifier.padding(top = 8.dp, start = 38.dp),
+                                    modifier = Modifier.padding(top = 8.dp, start = 56.dp),
                                 )
                             }
                         }
@@ -646,7 +646,14 @@ private fun LyricColorRow(label: String, value: String, onChange: (String) -> Un
     val accent = MaterialTheme.colorScheme.primary
     val bad = draft.isNotEmpty() && parsed == null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, fontSize = 12.sp, color = ink.copy(alpha = .62f), modifier = Modifier.width(30.dp))
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = ink.copy(alpha = .62f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.width(48.dp),
+        )
         Row(
             Modifier.weight(1f)
                 .clip(RoundedCornerShape(12.dp))
@@ -672,7 +679,7 @@ private fun LyricColorRow(label: String, value: String, onChange: (String) -> Un
                 textStyle = TextStyle(color = ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
-                    if (draft.isEmpty()) Text("#7C5CFF", fontSize = 14.sp, color = ink.copy(alpha = .34f))
+                    if (draft.isEmpty()) Text("#RRGGBB", fontSize = 14.sp, color = ink.copy(alpha = .30f))
                     inner()
                 },
             )
