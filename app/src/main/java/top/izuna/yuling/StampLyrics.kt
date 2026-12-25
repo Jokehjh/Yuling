@@ -184,7 +184,7 @@ internal fun StampLyrics(
     }
     // 没自定义过的时候跟着主题走：浅色模式是墨黑，深色模式（纯黑底）是浅色。
     val sungDefault = if (dark) Color(0xFFF5F3EF) else Color(0xFF1C1917)
-    val unsungDefault = if (dark) Color(0xFF9C9995) else Color(0xFF8A8785)
+    val unsungDefault = if (dark) Color(0xFFB6B2AC) else Color(0xFF8A8785)
     // 深色底是纯黑：自定义色若偏暗（比如深蓝、暗橄榄），在黑上唱过的行根本看不清，
     // 这里按色相往白里提亮到能读的亮度，颜色还是他自己选的，只是变浅。
     val sungColor = remember(options.sungColor, dark) {
@@ -357,12 +357,22 @@ internal fun StampLyrics(
         }
         val textLeft = with(density) { sidePad.toPx() }
         // 景深连续：贴着当前行越近越清晰，往上（唱过）和往下（没唱到）都是一级一级糊下去、淡下去。
-        val depthLayers = listOf(
+        // 深色底是纯黑，浅色那套 alpha 压下去等于字直接消失，所以深色单独一套：
+        // 模糊收一档、透明度整体抬高、最远的层也不许低到看不见。
+        val depthLayers = if (dark) listOf(
+            0.8f to 0.94f,
+            1.8f to 0.86f,
+            3.0f to 0.76f,
+            4.2f to 0.66f,
+        ) else listOf(
             1.0f to 0.88f,
             2.4f to 0.70f,
             4.0f to 0.50f,
             6.0f to 0.30f,
         )
+        val depthFloor = if (dark) 0.52f else 0.16f
+        val depthStep = if (dark) 0.03f else 0.05f
+        val trDepthFactor = if (dark) 0.88f else 0.72f
         depthLayers.forEachIndexed { layerIndex, spec ->
             val blurDp = spec.first
             val baseAlpha = spec.second
@@ -388,7 +398,7 @@ internal fun StampLyrics(
                     val top = tops[index] + shift
                     val h = layout.size.height.toFloat()
                     if (top < areaTopPx || top + h > screenHPx - bottomPx) return@forEachIndexed
-                    val alpha = if (tier == 3) (baseAlpha - (d - 4) * 0.05f).coerceAtLeast(0.16f) else baseAlpha
+                    val alpha = if (tier == 3) (baseAlpha - (d - 4) * depthStep).coerceAtLeast(depthFloor) else baseAlpha
                     drawText(
                         layout,
                         color = (if (sung) sungColor else unsungColor).copy(alpha = alpha),
@@ -397,7 +407,7 @@ internal fun StampLyrics(
                     trLayouts.getOrNull(index)?.let { tr ->
                         drawText(
                             tr,
-                            color = (if (sung) sungColor else unsungColor).copy(alpha = alpha * 0.72f),
+                            color = (if (sung) sungColor else unsungColor).copy(alpha = alpha * trDepthFactor),
                             topLeft = Offset(textLeft, top + h + innerGapPx),
                         )
                     }
