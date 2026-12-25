@@ -61,7 +61,7 @@ internal fun UpdatePromptHost(dark: Boolean) {
 
     val dismiss = {
         if (!busy) {
-            UpdateCenter.dismiss(context, info)
+            UpdateCenter.dismiss()
         }
     }
 
@@ -183,7 +183,7 @@ internal fun UpdatePromptHost(dark: Boolean) {
                         contentAlignment = Alignment.Center,
                     ) {
                         BasicText(
-                            if (busy) "下载中" else "稍后",
+                            if (busy) "下载中" else "暂不更新",
                             style = TextStyle(color = ink.copy(alpha = if (busy) 0.35f else 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Medium),
                         )
                     }

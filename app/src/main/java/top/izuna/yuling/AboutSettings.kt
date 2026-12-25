@@ -66,13 +66,6 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                 dark = dark,
                 enabled = interactive,
             ) { app.updateSettings.applyAutoCheck(it) }
-            AboutSwitch(
-                title = "每两小时检测一次",
-                detail = if (app.updateSettings.intervalCheck) "已开启：每 2 小时查一次最新安装包" else "打开后每 2 小时查一次最新安装包",
-                checked = app.updateSettings.intervalCheck,
-                dark = dark,
-                enabled = interactive,
-            ) { app.updateSettings.applyIntervalCheck(it) }
             AboutAction("检查更新",
                 when {
                     busy -> status.ifBlank { "正在检查…" }
