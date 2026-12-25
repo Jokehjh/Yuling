@@ -106,12 +106,15 @@ internal data class StampOptions(
 private val STAMP_INK = Color(0xFF26313B)
 private val STAMP_TITLE = Color(0xFF20272E)
 private val STAMP_ARTIST = Color(0xFF66737F)
+private val STAMP_TITLE_DARK = Color(0xFFF5F3EF)
+private val STAMP_ARTIST_DARK = Color(0xFFA6A39E)
 
 @Composable
 internal fun StampLyrics(
     bridge: FoliaBridge,
     playback: PlaybackSnapshot,
     options: StampOptions,
+    dark: Boolean = false,
     onStatus: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -178,12 +181,14 @@ internal fun StampLyrics(
             }
         }
     }
-    // 默认跟着莫奈（日光素白）走：已唱 #1C1917、未唱 #8A8785。
-    val sungColor = remember(options.sungColor) {
-        parseLyricColor(options.sungColor)?.let { Color(it) } ?: Color(0xFF1C1917)
+    // 没自定义过的时候跟着主题走：浅色模式是墨黑，深色模式（纯黑底）是浅色。
+    val sungDefault = if (dark) Color(0xFFF5F3EF) else Color(0xFF1C1917)
+    val unsungDefault = if (dark) Color(0xFF9C9995) else Color(0xFF8A8785)
+    val sungColor = remember(options.sungColor, dark) {
+        parseLyricColor(options.sungColor)?.let { Color(it) } ?: sungDefault
     }
-    val unsungColor = remember(options.unsungColor) {
-        parseLyricColor(options.unsungColor)?.let { Color(it) } ?: Color(0xFF8A8785)
+    val unsungColor = remember(options.unsungColor, dark) {
+        parseLyricColor(options.unsungColor)?.let { Color(it) } ?: unsungDefault
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -213,7 +218,7 @@ internal fun StampLyrics(
         val bottomPx = with(density) { (screenH * (if (landscape) 0.185f else 0.1f)).toPx() }
         val screenHPx = with(density) { screenH.toPx() }
 
-        StampBackdrop(Modifier.fillMaxSize(), landscape = landscape, cover = cover)
+        StampBackdrop(Modifier.fillMaxSize(), landscape = landscape, cover = cover, dark = dark)
 
         Column(
             Modifier
@@ -223,7 +228,7 @@ internal fun StampLyrics(
             BasicText(
                 playback.title.ifBlank { "未知曲目" },
                 style = TextStyle(
-                    color = STAMP_TITLE,
+                    color = if (dark) STAMP_TITLE_DARK else STAMP_TITLE,
                     fontSize = titleSp.sp,
                     lineHeight = (titleSp * 1.28f).sp,
                     fontWeight = FontWeight.Bold,
@@ -238,7 +243,7 @@ internal fun StampLyrics(
                     BasicText(
                         playback.artist,
                         style = TextStyle(
-                            color = STAMP_ARTIST,
+                            color = if (dark) STAMP_ARTIST_DARK else STAMP_ARTIST,
                             fontSize = if (landscape) (16f * unit).coerceIn(9f, 30f).sp
                             else (11.8f * unit).coerceIn(9f, 16f).sp,
                             fontFamily = FontFamily.Serif,
@@ -309,7 +314,7 @@ internal fun StampLyrics(
             BasicText(
                 "歌词加载中…",
                 style = TextStyle(
-                    color = STAMP_ARTIST.copy(alpha = 0.7f),
+                    color = (if (dark) STAMP_ARTIST_DARK else STAMP_ARTIST).copy(alpha = 0.7f),
                     fontSize = (12f * unit).coerceIn(10f, 18f).sp,
                     fontFamily = FontFamily.Serif,
                 ),
@@ -385,8 +390,9 @@ internal fun StampLyrics(
             )
         }
 
-        val spectrumColor = remember(options.spectrumColor) {
-            parseLyricColor(options.spectrumColor)?.let { Color(it) } ?: Color(0xFF44403C)
+        val spectrumColor = remember(options.spectrumColor, dark) {
+            parseLyricColor(options.spectrumColor)?.let { Color(it) }
+                ?: if (dark) Color(0xFFEDEAE5) else Color(0xFF44403C)
         }
         StampSpectrum(
             Modifier
@@ -400,12 +406,13 @@ internal fun StampLyrics(
 }
 
 /**
- * 邮票页的背景：从当前这首歌的封面取一个主色，直接铺成纯色底（不拿封面图当底，封面上的字不会透出来），
- * 再用同色系的柔光带和几道水纹缓慢流动，看起来像有水流过。
- * 没有封面时退回中性浅色，不是固定蓝。
+ * 邮票页的背景。
+ * 浅色模式：从当前这首歌的封面取一个主色铺纯色底（不拿封面图当底，封面上的字不会透出来），
+ * 再用同色系柔光带和几道水纹缓慢流动。
+ * 深色模式：纯黑底，水面只用极暗的灰流动，右上角折痕和邮戳改用浅色，不在黑底上糊成一团。
  */
 @Composable
-private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBitmap?) {
+private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBitmap?, dark: Boolean) {
     val palette = remember(cover) { cover?.let { coverTint(it) } }
     val base = palette?.first ?: Color(0xFFE9EFF4)
     val accent = palette?.second ?: Color(0xFFC2D5E2)
@@ -427,32 +434,44 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
             val w = size.width
             val h = size.height
 
-            // 纯色底：这首歌封面取出来的颜色。
-            drawRect(color = base)
-            // 一点点体积，别是一块死平的颜色：上面亮一点，下面沉一点。
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.26f),
-                        Color.White.copy(alpha = 0.05f),
-                        Color(0xFF2F3B47).copy(alpha = 0.05f),
+            if (dark) {
+                // 深色：纯黑底，一点多余的颜色都不掺。
+                drawRect(color = Color(0xFF000000))
+            } else {
+                drawRect(color = base)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.26f),
+                            Color.White.copy(alpha = 0.05f),
+                            Color(0xFF2F3B47).copy(alpha = 0.05f),
+                        ),
+                        startY = 0f,
+                        endY = h,
                     ),
-                    startY = 0f,
-                    endY = h,
-                ),
-            )
+                )
+            }
 
-            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏，白与同色系深一点的色交替。
+            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏。深色下换成极暗的灰，黑底上只是隐约流动。
             repeat(5) { k ->
                 val drift = ((phase * (0.050f + k * 0.012f) + k * 0.19f) % 1.35f) - 0.18f
                 val cx = drift * w
                 val cy = h * (0.16f + 0.19f * k) +
                     kotlin.math.sin(phase * 0.7f + k * 1.9f) * h * 0.035f
                 val radius = h * (0.30f + 0.07f * (k % 3))
-                val glow = if (k % 2 == 0) Color.White else accent
+                val glow = when {
+                    dark -> Color(0xFF1C1C1C)
+                    k % 2 == 0 -> Color.White
+                    else -> accent
+                }
+                val alpha = when {
+                    dark -> 0.55f
+                    k % 2 == 0 -> 0.15f
+                    else -> 0.12f
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(glow.copy(alpha = if (k % 2 == 0) 0.15f else 0.12f), Color.Transparent),
+                        colors = listOf(glow.copy(alpha = alpha), Color.Transparent),
                         center = Offset(cx, cy),
                         radius = radius,
                     ),
@@ -481,17 +500,20 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
                 }
                 drawPath(
                     path,
-                    androidx.compose.ui.graphics.lerp(Color.White, accent, 0.45f).copy(alpha = 0.28f),
+                    if (dark) Color.White.copy(alpha = 0.05f)
+                    else androidx.compose.ui.graphics.lerp(Color.White, accent, 0.45f).copy(alpha = 0.28f),
                     style = Stroke(width = 1.1f.dp.toPx()),
                 )
             }
 
-            // 折痕 + 半个更大的邮戳。
+            // 折痕 + 半个更大的邮戳：黑底上必须有颜色，用浅色。
+            val lineColor = if (dark) Color.White.copy(alpha = 0.20f) else Color(0xFF5B7186).copy(alpha = 0.16f)
+            val markColor = if (dark) Color.White.copy(alpha = 0.16f) else Color(0xFF5B7186).copy(alpha = 0.12f)
             rotate(degrees = if (landscape) -14f else -18f, pivot = Offset(w, h * 0.03f)) {
                 repeat(3) { i ->
                     val y = h * (0.012f + i * (if (landscape) 0.03f else 0.016f))
                     drawLine(
-                        color = Color(0xFF5B7186).copy(alpha = 0.16f),
+                        color = lineColor,
                         start = Offset(w * (if (landscape) 0.7f else 0.58f), y),
                         end = Offset(w * 1.02f, y + h * 0.006f),
                         strokeWidth = 1.6f.dp.toPx(),
@@ -501,7 +523,7 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
             drawPostmark(
                 center = Offset(w * 0.965f, h * (if (landscape) 0.02f else 0.048f)),
                 radius = if (landscape) h * 0.2f else w * 0.155f,
-                color = Color(0xFF5B7186).copy(alpha = 0.12f),
+                color = markColor,
             )
         }
     }

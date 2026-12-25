@@ -96,7 +96,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     val ground = when {
         stage -> Color(0xFF0D0A18)
         isNebbia -> Color(0xFF0A0D14)
-        isStamp -> Color(0xFFBED4E2)
+        isStamp -> if (dark) Color(0xFF000000) else Color(0xFFBED4E2)
         dark -> Color(0xFF09090B)
         else -> Color(0xFFF9F7F3)
     }
@@ -183,6 +183,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                     bridge = bridge,
                     playback = playback,
                     options = settings.stamp,
+                    dark = dark,
                     onStatus = { result -> status = result; onStatus(result) },
                     modifier = Modifier.fillMaxSize(),
                 )
