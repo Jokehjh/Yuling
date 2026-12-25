@@ -16,7 +16,6 @@ use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{JByteArray, JObject},
-    sys::jint,
 };
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
@@ -291,9 +290,6 @@ struct Poster {
     // Kotlin 在莫奈画布下面垫了自定义背景图/视频时把纸色清成全透明，
     // 让 TextureView 只画歌词墨迹，底层素材透上来。
     transparent_paper: bool,
-    /// 用户自定义的歌词主色。`None` 表示跟随主题（深色白字 / 浅色深字）。
-    /// 只覆盖 `Theme.primary`：已唱那段是主色混 accent 提亮出来的，会自己跟着走。
-    lyric_color: Option<Rgb>,
     /// 歌词页自定义背景（图片或视频最新一帧）；由 Kotlin 逐帧推进来，作为画布最底层的几何。
     backdrop: Option<Handle>,
     events: Vec<(Event, Point)>,
@@ -403,7 +399,6 @@ impl Poster {
             presented: None,
             first_frame_logged: false,
             transparent_paper: false,
-            lyric_color: None,
             backdrop: None,
             events: Vec::new(),
             clock: SmoothClock::default(),
@@ -498,10 +493,7 @@ impl Poster {
                 CoverLookup::Pending => self.retry_cover = Some(Instant::now() + Duration::from_millis(250)),
             }
         }
-        let mut theme = if dark { Theme::MIDNIGHT } else { Theme { background: Rgb::hex(0xf9f7f3), ..Theme::DAYLIGHT } };
-        if let Some(custom) = self.lyric_color {
-            theme.primary = custom;
-        }
+        let theme = if dark { Theme::MIDNIGHT } else { Theme { background: Rgb::hex(0xf9f7f3), ..Theme::DAYLIGHT } };
         let appearance = folia_visualizer::MonetAppearance {
             shell_capsule: true,
             native_ticker: true,
@@ -587,18 +579,8 @@ impl Poster {
         if let Some(rail) = self.state.take_monet_rail() {
             iced_wgpu::primitive::Renderer::draw_primitive(&mut self.renderer, bounds, rail);
         }
-        // The shared now-playing atmosphere composites grain above the Monet canvas.
-        let atmosphere = folia_render::Program::<()>::new(folia_render::Atmosphere {
-            time: time as f32,
-            grain: 0.04,
-            vignette: 0.,
-            glow_center: [0.; 2],
-            glow_radius: [0.; 2],
-            glow_rgb: [0.; 3],
-            glow_alpha: 0.,
-        });
-        let pass = iced_widget::shader::Program::draw(&atmosphere, &(), mouse::Cursor::Unavailable, bounds);
-        iced_wgpu::primitive::Renderer::draw_primitive(&mut self.renderer, bounds, pass);
+        // 莫奈纸面要干净：不再叠 atmosphere（vignette/glow 本来就是 0，grain 在浅色纸上会显成
+        // 一层砂和细划痕）。整块 pass 省掉，纸面直接就是主题底色，也少一次全屏合成。
         if log_first {
             tracing::info!("monet first frame presenting");
         }
@@ -906,28 +888,6 @@ pub extern "system" fn Java_top_izuna_yuling_MonetView_transparentPaper(
                 // 纸色变了必须重画一帧，否则暂停时会被 presented 判等跳过。
                 p.presented = None;
             }
-        }
-    });
-}
-
-/// 自定义歌词主色：`argb` 为 0 表示恢复主题自带色。
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_top_izuna_yuling_MonetView_lyricColor(
-    _: EnvUnowned,
-    _: JObject,
-    argb: jint,
-) {
-    POSTER.with_borrow_mut(|poster| {
-        let Some(poster) = poster else { return };
-        let next = if argb == 0 {
-            None
-        } else {
-            Some(Rgb { r: (argb >> 16) as u8, g: (argb >> 8) as u8, b: argb as u8 })
-        };
-        if poster.lyric_color != next {
-            poster.lyric_color = next;
-            // 颜色变了必须重画一帧，否则暂停时会被 presented 判等跳过。
-            poster.presented = None;
         }
     });
 }

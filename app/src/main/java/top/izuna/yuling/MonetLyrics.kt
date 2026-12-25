@@ -306,7 +306,6 @@ internal fun parseLyricColor(text: String): Int? {
  * camera at any time without waiting for GPU creation or a pending present. */
 internal class MonetView(context: Context, private val bridge: FoliaBridge) :
     TextureView(context), TextureView.SurfaceTextureListener {
-    private var appliedColor = -1
     private data class Scene(val song: ArtworkOwner?, val dark: Boolean, val playing: Boolean, val style: String, val options: MonetOptions, val nebbia: NebbiaOptions, val active: Boolean, val viewport: LyricsViewport)
     private var requested: Scene? = null
     private var songGeneration = 0L
@@ -368,8 +367,6 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
 
     private external fun transparentPaper(transparent: Boolean)
 
-    private external fun lyricColor(argb: Int)
-
     private external fun setBackdropPixels(width: Int, height: Int, pixels: ByteArray)
 
     init { surfaceTextureListener = this }
@@ -388,18 +385,6 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
         if (disposed) return
         worker.post {
             transparentPaper(on)
-            wake()
-        }
-    }
-
-    /** 自定义歌词主色。`hex` 认不出来就退回主题自带色；同一颜色不重复下发。 */
-    fun applyLyricColor(hex: String) {
-        if (disposed) return
-        val argb = parseLyricColor(hex) ?: 0
-        if (appliedColor == argb) return
-        appliedColor = argb
-        worker.post {
-            lyricColor(argb)
             wake()
         }
     }

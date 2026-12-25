@@ -29,8 +29,13 @@ private const val SEEK_DRIFT_MS = 700L
 internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLayout(context) {
     val poster = MonetView(context, bridge)
 
-    /** 自定义歌词主色：用户填的颜色编号，认不出来就退回主题自带色。 */
-    fun applyLyricColor(hex: String) = poster.applyLyricColor(hex)
+    /** 自定义歌词主色：只换歌词行的字色，歌名歌手和封面框仍是主题色。 */
+    fun applyLyricColor(hex: String) {
+        val argb = parseLyricColor(hex) ?: 0
+        if (customLyricColor == argb) return
+        customLyricColor = argb
+        ticker?.setCustomLyricColor(argb)
+    }
 
     /** 画布下面垫了自定义背景时，让 Rust 把纸色清成全透明。 */
     fun paperTransparent(on: Boolean) = poster.paperTransparent(on)
@@ -50,6 +55,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
     private var ticker: NowPlayingLyricsTickerView? = null
     /** 紫金歌词：只有莫奈并且用户开了开关才把字色换成岚紫/谷金。 */
     private var duoToneLyrics = false
+    private var customLyricColor = 0
     /** 底部往上飘的浮尘：莫奈歌词页的选择项，颜色跟光丝浮光走。 */
     private val dust = LyricDustLayer(context)
     private var particleDrift = false
@@ -172,6 +178,7 @@ internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLay
             it.visibility = View.INVISIBLE
             it.applyDarkMode(dark)
             it.setDuoToneLyrics(duoToneLyrics)
+            it.setCustomLyricColor(customLyricColor)
             it.setOnLyricSeekListener { ms -> seekSnapPending = true; poster.seek(ms) }
             it.setOnBlankTapListener { poster.onBackgroundTap() }
             addView(it, LayoutParams(0, 0))

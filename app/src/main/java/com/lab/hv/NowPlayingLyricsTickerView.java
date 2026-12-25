@@ -262,6 +262,8 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
    private boolean manualScrollAllowedForCurrentContent;
    private int activeTextColor;
    private int inactiveTextColor;
+   /** 用户自定义的歌词主色，0 表示跟主题。只作用于歌词行，不碰歌名歌手。 */
+   private int customLyricColor;
    private boolean darkMode;
    private boolean hdrHighlightEnabled;
    private float hdrWhiteRatio;
@@ -801,7 +803,7 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       this.duoRevealedColor = duoShade(0x967FA9, darkMode ? 208.0F : 118.0F);
       this.duoPendingColor = duoShade(0xDFAE54, darkMode ? 212.0F : 112.0F);
       this.karaokeStandbyAlpha = darkMode ? KARAOKE_STANDBY_ALPHA_DARK : KARAOKE_STANDBY_ALPHA_LIGHT;
-      this.activeTextColor = darkMode ? -527380 : -15066598;
+      this.activeTextColor = this.customLyricColor != 0 ? this.customLyricColor : (darkMode ? -527380 : -15066598);
       this.inactiveTextColor = darkMode ? -1493699604 : -1944446438;
       int hintColor = darkMode ? -1191709716 : -1726342630;
       this.nonLyricHintView.setTextColorInt(hintColor);
@@ -810,6 +812,14 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
       if (this.duoToneLyrics) {
          this.invalidateLyricRows();
       }
+   }
+
+   public void setCustomLyricColor(int argb) {
+      if (this.customLyricColor == argb) {
+         return;
+      }
+      this.customLyricColor = argb;
+      this.applyDarkMode(this.darkMode);
    }
 
    public void setHdrHighlightEnabled(boolean enabled, float whiteRatio) {
