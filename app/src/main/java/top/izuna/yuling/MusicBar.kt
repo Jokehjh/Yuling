@@ -93,6 +93,10 @@ internal fun MusicBar(bridge: FoliaBridge,playback: PlaybackSnapshot,frost: Fros
         }
     }
     val navigation=LocalCornerNavigation.current
+    val expandRequest=navigation?.playerExpandRequest ?: 0
+    LaunchedEffect(expandRequest) {
+        if (expandRequest>0 && !expandedIntent.value) latestExpanded.value(true)
+    }
     BackHandler((expanded||progress.floatValue>.001f)&&navigation?.modalOpen!=true) {onExpanded(false)}
     val source=playback.artSource()
     val identity=source?.owner

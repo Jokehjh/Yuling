@@ -12,6 +12,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -247,17 +249,31 @@ internal fun StampLyrics(
             }
         }
 
-        StampMark(
-            cover = cover,
-            user = playback.artist.ifBlank { "YULING" }.take(14),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(
-                    end = screenW * (if (landscape) 0.04f else 0.05f),
-                    top = screenH * (if (landscape) 0.06f else 0.05f),
-                )
-                .size(if (landscape) screenH * 0.3f else screenW * 0.235f),
-        )
+        if (landscape) {
+            // 横屏：右边挂一枚圆形音乐头像，点它就把播放卡展开。
+            val nav = LocalCornerNavigation.current
+            CircleCoverMark(
+                cover = cover,
+                playing = playback.state == TransportState.PLAYING,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = screenW * 0.055f)
+                    .size(screenH * 0.52f)
+                    .clickable { nav?.requestPlayerExpand() },
+            )
+        } else {
+            StampMark(
+                cover = cover,
+                user = playback.artist.ifBlank { "YULING" }.take(14),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        end = screenW * 0.05f,
+                        top = screenH * 0.05f,
+                    )
+                    .size(screenW * 0.235f),
+            )
+        }
 
         // 歌词：按可用宽度折行量高，再按累积高度排布。当前行加粗清晰，其余按距离变淡、变糊。
         val measurer = rememberTextMeasurer()
@@ -522,6 +538,56 @@ private fun StampMark(cover: ImageBitmap?, user: String, modifier: Modifier) {
                 radius = size.width * 0.36f,
                 color = Color(0xFF3E4C58).copy(alpha = 0.2f),
             )
+        }
+    }
+}
+
+/** 横屏的圆形音乐头像：圆形裁封面、外圈留白、中间一枚播放/暂停标记，点开就是播放卡。 */
+@Composable
+private fun CircleCoverMark(cover: ImageBitmap?, playing: Boolean, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.5f
+            val c = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(Color(0xFFFFFDF8), r)
+            drawCircle(Color(0xFF5B7186).copy(alpha = 0.28f), r, style = Stroke(width = 1.5.dp.toPx()))
+            drawCircle(Color(0xFF5B7186).copy(alpha = 0.14f), r * 0.9f, style = Stroke(width = 1.dp.toPx()))
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(6.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFB9CDDB)),
+        ) {
+            if (cover != null) {
+                Image(
+                    bitmap = cover,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // 中间那枚半透明圆钮，跟播放卡上的样子一致。
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize(0.34f)) {
+                    drawCircle(Color(0xFF6D5A8C).copy(alpha = 0.55f), size.minDimension * 0.5f)
+                    val s = size.minDimension * 0.5f
+                    if (playing) {
+                        val w = s * 0.28f
+                        drawRect(Color.White, Offset(size.width / 2f - w, size.height / 2f - s * 0.45f), Size(w, s * 0.9f))
+                        drawRect(Color.White, Offset(size.width / 2f + w * 0.05f, size.height / 2f - s * 0.45f), Size(w, s * 0.9f))
+                    } else {
+                        val path = Path().apply {
+                            moveTo(size.width / 2f - s * 0.22f, size.height / 2f - s * 0.42f)
+                            lineTo(size.width / 2f + s * 0.40f, size.height / 2f)
+                            lineTo(size.width / 2f - s * 0.22f, size.height / 2f + s * 0.42f)
+                            close()
+                        }
+                        drawPath(path, Color.White)
+                    }
+                }
+            }
         }
     }
 }
