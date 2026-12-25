@@ -154,6 +154,7 @@ internal class MonetPreferences(context: Context) {
     var stamp by mutableStateOf(
         StampOptions(
             fontScale = store.getFloat("stampFontScale", 1f),
+            fontScaleWide = store.getFloat("stampFontScaleWide", store.getFloat("stampFontScale", 1f)),
             activeStart = store.getString("stampStart", "").orEmpty().ifBlank { "#F2A6DC" },
             activeEnd = store.getString("stampEnd", "").orEmpty().ifBlank { "#B48BE6" },
         )
@@ -164,6 +165,7 @@ internal class MonetPreferences(context: Context) {
         stamp = next
         store.edit()
             .putFloat("stampFontScale", next.fontScale)
+            .putFloat("stampFontScaleWide", next.fontScaleWide)
             .putString("stampStart", next.activeStart)
             .putString("stampEnd", next.activeEnd)
             .apply()
@@ -534,9 +536,14 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                         }
                     } else if (isStamp) {
                         LyricsCardGroup("邮票") {
-                            LyricsSlider("歌词字号", "${(settings.stamp.fontScale * 100).roundToInt()}%",
+                            LyricsSlider("竖屏字号", "${(settings.stamp.fontScale * 100).roundToInt()}%",
                                 settings.stamp.fontScale, .7f..1.5f) {
                                 settings.updateStamp(settings.stamp.copy(fontScale = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            LyricsSlider("横屏字号", "${(settings.stamp.fontScaleWide * 100).roundToInt()}%",
+                                settings.stamp.fontScaleWide, .7f..1.5f) {
+                                settings.updateStamp(settings.stamp.copy(fontScaleWide = (it * 20).roundToInt() / 20f))
                             }
                             LyricsDivider()
                             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {

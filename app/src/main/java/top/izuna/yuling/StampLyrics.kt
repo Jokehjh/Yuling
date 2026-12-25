@@ -48,11 +48,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +81,7 @@ import kotlin.math.sin
  */
 internal data class StampOptions(
     val fontScale: Float = 1f,
+    val fontScaleWide: Float = 1f,
     val activeStart: String = "#F2A6DC",
     val activeEnd: String = "#B48BE6",
 )
@@ -117,7 +123,9 @@ internal fun StampLyrics(
         val landscape = screenW.value > screenH.value * 1.15f
         val fontBase = if (landscape) screenH.value * 0.74f else screenW.value
         val unit = fontBase / 393f
-        val safeScale = options.fontScale.takeIf { it.isFinite() && it > 0.25f } ?: 1f
+        // 竖屏与横屏各记一份字号，互不同步。
+        val rawScale = if (landscape) options.fontScaleWide else options.fontScale
+        val safeScale = rawScale.takeIf { it.isFinite() && it > 0.25f } ?: 1f
         val lyricSp = ((if (landscape) 20f else 22f) * unit * safeScale).coerceIn(11f, 40f)
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
@@ -222,32 +230,34 @@ internal fun StampLyrics(
                 val yPx = baseY + index * rowPx + shift
                 // 只画歌词区里的行，超出范围的直接跳过，省一层裁剪。
                 if (yPx + textHPx < areaTopPx || yPx > screenHPx - bottomPx) continue
-                val style = if (distance == 0) {
-                    TextStyle(
-                        brush = gradient,
-                        fontSize = lyricSp.sp,
-                        lineHeight = (lyricSp * 1.32f).sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Normal,
+                if (distance == 0) {
+                    // 正在唱的这行逐字推进：唱到的字粉紫渐变，没唱到的还是淡墨。
+                    StampSungLine(
+                        line = line,
+                        positionMs = positionMs,
+                        gradient = gradient,
+                        lyricSp = lyricSp,
+                        width = lyricWidth,
+                        x = sidePad,
+                        y = with(density) { yPx.toDp() },
                     )
                 } else {
-                    TextStyle(
-                        color = STAMP_INK.copy(alpha = alpha),
-                        fontSize = lyricSp.sp,
-                        lineHeight = (lyricSp * 1.32f).sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Normal,
+                    BasicText(
+                        line.text.ifBlank { "♪" },
+                        style = TextStyle(
+                            color = STAMP_INK.copy(alpha = alpha),
+                            fontSize = lyricSp.sp,
+                            lineHeight = (lyricSp * 1.32f).sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .offset(x = sidePad, y = with(density) { yPx.toDp() })
+                            .width(lyricWidth),
                     )
                 }
-                BasicText(
-                    line.text.ifBlank { "♪" },
-                    style = style,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .offset(x = sidePad, y = with(density) { yPx.toDp() })
-                        .width(lyricWidth),
-                )
             }
         }
 
@@ -518,4 +528,89 @@ private fun rememberStampLines(
         onStatus(2)
     }
     return lines
+}
+
+/** 当前正在唱的一行：整行量一次布局，按已唱字数裁一条渐变上去，一个字一个字推。 */
+@Composable
+private fun StampSungLine(
+    line: MonetTickerLine,
+    positionMs: Long,
+    gradient: Brush,
+    lyricSp: Float,
+    width: Dp,
+    x: Dp,
+    y: Dp,
+) {
+    val text = line.text.ifBlank { "♪" }
+    val measurer = rememberTextMeasurer()
+    val style = remember(lyricSp) {
+        TextStyle(
+            color = STAMP_INK.copy(alpha = 0.34f),
+            fontSize = lyricSp.sp,
+            lineHeight = (lyricSp * 1.32f).sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Normal,
+        )
+    }
+    val widthPx = with(LocalDensity.current) { width.roundToPx() }.coerceAtLeast(1)
+    val layout = remember(text, style, widthPx) {
+        measurer.measure(
+            text = text,
+            style = style,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = widthPx),
+        )
+    }
+    val sung = stampSungChars(line, positionMs, text.length)
+    // 画布高度跟着真实排版高度走，避免字被画布底边裁掉。
+    val heightDp = with(LocalDensity.current) { layout.size.height.toDp() }
+    Canvas(
+        Modifier
+            .offset(x = x, y = y)
+            .size(width, heightDp),
+    ) {
+        drawText(layout, topLeft = Offset.Zero)
+        if (sung > 0) {
+            val cut = layout.getHorizontalPosition(sung.coerceIn(0, text.length), usePrimaryDirection = true)
+            clipRect(right = cut) {
+                drawText(
+                    textMeasurer = measurer,
+                    text = text,
+                    topLeft = Offset.Zero,
+                    style = style.copy(brush = gradient),
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/** 这一刻这一行唱到第几个字：有词级时间按词推，没有就按整行时长比例推。 */
+private fun stampSungChars(line: MonetTickerLine, positionMs: Long, length: Int): Int {
+    if (length <= 0) return 0
+    if (positionMs <= line.startMs) return 0
+    if (positionMs >= line.endMs) return length
+    val times = line.wordTimes
+    val ends = line.wordEnds
+    if (times.isEmpty() || ends.isEmpty()) {
+        val span = (line.endMs - line.startMs).coerceAtLeast(1L)
+        val p = ((positionMs - line.startMs).toFloat() / span).coerceIn(0f, 1f)
+        return (length * p).toInt().coerceIn(0, length)
+    }
+    var prev = 0
+    for (i in times.indices) {
+        val start = times[i]
+        val end = if (i + 1 < times.size) times[i + 1] else line.endMs.coerceAtLeast(start + 1L)
+        val charEnd = (ends.getOrNull(i) ?: length).coerceIn(prev, length)
+        if (positionMs < start) return prev
+        if (positionMs < end) {
+            val p = ((positionMs - start).toFloat() / (end - start).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            return (prev + (charEnd - prev) * p).toInt().coerceIn(0, length)
+        }
+        prev = charEnd
+    }
+    return length
 }
