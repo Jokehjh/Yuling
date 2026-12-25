@@ -99,6 +99,7 @@ internal object LyricsStyleStore {
             "nebbia" -> "nebbia"
             "candy" -> "candy"
             "hanabi" -> "hanabi"
+            "stamp" -> "stamp"
             else -> "monet"
         }
         loaded = true
