@@ -526,7 +526,7 @@ private fun BubblePlayerPanel(
         // 之前这块按整卡尺寸画、又不裁剪，翼和微尘会溢到歌名上，看着像一团怪东西。
         if (silkHalo && cover != null) {
             SilkHalo(Modifier.fillMaxSize().clipToBounds(), frame = frame, dark = LocalFoliaDark.current,
-                alpha = 1f, shape = silkShape, palette = silkPalette, seed = 7, ring = false)
+                alpha = 1f, shape = silkShape, palette = silkPalette, seed = 7, ring = true)
         }
     }) { children, constraints ->
         val f = fusion.value.coerceIn(0f, 1f)
@@ -540,8 +540,10 @@ private fun BubblePlayerPanel(
         val creditsWidth = (w-creditsX-edge).roundToInt().coerceAtLeast(0)
         // 浮光画布：竖屏跟头像同一套 2.35 倍，轨道带才铺得开；横屏长条卡右侧紧贴歌名，
         // 只给 1.6 倍的一圈，免得又糊到字上。裁在自己的画布里，超界不会溢出去。
-        val haloShow = silkHalo && cover != null && f < .02f
-        val haloScale = if (landscapeCard) 1.6f else 2.35f
+        val haloShow = silkHalo && cover != null
+        // 光丝和封面共用同一个 f：收拢时 48dp 头像给 2.35 倍铺开轨道，展开后收到 1.12 倍
+        // 只贴封面外缘露一圈。之前固定倍数、又只在 f<0.02 时显示，一收一放就跳开、像脱模。
+        val haloScale = if (landscapeCard) mix(1.6f, 1.12f) else mix(2.35f, 1.12f)
         val halo = if (haloShow) children[3].measure(
             Constraints.fixed((artWidth*haloScale).roundToInt(), (artWidth*haloScale).roundToInt())) else null
         val credits = children[1].measure(Constraints.fixed(creditsWidth, mix(48.dp.toPx(),0f).roundToInt()))
@@ -559,10 +561,11 @@ private fun BubblePlayerPanel(
                     scaleX=pose.scale; scaleY=pose.scale; alpha=pose.alpha
                 }
             }
-            // 浮光先落位，压在封面底下，只露出封面外缘那一圈。
+            // 浮光先落位，压在封面底下，只露出封面外缘那一圈。展开后不再淡出，
+            // 免得收起/展开中途光环凭空消失，看着像头像和轨道脱开。
             halo?.let {
                 val ax = mix(edge,0f); val over = (it.width-artWidth)*.5f
-                it.placeWithLayer((ax-over).roundToInt(), (artY-over).roundToInt()) { frame.value; alpha = 1f-f }
+                it.placeWithLayer((ax-over).roundToInt(), (artY-over).roundToInt()) { frame.value; alpha = 1f }
             }
             art.at(mix(edge,0f), artY)
             credits.at(creditsX, creditsY)
