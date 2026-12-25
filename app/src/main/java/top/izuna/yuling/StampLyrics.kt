@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -212,7 +213,7 @@ internal fun StampLyrics(
         val bottomPx = with(density) { (screenH * (if (landscape) 0.185f else 0.1f)).toPx() }
         val screenHPx = with(density) { screenH.toPx() }
 
-        StampBackdrop(Modifier.fillMaxSize(), landscape = landscape)
+        StampBackdrop(Modifier.fillMaxSize(), landscape = landscape, cover = cover)
 
         Column(
             Modifier
@@ -398,27 +399,111 @@ internal fun StampLyrics(
     }
 }
 
-/** 天空纸面：纵向 1:1 的抖动窄条位图，上下不缩放所以发不糊，抖动把色带打散；折痕和邮戳仍然用矢量画。 */
+/**
+ * 邮票页的背景：把当前这首歌的封面去色、压到 72×72 再拉满全屏 —— 小图放大自带的柔化就是水汽，
+ * 上面盖一层缓慢漂移的柔光带和几道水纹，看起来像灰调的水在背景里流。
+ * 没有封面时退回原来的天空纸面，不至于开天窗。
+ */
 @Composable
-private fun StampBackdrop(modifier: Modifier, landscape: Boolean) {
-    Box(modifier) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val hPx = with(LocalDensity.current) { maxHeight.toPx().roundToInt().coerceIn(2, 8192) }
-            val sky = remember(hPx) { skyPaperBitmap(hPx) }
-            Canvas(Modifier.fillMaxSize()) {
+private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBitmap?) {
+    val washed = remember(cover) { cover?.let { washedBackdropBitmap(it) } }
+    // 每首歌自己的底色：从封面里取一个主色，压成很淡的一层调子，换歌就换色。
+    val tint = remember(cover) { cover?.let { coverTint(it) } } ?: Color(0xFF7FA3BC)
+    val flow = remember { mutableStateOf(0f) }
+    LaunchedEffect(washed) {
+        var previous = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (previous != 0L) {
+                    flow.value = (flow.value + (now - previous) / 1_000_000_000f * 0.115f) % 512f
+                }
+                previous = now
+            }
+        }
+    }
+    val phase = flow.value
+    BoxWithConstraints(modifier) {
+        val hPx = with(LocalDensity.current) { maxHeight.toPx().roundToInt().coerceIn(2, 8192) }
+        val sky = remember(hPx) { skyPaperBitmap(hPx) }
+        Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            drawImage(
-                sky,
-                dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), hPx),
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0x006D8AA2), Color(0x386D8AA2)),
-                    startY = h * 0.86f,
-                    endY = h,
-                ),
-            )
+            if (washed != null) {
+                drawImage(
+                    washed,
+                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                )
+                // 封面去色后压上这首歌的主色，再整体提亮：每首歌底色都不一样，但都很淡。
+                drawRect(color = tint.copy(alpha = 0.30f))
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.50f),
+                            Color.White.copy(alpha = 0.58f),
+                            tint.copy(alpha = 0.16f),
+                            tint.copy(alpha = 0.26f),
+                        ),
+                        startY = 0f,
+                        endY = h,
+                    ),
+                )
+            } else {
+                drawImage(sky, dstSize = IntSize(w.roundToInt().coerceAtLeast(1), hPx))
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0x006D8AA2), Color(0x386D8AA2)),
+                        startY = h * 0.86f,
+                        endY = h,
+                    ),
+                )
+            }
+
+            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏，不上下翻腾。
+            repeat(5) { k ->
+                val drift = ((phase * (0.050f + k * 0.012f) + k * 0.19f) % 1.35f) - 0.18f
+                val cx = drift * w
+                val cy = h * (0.16f + 0.19f * k) +
+                    kotlin.math.sin(phase * 0.7f + k * 1.9f) * h * 0.035f
+                val radius = h * (0.30f + 0.07f * (k % 3))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            androidx.compose.ui.graphics.lerp(Color.White, tint, 0.35f).copy(alpha = 0.20f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(cx, cy),
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy),
+                )
+            }
+            // 水纹：三道极淡的正弦细线，随相位平移。
+            repeat(3) { k ->
+                val baseY = h * (0.34f + k * 0.19f)
+                val shift = kotlin.math.sin(phase * 0.9f + k * 2.1f) * h * 0.012f
+                val path = Path()
+                var x = -w * 0.1f
+                var first = true
+                val step = w / 26f
+                while (x <= w * 1.1f) {
+                    val y = baseY + shift +
+                        kotlin.math.sin(x / w * 6.2f + phase * 0.8f + k) * h * 0.012f
+                    if (first) {
+                        path.moveTo(x, y)
+                        first = false
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                    x += step
+                }
+                drawPath(
+                    path,
+                    androidx.compose.ui.graphics.lerp(Color.White, tint, 0.55f).copy(alpha = 0.22f),
+                    style = Stroke(width = 1.1f.dp.toPx()),
+                )
+            }
+
             // 折痕 + 半个更大的邮戳。
             rotate(degrees = if (landscape) -14f else -18f, pivot = Offset(w, h * 0.03f)) {
                 repeat(3) { i ->
@@ -436,9 +521,61 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean) {
                 radius = if (landscape) h * 0.2f else w * 0.155f,
                 color = Color(0xFF5B7186).copy(alpha = 0.12f),
             )
-            }
         }
     }
+}
+
+/** 从封面取主色：缩到 8×8 求平均，丢掉过暗过亮的像素，再压到很高的明度、很低的饱和度。 */
+private fun coverTint(cover: ImageBitmap): Color {
+    val side = 8
+    val small = android.graphics.Bitmap.createScaledBitmap(cover.asAndroidBitmap(), side, side, true)
+    var red = 0f
+    var green = 0f
+    var blue = 0f
+    var weight = 0f
+    for (y in 0 until side) {
+        for (x in 0 until side) {
+            val pixel = small.getPixel(x, y)
+            val a = android.graphics.Color.alpha(pixel) / 255f
+            if (a < 0.3f) continue
+            val r = android.graphics.Color.red(pixel) / 255f
+            val g = android.graphics.Color.green(pixel) / 255f
+            val b = android.graphics.Color.blue(pixel) / 255f
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
+            // 纯黑纯白对"歌的色调"没贡献，直接跳过。
+            if (lum < 0.06f || lum > 0.96f) continue
+            red += r * a
+            green += g * a
+            blue += b * a
+            weight += a
+        }
+    }
+    if (weight <= 0f) return Color(0xFF7FA3BC)
+    red /= weight
+    green /= weight
+    blue /= weight
+    val hsv = FloatArray(3)
+    android.graphics.Color.RGBToHSV((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(), hsv)
+    // 饱和度压到 0.20、明度提到 0.93：是这首歌的颜色，但只是一层很淡的水。
+    val argb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.20f, 0.93f))
+    return Color(argb)
+}
+
+/** 封面去色：只取 72×72，拉满全屏时的那点模糊刚好当水汽，内存和 CPU 都可以忽略。 */
+private fun washedBackdropBitmap(cover: ImageBitmap): ImageBitmap {
+    val side = 72
+    val bitmap = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint().apply {
+        isFilterBitmap = true
+        isDither = true
+        colorFilter = android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix().apply { setSaturation(0.12f) },
+        )
+    }
+    android.graphics.Canvas(bitmap).drawBitmap(
+        cover.asAndroidBitmap(), null, android.graphics.Rect(0, 0, side, side), paint,
+    )
+    return bitmap.asImageBitmap()
 }
 
 /** 天空竖向渐变：宽 2px、高等于屏幕像素，绘制时纵向 1:1 不缩放；每行带抖动，色阶不会成条。 */
