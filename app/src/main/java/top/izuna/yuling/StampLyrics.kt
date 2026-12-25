@@ -198,9 +198,10 @@ internal fun StampLyrics(
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
         val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
-        val lyricTop = screenH * (if (landscape) 0.18f else 0.24f)
+        val lyricTop = screenH * (if (landscape) 0.235f else 0.24f)
         val currentLineY = screenH * (if (landscape) 0.42f else 0.32f)
-        val titleSp = ((if (landscape) 15f else 18.5f) * unit).coerceIn(12f, 26f)
+        val titleSp = if (landscape) (22f * unit).coerceIn(12f, 44f)
+        else (18.5f * unit).coerceIn(12f, 26f)
         val density = LocalDensity.current
         val rowPx = with(density) { rowH.dp.toPx() }
         val midPx = with(density) { currentLineY.toPx() }
@@ -226,7 +227,7 @@ internal fun StampLyrics(
                 ),
                 maxLines = if (landscape) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(screenW * (if (landscape) 0.46f else 0.6f)),
+                modifier = Modifier.width(screenW * (if (landscape) 0.56f else 0.6f)),
             )
             if (playback.artist.isNotBlank()) {
                 Box(Modifier.padding(top = (if (landscape) 4f else 7f).dp * unit)) {
@@ -234,7 +235,8 @@ internal fun StampLyrics(
                         playback.artist,
                         style = TextStyle(
                             color = STAMP_ARTIST,
-                            fontSize = (11.8f * unit).coerceIn(9f, 16f).sp,
+                            fontSize = if (landscape) (16f * unit).coerceIn(9f, 30f).sp
+                            else (11.8f * unit).coerceIn(9f, 16f).sp,
                             fontFamily = FontFamily.Serif,
                         ),
                         maxLines = 1,
@@ -342,7 +344,7 @@ internal fun StampLyrics(
                     if (tier != layerIndex) return@forEachIndexed
                     val top = tops[index] + shift
                     val h = layout.size.height.toFloat()
-                    if (top + h < areaTopPx || top > screenHPx - bottomPx) return@forEachIndexed
+                    if (top < areaTopPx || top + h > screenHPx - bottomPx) return@forEachIndexed
                     val alpha = if (tier == 3) (baseAlpha - (d - 4) * 0.05f).coerceAtLeast(0.16f) else baseAlpha
                     drawText(
                         layout,
