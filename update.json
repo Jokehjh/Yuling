@@ -1,1 +1,1 @@
-{"version": "0.5.122", "url": "https://aka.doubaocdn.com/s/0ANjmnffWm", "notes": "修复邮票歌词在歌词为空时崩溃（IndexOutOfBoundsException）"}
+{"version": "0.5.123", "url": "https://aka.doubaocdn.com/s/0CR2gXWGbY", "notes": "邮票歌词上移、模糊行加重可见、已唱未唱颜色回到莫奈墨色"}
