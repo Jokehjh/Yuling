@@ -196,8 +196,8 @@ internal fun StampLyrics(
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
         val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
-        val lyricTop = screenH * (if (landscape) 0.2f else 0.26f)
-        val currentLineY = screenH * (if (landscape) 0.54f else 0.51f)
+        val lyricTop = screenH * (if (landscape) 0.12f else 0.13f)
+        val currentLineY = screenH * (if (landscape) 0.34f else 0.215f)
         val titleSp = ((if (landscape) 15f else 18.5f) * unit).coerceIn(12f, 26f)
         val density = LocalDensity.current
         val rowPx = with(density) { rowH.dp.toPx() }
@@ -317,7 +317,7 @@ internal fun StampLyrics(
                 .offset(y = screenH * 0.12f)
                 .fillMaxWidth()
                 .height(screenH * 0.86f)
-                .blur(7.dp),
+                .blur(5.dp),
         ) {
             layouts.forEachIndexed { index, layout ->
                 if (index == current && index > sungUpTo) return@forEachIndexed
@@ -329,15 +329,15 @@ internal fun StampLyrics(
                 if (top + h < areaTopPx - farTopPx || top > screenHPx - bottomPx - farTopPx) return@forEachIndexed
                 val alpha = if (sung) {
                     when (d) {
-                        2 -> 0.34f
-                        3 -> 0.2f
-                        else -> 0.12f
+                        2 -> 0.6f
+                        3 -> 0.45f
+                        else -> 0.3f
                     }
                 } else {
                     when (d) {
-                        3 -> 0.3f
-                        4 -> 0.18f
-                        else -> 0.1f
+                        3 -> 0.55f
+                        4 -> 0.42f
+                        else -> 0.28f
                     }
                 }
                 drawText(layout, color = (if (sung) sungColor else unsungColor).copy(alpha = alpha), topLeft = Offset(textLeft, top))
@@ -359,7 +359,7 @@ internal fun StampLyrics(
                 val top = tops[index] + shift
                 val h = layout.size.height.toFloat()
                 if (top + h < areaTopPx || top > screenHPx - bottomPx) return@forEachIndexed
-                drawText(layout, color = sungColor.copy(alpha = if (d == 0) 0.62f else 0.5f), topLeft = Offset(textLeft, top))
+                drawText(layout, color = sungColor.copy(alpha = if (d == 0) 0.86f else 0.74f), topLeft = Offset(textLeft, top))
             }
         }
         // 还没唱到的下一行：清晰，只压一档灰。
@@ -375,7 +375,7 @@ internal fun StampLyrics(
                 val top = tops[index] + shift
                 val h = layout.size.height.toFloat()
                 if (top + h >= areaTopPx && top <= screenHPx - bottomPx) {
-                    drawText(layout, color = unsungColor.copy(alpha = 0.78f), topLeft = Offset(textLeft, top))
+                    drawText(layout, color = unsungColor.copy(alpha = 0.92f), topLeft = Offset(textLeft, top))
                 }
             }
         }

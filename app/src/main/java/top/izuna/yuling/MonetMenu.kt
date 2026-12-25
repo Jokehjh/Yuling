@@ -155,13 +155,15 @@ internal class MonetPreferences(context: Context) {
         StampOptions(
             fontScale = store.getFloat("stampFontScale", 1f),
             fontScaleWide = store.getFloat("stampFontScaleWide", store.getFloat("stampFontScale", 1f)),
-            sungColor = store.getString("stampSungColor", "").orEmpty()
-                .ifBlank { store.getString("stampStart", "").orEmpty() },
-            unsungColor = store.getString("stampUnsungColor", "").orEmpty()
-                .ifBlank { store.getString("stampEnd", "").orEmpty() },
+            sungColor = dropLegacyStampColor(store.getString("stampSungColor", "").orEmpty()),
+            unsungColor = dropLegacyStampColor(store.getString("stampUnsungColor", "").orEmpty()),
         )
     )
         private set
+
+    /** 旧版的粉紫渐变默认值不是用户选的颜色，读到就当空，回落到莫奈默认。 */
+    private fun dropLegacyStampColor(v: String): String =
+        if (v.equals("#F2A6DC", true) || v.equals("#B48BE6", true)) "" else v
 
     fun updateStamp(next: StampOptions) {
         stamp = next
