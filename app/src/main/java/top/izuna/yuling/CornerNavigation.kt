@@ -29,9 +29,7 @@ internal class CornerNavigation {
     var lyricsMenuOpen by mutableStateOf(false)
     var nebbiaChromeHidden by mutableStateOf(false)
     var nebbiaInteraction by mutableIntStateOf(0)
-    /** 别的页面（邮票歌词的圆形头像）请求把播放卡展开。 */
-    var playerExpandRequest by mutableIntStateOf(0)
-    fun requestPlayerExpand() { playerExpandRequest++ }
+
     fun bumpNebbiaInteraction() { nebbiaInteraction++ }
     // Current rendered MusicBar geometry (dp), shared with its attached settings entry.
     var cardFrost by mutableStateOf<FrostBackdrop?>(null)

@@ -249,29 +249,27 @@ internal fun StampLyrics(
             }
         }
 
+        // 邮票横竖屏都留着。
+        StampMark(
+            cover = cover,
+            user = playback.artist.ifBlank { "YULING" }.take(14),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    end = screenW * (if (landscape) 0.035f else 0.05f),
+                    top = screenH * (if (landscape) 0.05f else 0.05f),
+                )
+                .size(if (landscape) screenH * 0.34f else screenW * 0.235f),
+        )
+        // 横屏右下角再挂一枚圆形音乐头像封面。
         if (landscape) {
-            // 横屏：右边挂一枚圆形音乐头像，点它就把播放卡展开。
-            val nav = LocalCornerNavigation.current
             CircleCoverMark(
                 cover = cover,
                 playing = playback.state == TransportState.PLAYING,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = screenW * 0.05f, bottom = screenH * 0.245f)
-                    .size(screenH * 0.3f)
-                    .clickable { nav?.requestPlayerExpand() },
-            )
-        } else {
-            StampMark(
-                cover = cover,
-                user = playback.artist.ifBlank { "YULING" }.take(14),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(
-                        end = screenW * 0.05f,
-                        top = screenH * 0.05f,
-                    )
-                    .size(screenW * 0.235f),
+                    .padding(end = screenW * 0.035f, bottom = screenH * 0.235f)
+                    .size(screenH * 0.3f),
             )
         }
 
