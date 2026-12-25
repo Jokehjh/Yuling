@@ -155,8 +155,10 @@ internal class MonetPreferences(context: Context) {
         StampOptions(
             fontScale = store.getFloat("stampFontScale", 1f),
             fontScaleWide = store.getFloat("stampFontScaleWide", store.getFloat("stampFontScale", 1f)),
-            activeStart = store.getString("stampStart", "").orEmpty().ifBlank { "#F2A6DC" },
-            activeEnd = store.getString("stampEnd", "").orEmpty().ifBlank { "#B48BE6" },
+            sungColor = store.getString("stampSungColor", "").orEmpty()
+                .ifBlank { store.getString("stampStart", "").orEmpty() },
+            unsungColor = store.getString("stampUnsungColor", "").orEmpty()
+                .ifBlank { store.getString("stampEnd", "").orEmpty() },
         )
     )
         private set
@@ -166,8 +168,8 @@ internal class MonetPreferences(context: Context) {
         store.edit()
             .putFloat("stampFontScale", next.fontScale)
             .putFloat("stampFontScaleWide", next.fontScaleWide)
-            .putString("stampStart", next.activeStart)
-            .putString("stampEnd", next.activeEnd)
+            .putString("stampSungColor", next.sungColor)
+            .putString("stampUnsungColor", next.unsungColor)
             .apply()
     }
 
@@ -547,15 +549,15 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             }
                             LyricsDivider()
                             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                LyricColorRow("起色", settings.stamp.activeStart) {
-                                    settings.updateStamp(settings.stamp.copy(activeStart = it.ifBlank { "#F2A6DC" }))
+                                LyricColorRow("已唱颜色", settings.stamp.sungColor.ifBlank { "#1C1917" }) {
+                                    settings.updateStamp(settings.stamp.copy(sungColor = it.ifBlank { "#1C1917" }))
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                LyricColorRow("止色", settings.stamp.activeEnd) {
-                                    settings.updateStamp(settings.stamp.copy(activeEnd = it.ifBlank { "#B48BE6" }))
+                                LyricColorRow("未唱颜色", settings.stamp.unsungColor.ifBlank { "#8A8785" }) {
+                                    settings.updateStamp(settings.stamp.copy(unsungColor = it.ifBlank { "#8A8785" }))
                                 }
                                 Text(
-                                    "当前这一行的横向渐变，从左（起色）到右（止色）",
+                                    "唱到的字用已唱颜色，还没唱到的用未唱颜色；留空就是莫奈默认（已唱 #1C1917、未唱 #8A8785）",
                                     fontSize = 11.sp,
                                     color = LocalContentColor.current.copy(alpha = 0.5f),
                                     modifier = Modifier.padding(top = 8.dp, start = 38.dp),
