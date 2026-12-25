@@ -216,6 +216,7 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
                         // 否则卡片会因为没有 ticker 而只剩背景。
                         it.update(source, playback, dark, if (isCandy || isHanabi) "monet" else settings.style,
                             settings.value, settings.nebbia, rendering, viewport, settings.particleDrift)
+                        it.applyLyricColor(settings.lyricColor)
                     })
             }
             // Nebbia handles taps across the whole glass; portrait Monet handles blank-area taps inside MonetPosterView so lyrics stay scrollable when chrome is hidden. The candy scene has nothing to scroll, so it toggles the chrome from a full-size catcher.
@@ -267,10 +268,45 @@ internal fun MonetLyrics(bridge: FoliaBridge, playback: PlaybackSnapshot, dark: 
     }
 }
 
+/**
+ * 认 `#RRGGBB`、`RRGGBB`、`#RGB`、`rgb(r,g,b)` 这几种写法，返回 ARGB；认不出返回 null。
+ * 用户在网页上复制到的颜色编号基本都在这个范围里。
+ */
+internal fun parseLyricColor(text: String): Int? {
+    val value = text.trim()
+    if (value.isEmpty()) return null
+    fun channel(raw: Int): Int? = raw.takeIf { it in 0..255 }
+    if (value.startsWith("rgb", ignoreCase = true)) {
+        val parts = value.substringAfter('(', "").substringBefore(')')
+            .split(',').map { it.trim().toIntOrNull() }
+        if (parts.size < 3) return null
+        val r = parts[0]?.let(::channel) ?: return null
+        val g = parts[1]?.let(::channel) ?: return null
+        val b = parts[2]?.let(::channel) ?: return null
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+    val digits = value.removePrefix("#").removePrefix("＃")
+    if (!digits.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) return null
+    return when (digits.length) {
+        3 -> {
+            val r = digits[0].digitToIntOrNull(16)?.times(17) ?: return null
+            val g = digits[1].digitToIntOrNull(16)?.times(17) ?: return null
+            val b = digits[2].digitToIntOrNull(16)?.times(17) ?: return null
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        6 -> {
+            val number = digits.toLongOrNull(16) ?: return null
+            (0xFF shl 24) or ((number and 0xFFFFFF).toInt())
+        }
+        else -> null
+    }
+}
+
 /** Surface lifecycle and input stay ordered on one worker. Compose can interrupt the
  * camera at any time without waiting for GPU creation or a pending present. */
 internal class MonetView(context: Context, private val bridge: FoliaBridge) :
     TextureView(context), TextureView.SurfaceTextureListener {
+    private var appliedColor = -1
     private data class Scene(val song: ArtworkOwner?, val dark: Boolean, val playing: Boolean, val style: String, val options: MonetOptions, val nebbia: NebbiaOptions, val active: Boolean, val viewport: LyricsViewport)
     private var requested: Scene? = null
     private var songGeneration = 0L
@@ -332,6 +368,8 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
 
     private external fun transparentPaper(transparent: Boolean)
 
+    private external fun lyricColor(argb: Int)
+
     private external fun setBackdropPixels(width: Int, height: Int, pixels: ByteArray)
 
     init { surfaceTextureListener = this }
@@ -350,6 +388,18 @@ internal class MonetView(context: Context, private val bridge: FoliaBridge) :
         if (disposed) return
         worker.post {
             transparentPaper(on)
+            wake()
+        }
+    }
+
+    /** 自定义歌词主色。`hex` 认不出来就退回主题自带色；同一颜色不重复下发。 */
+    fun applyLyricColor(hex: String) {
+        if (disposed) return
+        val argb = parseLyricColor(hex) ?: 0
+        if (appliedColor == argb) return
+        appliedColor = argb
+        worker.post {
+            lyricColor(argb)
             wake()
         }
     }

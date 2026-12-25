@@ -29,6 +29,9 @@ private const val SEEK_DRIFT_MS = 700L
 internal class MonetPosterView(context: Context, bridge: FoliaBridge) : FrameLayout(context) {
     val poster = MonetView(context, bridge)
 
+    /** 自定义歌词主色：用户填的颜色编号，认不出来就退回主题自带色。 */
+    fun applyLyricColor(hex: String) = poster.applyLyricColor(hex)
+
     /** 画布下面垫了自定义背景时，让 Rust 把纸色清成全透明。 */
     fun paperTransparent(on: Boolean) = poster.paperTransparent(on)
 
