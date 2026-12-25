@@ -541,11 +541,17 @@ private fun BubblePlayerPanel(
         // 浮光画布：竖屏跟头像同一套 2.35 倍，轨道带才铺得开；横屏长条卡右侧紧贴歌名，
         // 只给 1.6 倍的一圈，免得又糊到字上。裁在自己的画布里，超界不会溢出去。
         val haloShow = silkHalo && cover != null
-        // 光丝和封面共用同一个 f：收拢时 48dp 头像给 2.35 倍铺开轨道，展开后收到 1.12 倍
-        // 只贴封面外缘露一圈。之前固定倍数、又只在 f<0.02 时显示，一收一放就跳开、像脱模。
-        val haloScale = if (landscapeCard) mix(1.6f, 1.12f) else mix(2.35f, 1.12f)
-        val halo = if (haloShow) children[3].measure(
-            Constraints.fixed((artWidth*haloScale).roundToInt(), (artWidth*haloScale).roundToInt())) else null
+        // 轨道环画在画布 0.662 半径处（SilkHalo.outerRing 用 at(.662f*cos, .662f*sin)），
+        // 所以画布尺寸必须按「环要落在封面外 gap 处」反算，不能给固定倍数：
+        // haloSize * .662 / 2 = artWidth / 2 + gap  =>  haloSize = (artWidth + 2*gap) / .662
+        // 之前横屏给 1.6 倍，48dp 封面算出的环径只有 51dp，比封面还小一圈，
+        // 整圈被封面压住 —— 这就是横屏看不到轨道、一收一放像脱开的原因。
+        val haloGap = 9.dp.toPx()
+        val halo = if (haloShow) {
+            val box = if (landscapeCard) ((artWidth + 2f * haloGap) / .662f).roundToInt()
+            else (artWidth * mix(2.35f, 1.12f)).roundToInt()
+            children[3].measure(Constraints.fixed(box, box))
+        } else null
         val credits = children[1].measure(Constraints.fixed(creditsWidth, mix(48.dp.toPx(),0f).roundToInt()))
         val transport = children[2].measure(Constraints.fixed((w-2*edge).roundToInt().coerceAtLeast(0), 48.dp.roundToPx()))
         val artY = mix(12.dp.toPx(), 0f)
