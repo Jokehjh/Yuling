@@ -87,6 +87,7 @@ internal object LyricsStyleStore {
                 "nebbia" -> "nebbia"
                 "candy" -> "candy"
                 "hanabi" -> "hanabi"
+                "stamp" -> "stamp"
                 else -> "monet"
             }
         }
@@ -147,6 +148,25 @@ internal class MonetPreferences(context: Context) {
         rainbowLyrics = false,
         rainbowBars = store.getBoolean("rainbowBars", false)))
         private set
+
+    /** 邮票样式的字号与当前行渐变两色。 */
+    var stamp by mutableStateOf(
+        StampOptions(
+            fontScale = store.getFloat("stampFontScale", 1f),
+            activeStart = store.getString("stampStart", "").orEmpty().ifBlank { "#F2A6DC" },
+            activeEnd = store.getString("stampEnd", "").orEmpty().ifBlank { "#B48BE6" },
+        )
+    )
+        private set
+
+    fun updateStamp(next: StampOptions) {
+        stamp = next
+        store.edit()
+            .putFloat("stampFontScale", next.fontScale)
+            .putString("stampStart", next.activeStart)
+            .putString("stampEnd", next.activeEnd)
+            .apply()
+    }
 
     /** 莫奈歌词页底部往上飘的浮尘，配色跟光丝浮光同一套。 */
     var particleDrift by mutableStateOf(store.getBoolean("particleDrift", false))
@@ -373,6 +393,7 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                 val isNebbia = style == "nebbia"
                 val isCandy = style == "candy"
                 val isHanabi = style == "hanabi"
+                val isStamp = style == "stamp"
                 val nebbia = settings.nebbia
                 val candy = settings.candy
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -510,6 +531,36 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                                 onDone = { open = false },
                             )
                         }
+                    } else if (isStamp) {
+                        LyricsCardGroup("邮票") {
+                            LyricsSlider("歌词字号", "${(settings.stamp.fontScale * 100).roundToInt()}%",
+                                settings.stamp.fontScale, .7f..1.5f) {
+                                settings.updateStamp(settings.stamp.copy(fontScale = (it * 20).roundToInt() / 20f))
+                            }
+                            LyricsDivider()
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                LyricColorRow("起色", settings.stamp.activeStart) {
+                                    settings.updateStamp(settings.stamp.copy(activeStart = it.ifBlank { "#F2A6DC" }))
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                LyricColorRow("止色", settings.stamp.activeEnd) {
+                                    settings.updateStamp(settings.stamp.copy(activeEnd = it.ifBlank { "#B48BE6" }))
+                                }
+                                Text(
+                                    "当前这一行的横向渐变，从左（起色）到右（止色）",
+                                    fontSize = 11.sp,
+                                    color = LocalContentColor.current.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(top = 8.dp, start = 38.dp),
+                                )
+                            }
+                        }
+                        LyricsFooterActions(
+                            resetEnabled = true,
+                            onReset = {
+                                settings.updateStamp(StampOptions())
+                            },
+                            onDone = { open = false },
+                        )
                     } else if (isCandy) {
                         LyricsCardGroup("糖果派对") {
                             LyricsSlider("穿梭速度", "${(candy.flightSpeed * 100).roundToInt()}%",
@@ -721,6 +772,17 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 onClick = { onSelect("hanabi") },
             )
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StylePreviewCard(
+                title = "邮票",
+                subtitle = "Stamp",
+                selected = style == "stamp",
+                variant = "stamp",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect("stamp") },
+            )
+            Box(Modifier.weight(1f))
+        }
     }
 }
 
@@ -736,6 +798,7 @@ private fun StylePreviewCard(
     val nebbia = variant == "nebbia"
     val candy = variant == "candy"
     val hanabi = variant == "hanabi"
+    val stamp = variant == "stamp"
     val accent = MaterialTheme.colorScheme.primary
     val borderColor by animateColorAsState(
         if (selected) accent else LocalContentColor.current.copy(alpha = 0.14f),
@@ -751,16 +814,19 @@ private fun StylePreviewCard(
         nebbia -> Brush.linearGradient(listOf(Color(0xFF101829), Color(0xFF1E293B), Color(0xFF282436)))
         candy -> Brush.linearGradient(listOf(Color(0xFFFDE7F3), Color(0xFFE9E4FF), Color(0xFFDFF6F3)))
         hanabi -> Brush.linearGradient(listOf(Color(0xFF0B0D24), Color(0xFF1B1F44), Color(0xFF2A1B3D)))
+        stamp -> Brush.linearGradient(listOf(Color(0xFFE9F2F7), Color(0xFFC6DBE8), Color(0xFF8FA9BD)))
         else -> Brush.linearGradient(listOf(Color(0xFFFBF9F5), Color(0xFFF1ECE2)))
     }
     val textPrimary = when {
         nebbia || hanabi -> Color(0xFFF4F6FA)
         candy -> Color(0xFF3B2B3F)
+        stamp -> Color(0xFF20272E)
         else -> Color(0xFF1C1917)
     }
     val textSecondary = when {
         nebbia || hanabi -> Color(0xFFA8B5CC)
         candy -> Color(0xFF8A6E93)
+        stamp -> Color(0xFF66737F)
         else -> Color(0xFF78716C)
     }
     Box(
