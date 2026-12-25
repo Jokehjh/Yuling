@@ -719,8 +719,6 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 modifier = Modifier.weight(1f),
                 onClick = { onSelect("hanabi") },
             )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StylePreviewCard(
                 title = "邮票",
                 subtitle = "Stamp",
@@ -729,7 +727,6 @@ private fun LyricsStylePicker(style: String, onSelect: (String) -> Unit) {
                 modifier = Modifier.weight(1f),
                 onClick = { onSelect("stamp") },
             )
-            Box(Modifier.weight(1f))
         }
     }
 }

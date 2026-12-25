@@ -200,7 +200,8 @@ internal fun StampLyrics(
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
         val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
-        val lyricTop = screenH * (if (landscape) 0.235f else 0.24f)
+        // 横屏左上角那枚封面头像和返回箭头是浮层，标题必须让开它们，不然歌名会被整个压住。
+        val lyricTop = screenH * (if (landscape) 0.30f else 0.24f)
         val currentLineY = screenH * (if (landscape) 0.42f else 0.32f)
         val titleSp = if (landscape) (22f * unit).coerceIn(12f, 44f)
         else (18.5f * unit).coerceIn(12f, 26f)
@@ -216,7 +217,7 @@ internal fun StampLyrics(
         Column(
             Modifier
                 .align(Alignment.TopStart)
-                .padding(start = sidePad, top = screenH * (if (landscape) 0.075f else 0.125f)),
+                .padding(start = sidePad, top = screenH * (if (landscape) 0.168f else 0.125f)),
         ) {
             BasicText(
                 playback.title.ifBlank { "未知曲目" },
