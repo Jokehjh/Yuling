@@ -372,7 +372,6 @@ internal fun StampLyrics(
                 top = top,
                 left = textLeft,
                 widthPx = widthPx,
-                amp = with(density) { (lyricSp * 0.07f).dp.toPx() },
             )
         }
 
@@ -623,7 +622,6 @@ private fun DrawScope.drawSungLine(
     top: Float,
     left: Float,
     widthPx: Int,
-    amp: Float,
 ) {
     val text = line.text.ifBlank { "♪" }
     drawText(dim, topLeft = Offset(left, top))
@@ -655,17 +653,15 @@ private fun DrawScope.drawSungLine(
         val li = lit.getLineForOffset(committed)
         val x0 = lit.getHorizontalPosition(committed, usePrimaryDirection = true)
         val x1 = lit.getHorizontalPosition((committed + 1).coerceAtMost(text.length), usePrimaryDirection = true)
-        val lift = (1f - frac) * amp
-        val fade = 0.88f + 0.12f * frac.coerceIn(0f, 1f)
-        translate(top = -lift) {
-            clipRect(
-                left = left + x0,
-                top = top + lit.getLineTop(li) - amp,
-                right = left + x1,
-                bottom = top + lit.getLineBottom(li) + 1f,
-            ) {
-                drawText(lit, topLeft = Offset(left, top), alpha = fade)
-            }
+        // 正在唱的那个字：原地由淡到实，不做上下位移，也不跳。
+        val fade = 0.42f + 0.58f * frac.coerceIn(0f, 1f)
+        clipRect(
+            left = left + x0,
+            top = top + lit.getLineTop(li),
+            right = left + x1,
+            bottom = top + lit.getLineBottom(li) + 1f,
+        ) {
+            drawText(lit, topLeft = Offset(left, top), alpha = fade)
         }
     }
 }
