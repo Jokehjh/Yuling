@@ -196,8 +196,8 @@ internal fun StampLyrics(
         val rowH = lyricSp * (if (landscape) 2.25f else 2.9f)
         val sidePad = screenW * (if (landscape) 0.055f else 0.05f)
         val lyricWidth = screenW * (if (landscape) 0.66f else 0.72f)
-        val lyricTop = screenH * (if (landscape) 0.12f else 0.13f)
-        val currentLineY = screenH * (if (landscape) 0.34f else 0.215f)
+        val lyricTop = screenH * (if (landscape) 0.18f else 0.24f)
+        val currentLineY = screenH * (if (landscape) 0.42f else 0.32f)
         val titleSp = ((if (landscape) 15f else 18.5f) * unit).coerceIn(12f, 26f)
         val density = LocalDensity.current
         val rowPx = with(density) { rowH.dp.toPx() }
@@ -309,73 +309,44 @@ internal fun StampLyrics(
             )
         }
         val textLeft = with(density) { sidePad.toPx() }
-        // 唱过的行往后糊、往后淡；还没唱的保持清晰灰；只有正在唱的这一行是实的。
-        val farTopPx = with(density) { (screenH * 0.12f).toPx() }
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .offset(y = screenH * 0.12f)
-                .fillMaxWidth()
-                .height(screenH * 0.86f)
-                .blur(5.dp),
-        ) {
-            layouts.forEachIndexed { index, layout ->
-                if (index == current && index > sungUpTo) return@forEachIndexed
-                val sung = index <= sungUpTo
-                val d = if (sung) sungUpTo - index else index - current
-                if (if (sung) d < 2 else d < 3) return@forEachIndexed
-                val top = tops[index] + shift - farTopPx
-                val h = layout.size.height.toFloat()
-                if (top + h < areaTopPx - farTopPx || top > screenHPx - bottomPx - farTopPx) return@forEachIndexed
-                val alpha = if (sung) {
-                    when (d) {
-                        2 -> 0.6f
-                        3 -> 0.45f
-                        else -> 0.3f
+        // 景深连续：贴着当前行越近越清晰，往上（唱过）和往下（没唱到）都是一级一级糊下去、淡下去。
+        val depthLayers = listOf(
+            1.0f to 0.88f,
+            2.4f to 0.70f,
+            4.0f to 0.50f,
+            6.0f to 0.30f,
+        )
+        depthLayers.forEachIndexed { layerIndex, spec ->
+            val blurDp = spec.first
+            val baseAlpha = spec.second
+            Canvas(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(screenH)
+                    .blur(blurDp.dp),
+            ) {
+                layouts.forEachIndexed { index, layout ->
+                    if (index == current && index > sungUpTo) return@forEachIndexed
+                    val sung = index <= sungUpTo
+                    val rawD = if (sung) sungUpTo - index else index - current
+                    val d = rawD.coerceAtLeast(1)
+                    val tier = when {
+                        d == 1 -> 0
+                        d == 2 -> 1
+                        d == 3 -> 2
+                        else -> 3
                     }
-                } else {
-                    when (d) {
-                        3 -> 0.55f
-                        4 -> 0.42f
-                        else -> 0.28f
-                    }
-                }
-                drawText(layout, color = (if (sung) sungColor else unsungColor).copy(alpha = alpha), topLeft = Offset(textLeft, top))
-            }
-        }
-        // 刚唱完的一两行：轻轻糊一层，比清晰层虚一点。
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH)
-                .blur(3.dp),
-        ) {
-            layouts.forEachIndexed { index, layout ->
-                if (index == current && index > sungUpTo) return@forEachIndexed
-                if (index > sungUpTo) return@forEachIndexed
-                val d = sungUpTo - index
-                if (d > 1) return@forEachIndexed
-                val top = tops[index] + shift
-                val h = layout.size.height.toFloat()
-                if (top + h < areaTopPx || top > screenHPx - bottomPx) return@forEachIndexed
-                drawText(layout, color = sungColor.copy(alpha = if (d == 0) 0.86f else 0.74f), topLeft = Offset(textLeft, top))
-            }
-        }
-        // 还没唱到的下一行：清晰，只压一档灰。
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH),
-        ) {
-            val index = current + 1
-            if (index < layouts.size && index > sungUpTo) {
-                val layout = layouts[index]
-                val top = tops[index] + shift
-                val h = layout.size.height.toFloat()
-                if (top + h >= areaTopPx && top <= screenHPx - bottomPx) {
-                    drawText(layout, color = unsungColor.copy(alpha = 0.92f), topLeft = Offset(textLeft, top))
+                    if (tier != layerIndex) return@forEachIndexed
+                    val top = tops[index] + shift
+                    val h = layout.size.height.toFloat()
+                    if (top + h < areaTopPx || top > screenHPx - bottomPx) return@forEachIndexed
+                    val alpha = if (tier == 3) (baseAlpha - (d - 4) * 0.05f).coerceAtLeast(0.16f) else baseAlpha
+                    drawText(
+                        layout,
+                        color = (if (sung) sungColor else unsungColor).copy(alpha = alpha),
+                        topLeft = Offset(textLeft, top),
+                    )
                 }
             }
         }
