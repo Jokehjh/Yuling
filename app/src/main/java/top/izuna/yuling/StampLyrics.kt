@@ -1,6 +1,7 @@
 package top.izuna.yuling
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -82,7 +83,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.izuna.yuling.bridge.FoliaBridge
 import top.izuna.yuling.bridge.MonetTickerLine
@@ -496,9 +499,10 @@ internal fun StampLyrics(
 
 /**
  * 沉浸模式：只留正在唱的这句。
- * 字号放大一档，折行时第一行靠左、第二行靠右错落；唱到的字清晰、还没唱到的字轻微虚化。
- * 换句的节奏是：这句唱完先淡出并往左上飘走，下一句从屏幕右侧飘进来、略小一点弹到满号，
- * 屏幕下方一行小字预告再下一句，同样淡入飘入。颜色沿用邮票自己的已唱/未唱色。
+ * 长句一律折成两行，断点优先找空格、其次取中点，两行长度接近，不再出现末尾只剩两三个字的孤行；
+ * 第一行靠左、第二行靠右错落成层级。唱到的字清晰、还没唱到的字轻微虚化。
+ * 换句是交叉过渡：上一句边淡出边往左上飘走，下一句同时从右侧飘进来弹到满号，
+ * 中间不留空档，也不硬切。颜色沿用邮票自己的已唱/未唱色。
  */
 @Composable
 private fun BoxScope.ImmersiveStamp(
@@ -536,14 +540,12 @@ private fun BoxScope.ImmersiveStamp(
         )
     }
     val measurer = rememberTextMeasurer()
-    val layout = remember(line?.text, style, widthPx) {
-        line?.let {
-            measurer.measure(
-                it.text.ifBlank { "♪" },
-                style,
-                constraints = Constraints(maxWidth = widthPx),
-            )
-        }
+
+    val curText = remember(line?.text, style, widthPx) {
+        line?.text?.let { balancedStampText(it.ifBlank { "♪" }, style, widthPx, measurer) }
+    }
+    val curLayout = remember(curText, style, widthPx) {
+        curText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
     val nextLayout = remember(nextLine?.text, nextStyle, widthPx) {
         nextLine?.let {
@@ -556,83 +558,104 @@ private fun BoxScope.ImmersiveStamp(
             )
         }
     }
-    // 进场：从右侧偏出一成屏宽处飘回来，同时由 0.94 弹到满号。
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(key, line?.text) {
-        enter.snapTo(0f)
-        enter.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+
+    // 交叉过渡：enter 管新句（0→1），leave 管旧句（1→0），两条同时跑，中间不留白。
+    val enter = remember { Animatable(1f) }
+    val leave = remember { Animatable(0f) }
+    var prevText by remember { mutableStateOf<String?>(null) }
+    var prevLine by remember { mutableStateOf<MonetTickerLine?>(null) }
+    var prevKey by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(key, curText) {
+        val changed = prevKey != -1 && prevText != null && curText != null && prevText != curText
+        if (changed) {
+            leave.snapTo(1f)
+            enter.snapTo(0f)
+            coroutineScope {
+                launch { leave.animateTo(0f, tween(durationMillis = 260, easing = FastOutLinearInEasing)) }
+                launch { enter.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing)) }
+            }
+        } else {
+            leave.snapTo(0f)
+            enter.snapTo(0f)
+            enter.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+        }
+        prevText = curText
+        prevLine = line
+        prevKey = key
     }
+
     // 底下一句预告：换句时重新飘入。
     val nextEnter = remember { Animatable(1f) }
     LaunchedEffect(nextLine?.text) {
         nextEnter.snapTo(0f)
         nextEnter.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
     }
+
     val rise = with(density) { (if (landscape) 3.dp else 4.dp).toPx() }
     val drift = screenWPx * (if (landscape) 0.08f else 0.10f)
-    // 淡出：往左上飘出去，别原地消失。
     val leaveShift = screenWPx * (if (landscape) 0.05f else 0.06f)
     val leaveRise = with(density) { 8.dp.toPx() }
-    val blockH = (layout?.size?.height ?: 0).toFloat()
-    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) - blockH * 0.5f
-    val pivot = Offset(sidePadPx + widthPx * 0.5f, blockTop + blockH * 0.5f)
 
-    val cur = line
-    if (layout != null && cur != null) {
-        // 没唱到的部分：整段先糊一层铺未唱色，唱完跟着整句一起加深虚化再走。
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH)
-                .blur((if (landscape) 1.6f else 2.2f).dp),
-        ) {
-            val pos = clock.longValue
-            val gone = goneOut(cur, pos)
-            if (gone < 1f && enter.value > 0f) {
-                val a = enter.value * (1f - gone)
-                val dx = (1f - enter.value) * drift - gone * leaveShift
-                val dy = (1f - enter.value) * rise - gone * leaveRise
-                val sc = 0.94f + 0.06f * enter.value
-                scale(scaleX = sc, scaleY = sc, pivot = pivot) {
-                    drawStaggered(
-                        layout = layout,
-                        top = blockTop + dy,
-                        left = sidePadPx + dx,
-                        widthPx = widthPx,
-                        color = unsungColor.copy(alpha = 0.92f * a),
-                    )
-                }
-            }
-        }
-        // 唱到的部分：按字裁出来盖上去，清晰、用已唱色。
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH),
-        ) {
-            val pos = clock.longValue
-            val gone = goneOut(cur, pos)
-            if (gone < 1f && enter.value > 0f) {
-                val a = enter.value * (1f - gone)
-                val raw = cur.text.ifBlank { "♪" }
-                val dx = (1f - enter.value) * drift - gone * leaveShift
-                val dy = (1f - enter.value) * rise - gone * leaveRise
-                val sc = 0.94f + 0.06f * enter.value
-                scale(scaleX = sc, scaleY = sc, pivot = pivot) {
-                    drawStaggeredSung(
-                        layout = layout,
-                        progress = stampSungProgress(cur, pos, raw.length),
-                        top = blockTop + dy,
-                        left = sidePadPx + dx,
-                        widthPx = widthPx,
-                        color = sungColor.copy(alpha = a),
-                    )
-                }
-            }
-        }
+    val curH = (curLayout?.size?.height ?: 0).toFloat()
+    val oldLayout = remember(prevText, style, widthPx) {
+        prevText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
+    val oldH = (oldLayout?.size?.height ?: 0).toFloat()
+    val blockH = maxOf(curH, oldH)
+    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) - blockH * 0.5f
+
+    // 模糊层只铺歌词这一带的竖条，不再整屏离屏模糊，省掉换句时的掉帧。
+    val areaTop = (blockTop - screenHPx * 0.05f).coerceAtLeast(0f)
+    val areaHeight = (blockH + screenHPx * 0.10f).coerceAtLeast(1f)
+    val blurDp = if (landscape) 1.6f else 2.2f
+
+    // 旧句：正在往左上飘走
+    if (prevText != null && prevLayoutReady(prevText, curText) && oldLayout != null) {
+        ImmersiveSlot(
+            layout = oldLayout,
+            line = prevLine,
+            clock = clock,
+            progress = { leave.value },
+            entering = false,
+            sungColor = sungColor,
+            unsungColor = unsungColor,
+            sidePadPx = sidePadPx,
+            widthPx = widthPx,
+            blockTop = blockTop,
+            areaTop = areaTop,
+            areaHeight = areaHeight,
+            drift = drift,
+            rise = rise,
+            leaveShift = leaveShift,
+            leaveRise = leaveRise,
+            screenH = screenH,
+            blurDp = blurDp,
+        )
+    }
+    // 新句：从右侧飘进来
+    if (curLayout != null && curText != null) {
+        ImmersiveSlot(
+            layout = curLayout,
+            line = line,
+            clock = clock,
+            progress = { enter.value },
+            entering = true,
+            sungColor = sungColor,
+            unsungColor = unsungColor,
+            sidePadPx = sidePadPx,
+            widthPx = widthPx,
+            blockTop = blockTop,
+            areaTop = areaTop,
+            areaHeight = areaHeight,
+            drift = drift,
+            rise = rise,
+            leaveShift = leaveShift,
+            leaveRise = leaveRise,
+            screenH = screenH,
+            blurDp = blurDp,
+        )
+    }
+
     if (nextLayout != null) {
         Canvas(
             Modifier
@@ -655,6 +678,122 @@ private fun BoxScope.ImmersiveStamp(
             }
         }
     }
+}
+
+/** 旧句只在它与新句不同、且离场动画还在跑时才画。 */
+private fun prevLayoutReady(prev: String?, cur: String?): Boolean = prev != null && prev != cur
+
+/** 一个槽位：模糊的未唱层 + 清晰的已唱层，同一套位移与缩放变换。 */
+@Composable
+private fun BoxScope.ImmersiveSlot(
+    layout: TextLayoutResult,
+    line: MonetTickerLine?,
+    clock: MutableLongState,
+    progress: () -> Float,
+    entering: Boolean,
+    sungColor: Color,
+    unsungColor: Color,
+    sidePadPx: Float,
+    widthPx: Int,
+    blockTop: Float,
+    areaTop: Float,
+    areaHeight: Float,
+    drift: Float,
+    rise: Float,
+    leaveShift: Float,
+    leaveRise: Float,
+    screenH: Dp,
+    blurDp: Float,
+) {
+    val density = LocalDensity.current
+    val areaTopDp = with(density) { areaTop.toDp() }
+    val areaHeightDp = with(density) { areaHeight.toDp() }
+    val pivot = Offset(sidePadPx + widthPx * 0.5f, blockTop + layout.size.height * 0.5f)
+
+    val body: DrawScope.(Boolean) -> Unit = { blurredFlag ->
+        val p = progress().coerceIn(0f, 1f)
+        if (p > 0.001f) {
+            val off = 1f - p
+            val alpha = p
+            val dx = if (entering) off * drift else -off * leaveShift
+            val dy = if (entering) off * rise else -off * leaveRise
+            val sc = if (entering) 0.94f + 0.06f * p else 1f + 0.02f * off
+            val top = blockTop + dy - areaTop
+            val left = sidePadPx + dx
+            scale(scaleX = sc, scaleY = sc, pivot = Offset(pivot.x, pivot.y - areaTop)) {
+                if (blurredFlag) {
+                    drawStaggered(
+                        layout = layout,
+                        top = top,
+                        left = left,
+                        widthPx = widthPx,
+                        color = unsungColor.copy(alpha = 0.92f * alpha),
+                    )
+                } else {
+                    val pos = clock.longValue
+                    val raw = line?.text.orEmpty()
+                    val ph = if (line != null && raw.isNotEmpty()) stampSungProgress(line, pos, raw.length) else 0f
+                    drawStaggeredSung(
+                        layout = layout,
+                        progress = ph,
+                        top = top,
+                        left = left,
+                        widthPx = widthPx,
+                        color = sungColor.copy(alpha = alpha),
+                    )
+                }
+            }
+        }
+    }
+
+    Canvas(
+        Modifier
+            .align(Alignment.TopStart)
+            .offset(y = areaTopDp)
+            .fillMaxWidth()
+            .height(areaHeightDp)
+            .blur(blurDp.dp),
+    ) {
+        body(true)
+    }
+    Canvas(
+        Modifier
+            .align(Alignment.TopStart)
+            .offset(y = areaTopDp)
+            .fillMaxWidth()
+            .height(areaHeightDp),
+    ) {
+        body(false)
+    }
+}
+
+/**
+ * 长句折两行的断点：优先落在空格，其次取中点，
+ * 避免按宽度硬折后末行只剩两三个字。折完两行都放得下才用。
+ */
+private fun balancedStampText(
+    text: String,
+    style: TextStyle,
+    maxWidth: Int,
+    measurer: TextMeasurer,
+): String {
+    if (text.length < 9) return text
+    val natural = measurer.measure(text, style, constraints = Constraints(maxWidth = maxWidth))
+    if (natural.lineCount < 2) return text
+    val mid = text.length / 2
+    var cut = -1
+    for (i in 1 until text.length) {
+        if (text[i - 1] == ' ' || text[i] == ' ') {
+            if (cut == -1 || abs(i - mid) < abs(cut - mid)) cut = i
+        }
+    }
+    if (cut <= 0) cut = mid
+    val head = text.substring(0, cut).trim()
+    val tail = text.substring(cut).trim()
+    if (head.isEmpty() || tail.isEmpty()) return text
+    val joined = head + "\n" + tail
+    val test = measurer.measure(joined, style, constraints = Constraints(maxWidth = maxWidth))
+    return if (test.lineCount == 2) joined else text
 }
 
 /** 一句唱完到下一句之间留白：唱完 260ms 内淡出。 */
