@@ -221,8 +221,8 @@ internal fun StampLyrics(
         // 横屏左上角那枚封面头像和返回箭头是浮层，标题必须让开它们，不然歌名会被整个压住。
         val lyricTop = screenH * (if (landscape) 0.30f else 0.24f)
         val currentLineY = screenH * (if (landscape) 0.42f else 0.32f)
-        val titleSp = if (landscape) (22f * unit).coerceIn(12f, 44f)
-        else (18.5f * unit).coerceIn(12f, 26f)
+        val titleSp = if (landscape) (30f * unit).coerceIn(14f, 52f)
+        else (21.5f * unit).coerceIn(13f, 30f)
         val density = LocalDensity.current
         val rowPx = with(density) { rowH.dp.toPx() }
         val midPx = with(density) { currentLineY.toPx() }
@@ -256,8 +256,8 @@ internal fun StampLyrics(
                         playback.artist,
                         style = TextStyle(
                             color = if (dark) STAMP_ARTIST_DARK else STAMP_ARTIST,
-                            fontSize = if (landscape) (16f * unit).coerceIn(9f, 30f).sp
-                            else (11.8f * unit).coerceIn(9f, 16f).sp,
+                            fontSize = if (landscape) (21f * unit).coerceIn(10f, 36f).sp
+                            else (13.6f * unit).coerceIn(10f, 19f).sp,
                             fontFamily = FontFamily.Serif,
                         ),
                         maxLines = 1,
@@ -498,11 +498,11 @@ internal fun StampLyrics(
 }
 
 /**
- * 沉浸模式：只留正在唱的这句。
- * 长句一律折成两行，断点优先找空格、其次取中点，两行长度接近，不再出现末尾只剩两三个字的孤行；
- * 第一行靠左、第二行靠右错落成层级。唱到的字清晰、还没唱到的字轻微虚化。
- * 换句是交叉过渡：上一句边淡出边往左上飘走，下一句同时从右侧飘进来弹到满号，
- * 中间不留空档，也不硬切。颜色沿用邮票自己的已唱/未唱色。
+ * 沉浸模式：屏幕中部固定两行。
+ * 上行是正在唱的这句，靠左，字号大，唱到的字清晰、没唱到的字轻微虚化；
+ * 下行是下一句，靠右并与上行错开一个行距，压暗压虚，不参与逐字。
+ * 这句唱完：上行淡出往左上飘走，下行从自己那一行的位置升上来放大接棒并开始逐字，
+ * 再下一句同时从右侧飘到下行位置，整个过程交叉进行，不留空档。颜色沿用邮票自己的已唱/未唱色。
  */
 @Composable
 private fun BoxScope.ImmersiveStamp(
@@ -526,15 +526,15 @@ private fun BoxScope.ImmersiveStamp(
     val style = remember(sp) {
         TextStyle(
             fontSize = sp.sp,
-            lineHeight = (sp * 1.62f).sp,
+            lineHeight = (sp * 1.76f).sp,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Normal,
         )
     }
     val nextStyle = remember(sp) {
         TextStyle(
-            fontSize = (sp * 0.42f).sp,
-            lineHeight = (sp * 0.52f).sp,
+            fontSize = (sp * 0.62f).sp,
+            lineHeight = (sp * 0.92f).sp,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Normal,
         )
@@ -552,14 +552,12 @@ private fun BoxScope.ImmersiveStamp(
             measurer.measure(
                 it.text.ifBlank { "♪" },
                 nextStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
                 constraints = Constraints(maxWidth = widthPx),
             )
         }
     }
-
-    // 交叉过渡：enter 管新句（0→1），leave 管旧句（1→0），两条同时跑，中间不留白。
+    // 交叉过渡：enter 管新上行（0→1），leave 管旧上行（1→0），两条同时跑。
     val enter = remember { Animatable(1f) }
     val leave = remember { Animatable(0f) }
     var prevText by remember { mutableStateOf<String?>(null) }
@@ -571,8 +569,8 @@ private fun BoxScope.ImmersiveStamp(
             leave.snapTo(1f)
             enter.snapTo(0f)
             coroutineScope {
-                launch { leave.animateTo(0f, tween(durationMillis = 260, easing = FastOutLinearInEasing)) }
-                launch { enter.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing)) }
+                launch { leave.animateTo(0f, tween(durationMillis = 240, easing = FastOutLinearInEasing)) }
+                launch { enter.animateTo(1f, tween(durationMillis = 380, easing = FastOutSlowInEasing)) }
             }
         } else {
             leave.snapTo(0f)
@@ -583,96 +581,97 @@ private fun BoxScope.ImmersiveStamp(
         prevLine = line
         prevKey = key
     }
-
-    // 底下一句预告：换句时重新飘入。
+    // 新的下一句落到下行：从右侧淡入飘入。
     val nextEnter = remember { Animatable(1f) }
     LaunchedEffect(nextLine?.text) {
         nextEnter.snapTo(0f)
-        nextEnter.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        nextEnter.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
     }
 
-    val rise = with(density) { (if (landscape) 3.dp else 4.dp).toPx() }
-    val drift = screenWPx * (if (landscape) 0.08f else 0.10f)
-    val leaveShift = screenWPx * (if (landscape) 0.05f else 0.06f)
-    val leaveRise = with(density) { 8.dp.toPx() }
-
-    val curH = (curLayout?.size?.height ?: 0).toFloat()
-    val oldLayout = remember(prevText, style, widthPx) {
+    val centerY = screenHPx * (if (landscape) 0.655f else 0.355f)
+    val prevLayout = remember(prevText, style, widthPx) {
         prevText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
-    val oldH = (oldLayout?.size?.height ?: 0).toFloat()
+    val curH = (curLayout?.size?.height ?: 0).toFloat()
+    val oldH = (prevLayout?.size?.height ?: 0).toFloat()
     val blockH = maxOf(curH, oldH)
-    val blockTop = screenHPx * (if (landscape) 0.44f else 0.375f) - blockH * 0.5f
+    val curTop = centerY - blockH * 0.5f
+    val gapPx = with(density) { (sp * 0.55f).dp.toPx() }
+    val nextTop = curTop + curH + gapPx
 
-    // 模糊层只铺歌词这一带的竖条，不再整屏离屏模糊，省掉换句时的掉帧。
-    val areaTop = (blockTop - screenHPx * 0.05f).coerceAtLeast(0f)
-    val areaHeight = (blockH + screenHPx * 0.10f).coerceAtLeast(1f)
+    // 上行入场从下行那一带升上来：偏右、偏下一个行距、小一号。
+    val riseDx = widthPx * 0.30f
+    val riseDy = curH * 0.62f + gapPx
+    val riseScale = 0.54f
+    val leaveShift = screenWPx * (if (landscape) 0.05f else 0.06f)
+    val leaveRise = with(density) { 9.dp.toPx() }
+
+    val areaTop = (centerY - screenHPx * 0.30f).coerceAtLeast(0f)
+    val areaHeight = (screenHPx * 0.60f).coerceAtLeast(1f)
     val blurDp = if (landscape) 1.6f else 2.2f
 
-    // 旧句：正在往左上飘走
-    if (prevText != null && prevLayoutReady(prevText, curText) && oldLayout != null) {
-        ImmersiveSlot(
-            layout = oldLayout,
-            line = prevLine,
-            clock = clock,
-            progress = { leave.value },
-            entering = false,
-            sungColor = sungColor,
-            unsungColor = unsungColor,
-            sidePadPx = sidePadPx,
-            widthPx = widthPx,
-            blockTop = blockTop,
-            areaTop = areaTop,
-            areaHeight = areaHeight,
-            drift = drift,
-            rise = rise,
-            leaveShift = leaveShift,
-            leaveRise = leaveRise,
-            screenH = screenH,
-            blurDp = blurDp,
-        )
+    if (prevText != null && prevText != curText && prevLayout != null) {
+        run {
+            ImmersiveSlot(
+                layout = prevLayout,
+                line = prevLine,
+                clock = clock,
+                progress = { leave.value },
+                entering = false,
+                startDx = riseDx,
+                startDy = riseDy,
+                startScale = riseScale,
+                sungColor = sungColor,
+                unsungColor = unsungColor,
+                sidePadPx = sidePadPx,
+                widthPx = widthPx,
+                top = curTop,
+                areaTop = areaTop,
+                areaHeight = areaHeight,
+                leaveShift = leaveShift,
+                leaveRise = leaveRise,
+                blurDp = blurDp,
+            )
+        }
     }
-    // 新句：从右侧飘进来
-    if (curLayout != null && curText != null) {
+    if (curLayout != null) {
         ImmersiveSlot(
             layout = curLayout,
             line = line,
             clock = clock,
             progress = { enter.value },
             entering = true,
+            startDx = riseDx,
+            startDy = riseDy,
+            startScale = riseScale,
             sungColor = sungColor,
             unsungColor = unsungColor,
             sidePadPx = sidePadPx,
             widthPx = widthPx,
-            blockTop = blockTop,
+            top = curTop,
             areaTop = areaTop,
             areaHeight = areaHeight,
-            drift = drift,
-            rise = rise,
             leaveShift = leaveShift,
             leaveRise = leaveRise,
-            screenH = screenH,
             blurDp = blurDp,
         )
     }
-
+    // 下行：下一句，靠右压暗压虚，等它升上来。
     if (nextLayout != null) {
-        Canvas(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .height(screenH),
-        ) {
-            val a = 0.58f * nextEnter.value
-            val dx = (1f - nextEnter.value) * screenWPx * 0.05f
-            if (a > 0.01f) {
-                drawText(
-                    nextLayout,
-                    topLeft = Offset(
-                        x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
-                        y = screenHPx * (if (landscape) 0.80f else 0.775f) +
-                            (1f - nextEnter.value) * rise,
-                    ),
+        val a = 0.55f * nextEnter.value
+        val dx = (1f - nextEnter.value) * screenWPx * 0.06f
+        if (a > 0.01f) {
+            Canvas(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(screenH),
+            ) {
+                drawRightAligned(
+                    layout = nextLayout,
+                    top = nextTop,
+                    left = sidePadPx + dx,
+                    widthPx = widthPx,
                     color = unsungColor.copy(alpha = a),
                 )
             }
@@ -683,7 +682,10 @@ private fun BoxScope.ImmersiveStamp(
 /** 旧句只在它与新句不同、且离场动画还在跑时才画。 */
 private fun prevLayoutReady(prev: String?, cur: String?): Boolean = prev != null && prev != cur
 
-/** 一个槽位：模糊的未唱层 + 清晰的已唱层，同一套位移与缩放变换。 */
+/**
+ * 一个槽位：模糊的未唱层 + 清晰的已唱层，同一套位移与缩放变换。
+ * entering 时从 startDx/startDy/startScale 升到位；离场时往左上飘走、微微放大。
+ */
 @Composable
 private fun BoxScope.ImmersiveSlot(
     layout: TextLayoutResult,
@@ -691,40 +693,40 @@ private fun BoxScope.ImmersiveSlot(
     clock: MutableLongState,
     progress: () -> Float,
     entering: Boolean,
+    startDx: Float,
+    startDy: Float,
+    startScale: Float,
     sungColor: Color,
     unsungColor: Color,
     sidePadPx: Float,
     widthPx: Int,
-    blockTop: Float,
+    top: Float,
     areaTop: Float,
     areaHeight: Float,
-    drift: Float,
-    rise: Float,
     leaveShift: Float,
     leaveRise: Float,
-    screenH: Dp,
     blurDp: Float,
 ) {
     val density = LocalDensity.current
     val areaTopDp = with(density) { areaTop.toDp() }
     val areaHeightDp = with(density) { areaHeight.toDp() }
-    val pivot = Offset(sidePadPx + widthPx * 0.5f, blockTop + layout.size.height * 0.5f)
+    val pivot = Offset(sidePadPx + widthPx * 0.5f, top + layout.size.height * 0.5f - areaTop)
 
     val body: DrawScope.(Boolean) -> Unit = { blurredFlag ->
         val p = progress().coerceIn(0f, 1f)
         if (p > 0.001f) {
             val off = 1f - p
             val alpha = p
-            val dx = if (entering) off * drift else -off * leaveShift
-            val dy = if (entering) off * rise else -off * leaveRise
-            val sc = if (entering) 0.94f + 0.06f * p else 1f + 0.02f * off
-            val top = blockTop + dy - areaTop
+            val dx = if (entering) off * startDx else -off * leaveShift
+            val dy = if (entering) off * startDy else -off * leaveRise
+            val sc = if (entering) startScale + (1f - startScale) * p else 1f + 0.02f * off
+            val textTop = top + dy - areaTop
             val left = sidePadPx + dx
-            scale(scaleX = sc, scaleY = sc, pivot = Offset(pivot.x, pivot.y - areaTop)) {
+            scale(scaleX = sc, scaleY = sc, pivot = pivot) {
                 if (blurredFlag) {
                     drawStaggered(
                         layout = layout,
-                        top = top,
+                        top = textTop,
                         left = left,
                         widthPx = widthPx,
                         color = unsungColor.copy(alpha = 0.92f * alpha),
@@ -736,7 +738,7 @@ private fun BoxScope.ImmersiveSlot(
                     drawStaggeredSung(
                         layout = layout,
                         progress = ph,
-                        top = top,
+                        top = textTop,
                         left = left,
                         widthPx = widthPx,
                         color = sungColor.copy(alpha = alpha),
@@ -767,9 +769,29 @@ private fun BoxScope.ImmersiveSlot(
     }
 }
 
+/** 整段逐行靠右对齐绘制，用于下行那句。 */
+private fun DrawScope.drawRightAligned(
+    layout: TextLayoutResult,
+    top: Float,
+    left: Float,
+    widthPx: Int,
+    color: Color,
+) {
+    for (i in 0 until layout.lineCount) {
+        val dx = (widthPx - layout.getLineRight(i)).coerceAtLeast(0f)
+        clipRect(
+            left = left + dx + layout.getLineLeft(i),
+            top = top + layout.getLineTop(i),
+            right = left + dx + layout.getLineRight(i) + 2f,
+            bottom = top + layout.getLineBottom(i),
+        ) {
+            drawText(layout, topLeft = Offset(left + dx, top), color = color)
+        }
+    }
+}
+
 /**
- * 长句折两行的断点：优先落在空格，其次取中点，
- * 避免按宽度硬折后末行只剩两三个字。折完两行都放得下才用。
+ * 长句折两行的断点：优先落在空格，其次取中点，避免按宽度硬折后末行只剩两三个字。
  */
 private fun balancedStampText(
     text: String,
@@ -777,7 +799,7 @@ private fun balancedStampText(
     maxWidth: Int,
     measurer: TextMeasurer,
 ): String {
-    if (text.length < 9) return text
+    if (text.length < 10) return text
     val natural = measurer.measure(text, style, constraints = Constraints(maxWidth = maxWidth))
     if (natural.lineCount < 2) return text
     val mid = text.length / 2
