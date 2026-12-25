@@ -465,39 +465,23 @@ internal fun StampLyrics(
 }
 
 /**
- * 邮票页的背景。
- * 浅色模式：从当前这首歌的封面取一个主色铺纯色底（不拿封面图当底，封面上的字不会透出来），
- * 再用同色系柔光带和几道水纹缓慢流动。
- * 深色模式：纯黑底，水面只用极暗的灰流动，右上角折痕和邮戳改用浅色，不在黑底上糊成一团。
+ * 邮票页的背景：只有底色，不再有水流。
+ * 浅色模式取当前这首歌封面主色铺一层纯色底（不拿封面图当底，封面上的字不会透出来）；
+ * 深色模式是纯黑，折痕与邮戳改用浅色，不在黑底上糊成一团。
  */
 @Composable
 private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBitmap?, dark: Boolean) {
-    val palette = remember(cover) { cover?.let { coverTint(it) } }
-    val base = palette?.first ?: Color(0xFFE9EFF4)
-    val accent = palette?.second ?: Color(0xFFC2D5E2)
-    val flow = remember { mutableStateOf(0f) }
-    LaunchedEffect(cover) {
-        var previous = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (previous != 0L) {
-                    flow.value = (flow.value + (now - previous) / 1_000_000_000f * 0.115f) % 512f
-                }
-                previous = now
-            }
-        }
-    }
-    val phase = flow.value
+    val base = remember(cover) { cover?.let { coverTint(it) } } ?: Color(0xFFE9EFF4)
     BoxWithConstraints(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
             if (dark) {
-                // 深色：纯黑底，一点多余的颜色都不掺。
                 drawRect(color = Color(0xFF000000))
             } else {
                 drawRect(color = base)
+                // 一点点体积，别是一块死平的颜色：上面亮一点，下面沉一点。
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -508,60 +492,6 @@ private fun StampBackdrop(modifier: Modifier, landscape: Boolean, cover: ImageBi
                         startY = 0f,
                         endY = h,
                     ),
-                )
-            }
-
-            // 水流：几团很宽的柔光横向漂、纵向轻轻起伏。深色下换成极暗的灰，黑底上只是隐约流动。
-            repeat(5) { k ->
-                val drift = ((phase * (0.050f + k * 0.012f) + k * 0.19f) % 1.35f) - 0.18f
-                val cx = drift * w
-                val cy = h * (0.16f + 0.19f * k) +
-                    kotlin.math.sin(phase * 0.7f + k * 1.9f) * h * 0.035f
-                val radius = h * (0.30f + 0.07f * (k % 3))
-                val glow = when {
-                    dark -> Color(0xFF1C1C1C)
-                    k % 2 == 0 -> Color.White
-                    else -> accent
-                }
-                val alpha = when {
-                    dark -> 0.55f
-                    k % 2 == 0 -> 0.15f
-                    else -> 0.12f
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glow.copy(alpha = alpha), Color.Transparent),
-                        center = Offset(cx, cy),
-                        radius = radius,
-                    ),
-                    radius = radius,
-                    center = Offset(cx, cy),
-                )
-            }
-            // 水纹：三道极淡的正弦细线，随相位平移。
-            repeat(3) { k ->
-                val baseY = h * (0.34f + k * 0.19f)
-                val shift = kotlin.math.sin(phase * 0.9f + k * 2.1f) * h * 0.012f
-                val path = Path()
-                var x = -w * 0.1f
-                var first = true
-                val step = w / 26f
-                while (x <= w * 1.1f) {
-                    val y = baseY + shift +
-                        kotlin.math.sin(x / w * 6.2f + phase * 0.8f + k) * h * 0.012f
-                    if (first) {
-                        path.moveTo(x, y)
-                        first = false
-                    } else {
-                        path.lineTo(x, y)
-                    }
-                    x += step
-                }
-                drawPath(
-                    path,
-                    if (dark) Color.White.copy(alpha = 0.05f)
-                    else androidx.compose.ui.graphics.lerp(Color.White, accent, 0.45f).copy(alpha = 0.28f),
-                    style = Stroke(width = 1.1f.dp.toPx()),
                 )
             }
 
@@ -601,11 +531,8 @@ private fun liftForDark(color: Color): Color {
     )
 }
 
-/**
- * 从封面取主色：缩到 8×8 求平均，丢掉纯黑纯白，再转 HSV 出两个色 ——
- * first 是铺底用的纯色（低饱和高明度），second 是同色相浓一点的色，用来做流动的柔光。
- */
-private fun coverTint(cover: ImageBitmap): Pair<Color, Color> {
+/** 从封面取主色：缩到 8×8 求平均，丢掉纯黑纯白，再转 HSV 压成很淡的一层纯色。 */
+private fun coverTint(cover: ImageBitmap): Color {
     val side = 8
     val small = android.graphics.Bitmap.createScaledBitmap(cover.asAndroidBitmap(), side, side, true)
     var red = 0f
@@ -628,39 +555,17 @@ private fun coverTint(cover: ImageBitmap): Pair<Color, Color> {
             weight += a
         }
     }
-    if (weight <= 0f) return Color(0xFFE9EFF4) to Color(0xFFC2D5E2)
+    if (weight <= 0f) return Color(0xFFE9EFF4)
     red /= weight
     green /= weight
     blue /= weight
     val hsv = FloatArray(3)
     android.graphics.Color.RGBToHSV((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(), hsv)
-    val baseArgb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.28f, 0.965f))
-    val accentArgb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.60f, 0.99f))
-    return Color(baseArgb) to Color(accentArgb)
+    val argb = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.28f, 0.965f))
+    return Color(argb)
 }
 
-/** 天空竖向渐变：宽 2px、高等于屏幕像素，绘制时纵向 1:1 不缩放；每行带抖动，色阶不会成条。 */
-private fun skyPaperBitmap(h: Int): ImageBitmap {
-    val w = 2
-    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-    val paint = android.graphics.Paint().apply {
-        isDither = true
-        shader = android.graphics.LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(SKY_TOP, SKY_A, SKY_B, SKY_C, SKY_BOTTOM),
-            floatArrayOf(0f, 0.26f, 0.52f, 0.76f, 1f),
-            android.graphics.Shader.TileMode.CLAMP,
-        )
-    }
-    android.graphics.Canvas(bmp).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-    return bmp.asImageBitmap()
-}
 
-private const val SKY_TOP = 0xFFE9F2F7.toInt()
-private const val SKY_A = 0xFFD8E7EF.toInt()
-private const val SKY_B = 0xFFBED4E2.toInt()
-private const val SKY_C = 0xFF9FBACD.toInt()
-private const val SKY_BOTTOM = 0xFF86A0B4.toInt()
 
 /** 半透明圆形邮戳：双环、中间一颗星、环里几段小字。 */
 private fun DrawScope.drawPostmark(center: Offset, radius: Float, color: Color) {

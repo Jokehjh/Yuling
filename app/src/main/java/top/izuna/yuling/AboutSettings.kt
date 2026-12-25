@@ -58,6 +58,21 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
             }
         }
         WindowGroup("更新", dark) {
+            val app = FoliaApp.from(context)
+            AboutSwitch(
+                title = "自动检查更新",
+                detail = if (app.updateSettings.autoCheck) "已开启：前台自动检查，发现新版本弹出更新页" else "打开后自动检查，有新版就弹更新页",
+                checked = app.updateSettings.autoCheck,
+                dark = dark,
+                enabled = interactive,
+            ) { app.updateSettings.applyAutoCheck(it) }
+            AboutSwitch(
+                title = "每两小时检测一次",
+                detail = if (app.updateSettings.intervalCheck) "已开启：每 2 小时查一次最新安装包" else "打开后每 2 小时查一次最新安装包",
+                checked = app.updateSettings.intervalCheck,
+                dark = dark,
+                enabled = interactive,
+            ) { app.updateSettings.applyIntervalCheck(it) }
             AboutAction("检查更新",
                 when {
                     busy -> status.ifBlank { "正在检查…" }
@@ -199,6 +214,29 @@ private fun AboutAction(title: String, detail: String, ink: Color, accent: Color
             WindowText("›", if (enabled) ink.copy(alpha = .45f) else ink.copy(alpha = .2f), 16, lineHeight = 22)
         }
         WindowText(detail, if (enabled) ink.copy(alpha = .55f) else ink.copy(alpha = .3f), 12, lineHeight = 18)
+    }
+}
+
+@Composable
+private fun AboutSwitch(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    dark: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    val ink = sceneInk(dark)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            WindowText(title, if (enabled) ink else ink.copy(alpha = .4f), 15, FontWeight.Medium, lineHeight = 22)
+            WindowText(detail, ink.copy(alpha = .55f), 12, lineHeight = 18)
+        }
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = if (enabled) onChange else null)
     }
 }
 

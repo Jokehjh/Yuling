@@ -211,6 +211,7 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
     var storageGranted by remember { mutableStateOf(storageGranted(context)) }
     var notificationsGranted by remember { mutableStateOf(notificationsGranted(context)) }
     LaunchedEffect(resumeEpoch) {
+        UpdateCenter.onForeground(context)
         storageGranted = storageGranted(context)
         notificationsGranted = notificationsGranted(context)
     }
@@ -393,6 +394,7 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
             action = action,
         )
     }
+    UpdatePromptHost(dark = dark)
     }
 }
 }

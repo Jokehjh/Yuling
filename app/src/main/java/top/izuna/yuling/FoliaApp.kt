@@ -50,6 +50,9 @@ class FoliaApp : Application() {
     internal lateinit var displaySettings: DisplaySettings
         private set
 
+    internal lateinit var updateSettings: UpdateSettings
+        private set
+
     internal lateinit var audioEffects: top.izuna.yuling.audio.AudioEffects
         private set
 
@@ -68,6 +71,8 @@ class FoliaApp : Application() {
         homeTab = runCatching { bridge.homeTab() }.getOrDefault("playlists")
         bridge.setSystemLocale(Locale.getDefault().toLanguageTag())
         audioEffects=top.izuna.yuling.audio.AudioEffects(this,bridge) {appearanceVersion++}
+        updateSettings = UpdateSettings(this)
+        UpdateCenter.start(this)
         observeNetworkPrefetch()
     }
 
