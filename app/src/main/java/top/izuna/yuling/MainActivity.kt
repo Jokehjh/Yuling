@@ -29,7 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -247,15 +250,10 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
     }
     // show on first install, and again after every update.
     var introSeen by remember { mutableStateOf(introStore.getInt("seenVersion", -1) == installedVersion) }
-    if (!introSeen) {
-        FoliaTheme(bridge, dark) {
-            IntroScreen(onDone = {
-                introStore.edit().putInt("seenVersion", installedVersion).apply()
-                introSeen = true
-            })
-        }
-        return
-    }
+    // 开屏期间完全不挂首页（省掉一整套首帧绘制）；点「开始体验」才把首页挂上来，
+    // 由 introReveal 把它从全透明逐渐推成不透明 —— 粒子往上飘的同时首页在背后显形。
+    var introExiting by remember { mutableStateOf(false) }
+    val introReveal = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val initialShell = remember(bridge) { idleShell(bridge) }
     val shell by produceState(initialValue = initialShell, bridge, lifecycle) {
@@ -347,6 +345,17 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
         ObserveGripSensors(grip)
         Modifier.observeMusicBarSide(dockLeft, grip, gripGate)
     } else Modifier
+    Box(Modifier.fillMaxSize()) {
+    if (introSeen || introExiting) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val reveal = if (introSeen) 1f else introReveal.floatValue
+                alpha = reveal
+                translationY = (1f - reveal) * 16.dp.toPx()
+            },
+    ) {
     androidx.compose.runtime.CompositionLocalProvider(LocalGripGate provides gripGate,
         LocalPlayerClearance provides clearance) {
     LyricsViewportHost(bridge) {
@@ -399,7 +408,20 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
 }
 }
 }
-
+    }
+    }
+    if (!introSeen) {
+        IntroScreen(
+            onReveal = { introExiting = true },
+            onProgress = { introReveal.floatValue = it },
+            onDone = {
+                introStore.edit().putInt("seenVersion", installedVersion).apply()
+                introSeen = true
+                introExiting = false
+            },
+        )
+    }
+    }
 }
 }
 

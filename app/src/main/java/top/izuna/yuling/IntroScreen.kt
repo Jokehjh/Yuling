@@ -1,6 +1,6 @@
 // Welcome screen: shown on first launch and again after every update.
-// The icon slides in from the left, overshoots its centre a few times and lands with a squash;
-// the copy unfolds line by line; "开始使用" breaks the page into grains that dissolve out of the centre.
+// Just the icon, the name and one "开始体验" button. Tapping it makes dust grow out of the bottom
+// edge, drift all the way to the top, and uncovers the home page that has been waiting underneath.
 package top.izuna.yuling
 
 import android.graphics.BitmapFactory
@@ -8,9 +8,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,7 +19,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,10 +27,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,56 +37,97 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlin.math.cos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.sin
-import kotlin.math.hypot
-import kotlin.math.min
 
-private val introPoints = listOf(
-    "本地与在线曲库，收在同一个书架",
-    "逐字歌词，跟着你唱到哪里",
-    "队列可回溯，下载可批量，听歌有统计",
-)
+/** How many specks ride the burst. Two circles each, so the cost stays flat on old phones. */
+private const val DUST_COUNT = 150
+
+/** Length of the rise: long enough to read as "飘到顶上", short enough not to feel like waiting. */
+private const val SWEEP_NANOS = 1_520_000_000f
+
+private fun ramp(a: Float, b: Float, x: Float): Float {
+    val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Pre-generated dust. Every speck gets a lane across the bottom edge, a rise speed, a sway and its
+ * own launch delay, so the burst reads as a curtain instead of one rigid wall. Nothing is allocated
+ * while drawing.
+ */
+private class Dust(seed: Long, private val count: Int = DUST_COUNT) {
+    val lane = FloatArray(count)
+    val phase = FloatArray(count)
+    val speed = FloatArray(count)
+    val radius = FloatArray(count)
+    val sway = FloatArray(count)
+    val rate = FloatArray(count)
+    val delay = FloatArray(count)
+
+    init {
+        val r = java.util.Random(seed)
+        for (i in 0 until count) {
+            lane[i] = r.nextFloat()
+            phase[i] = r.nextFloat() * 6.2832f
+            speed[i] = 0.82f + r.nextFloat() * 0.52f
+            radius[i] = 1.0f + r.nextFloat() * 2.1f
+            sway[i] = 5f + r.nextFloat() * 24f
+            rate[i] = 0.5f + r.nextFloat() * 1.5f
+            delay[i] = r.nextFloat() * 0.52f
+        }
+    }
+
+    val size: Int get() = count
+}
 
 @Composable
-internal fun IntroScreen(onDone: () -> Unit) {
+internal fun IntroScreen(
+    onReveal: () -> Unit,
+    onProgress: (Float) -> Unit,
+    onDone: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val plainBg = colors.background
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val density = LocalDensity.current.density
+    val plate = colorResource(R.color.ic_launcher_background)
 
-    // the launcher artwork already arrives with its white rim stripped; just trim the transparent ring.
-    // decoded + trimmed off the main thread so the first frame never stutters.
-    val iconBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    // the launcher artwork arrives with its transparent ring; trim it so the mark sits centred
+    // whatever padding the icon pack shipped with. Decoded off the main thread.
+    val icon by produceState<ImageBitmap?>(null) {
+        value = withContext(Dispatchers.Default) {
             runCatching {
                 val src = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
+                    ?: return@runCatching null
                 val w = src.width
                 val h = src.height
-                var l = w; var t = h; var r = -1; var b = -1
+                var l = w
+                var t = h
+                var r = -1
+                var b = -1
                 val pixels = IntArray(w * h)
                 src.getPixels(pixels, 0, w, 0, 0, w, h)
                 for (y in 0 until h) for (x in 0 until w) {
@@ -106,251 +144,205 @@ internal fun IntroScreen(onDone: () -> Unit) {
         }
     }
 
-    // 1 => off the left edge, 0 => centre. Keyframes make it swing past the centre and settle back.
-    val slide = remember { Animatable(1f) }
-    val settle = remember { Animatable(0.24f) }
-    val unfold = remember { Animatable(0f) }
+    val enter = remember { Animatable(0f) }
+    val sweep = remember { Animatable(0f) }
+    val dust = remember { Dust(20261226L) }
     var leaving by remember { mutableStateOf(false) }
-    val wipe = remember { Animatable(0f) }
-    val btnFade = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        coroutineScope {
-            launch {
-                slide.animateTo(0f, keyframes {
-                    durationMillis = 2100
-                    1f at 0
-                    -0.13f at 780
-                    0.075f at 1140
-                    -0.042f at 1460
-                    0.020f at 1740
-                    0f at 2100
-                })
-            }
-            launch {
-                // grows from a speck on the way in, and keeps overshooting after it lands
-                settle.animateTo(1f, keyframes {
-                    durationMillis = 2200
-                    0.24f at 0
-                    0.62f at 620
-                    1.18f at 1180
-                    0.93f at 1560
-                    1.06f at 1860
-                    1f at 2200
-                })
-            }
-            launch {
-                delay(3000)
-                unfold.animateTo(1f, tween(1500, easing = FastOutSlowInEasing))
-            }
-        }
-    }
-    LaunchedEffect(leaving) {
-        if (leaving) {
-            // the button (and its footnote) go first, then the water hits.
-            btnFade.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
-            delay(120)
-            wipe.animateTo(1f, tween(1500, easing = FastOutSlowInEasing))
-            onDone()
-        }
+        enter.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
     }
 
-    val pressSource = remember { MutableInteractionSource() }
-    val pressed by pressSource.collectIsPressedAsState()
+    // Frame-driven so the curtain and the home page share one clock and cannot drift apart.
+    LaunchedEffect(leaving) {
+        if (!leaving) return@LaunchedEffect
+        onReveal()
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val t = ((now - start).toFloat() / SWEEP_NANOS).coerceIn(0f, 1f)
+            sweep.snapTo(t)
+            onProgress(ramp(0.06f, 0.94f, t))
+            if (t >= 1f) break
+        }
+        onDone()
+    }
+
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.36f, stiffness = Spring.StiffnessMediumLow),
         label = "introPress",
     )
 
-    fun reveal(slice: Float): Float = ((unfold.value - slice) / 0.30f).coerceIn(0f, 1f)
+    val p = sweep.value
+    val contentFade = 1f - ramp(0f, 0.32f, p)
 
-    Surface(modifier = Modifier.fillMaxSize(), color = plainBg) {
+    // The sheet itself is painted from the very first frame (no white flash before the fade-in);
+    // only what sits on it fades up.
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Backdrop: it dissolves as the dust climbs, so the home page shows through from below.
+        // Also swallows taps on empty space while the hand-off is running.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(plainBg, colors.primary.copy(alpha = 0.10f), plainBg)
+                .drawBehind {
+                    val fade = 1f - ramp(0.04f, 0.50f, p)
+                    if (fade <= 0.002f) return@drawBehind
+                    drawRect(colors.background, alpha = fade)
+                    val cx = size.width / 2f
+                    val cy = size.height * 0.42f
+                    val rad = size.minDimension * 0.62f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.primary.copy(alpha = 0.07f * fade * enter.value),
+                                Color.Transparent,
+                            ),
+                            center = Offset(cx, cy),
+                            radius = rad,
+                        ),
+                        radius = rad,
+                        center = Offset(cx, cy),
                     )
-                ),
-        ) {
-            // Dissolve: a ragged ring of grains expands from the centre. One clipped rect paints the
-            // already-gone middle, then a few hundred small circles carry the ragged front — no
-            // offscreen layer, no per-pixel clears, so this stays cheap on mid-range phones.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        drawContent()
-                        val p = wipe.value
-                        if (p <= 0f) return@drawWithContent
-                        val w = size.width
-                        val h = size.height
-                        val cx = w / 2f
-                        val cy = h / 2f
-                        val far = hypot(cx, cy)
-                        fun rnd(seed: Int): Float {
-                            var x = (seed * 1103515245 + 12345) and 0x7fffffff
-                            x = x xor (x ushr 16)
-                            return (x % 9973) / 9973f
-                        }
-                        val cells = w / 30f
-                        // Transparent charging-style ripples: three soft rings pushed out of the centre,
-                        // each layered from wide-and-faint to thin-and-brighter, with dust riding the crest.
-                        for (i in 0 until 3) {
-                            val rp = p * 1.45f - i * 0.16f
-                            if (rp <= 0.03f) continue
-                            val rr = far * rp
-                            val fade = (1.0f - rp * 0.85f).coerceIn(0f, 1f)
-                            drawCircle(
-                                color = colors.primary.copy(alpha = 0.055f * fade),
-                                radius = rr,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 5.0f),
-                            )
-                            drawCircle(
-                                color = colors.primary.copy(alpha = 0.09f * fade),
-                                radius = rr,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 2.4f),
-                            )
-                            drawCircle(
-                                color = colors.primary.copy(alpha = 0.16f * fade),
-                                radius = rr,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = cells * 0.9f),
-                            )
-                            val n = ((6.2832f * rr / (cells * 1.9f)).toInt() + 14).coerceAtMost(420)
-                            for (k in 0 until n) {
-                                val a = (k + 0.7f * rnd(k * 41 + i * 733)) / n * 6.2832f
-                                val rad = rr + (rnd(k * 89 + i * 23) - 0.35f) * cells * 3.2f
-                                val gx = cx + kotlin.math.cos(a) * rad
-                                val gy = cy + kotlin.math.sin(a) * rad
-                                if (gx < 0f || gx > w || gy < 0f || gy > h) continue
-                                if (rnd(k * 307 + i * 61) < 0.4f) continue
-                                drawCircle(
-                                    color = colors.primary.copy(alpha = (0.10f + 0.16f * rnd(k * 13 + i * 5)) * fade),
-                                    radius = cells * (0.18f + 0.42f * rnd(k * 101 + i * 7)),
-                                    center = Offset(gx, gy),
-                                )
-                            }
-                        }
-                    },
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - wipe.value * 1.3f).coerceIn(0f, 1f) }
-                        .safeDrawingPadding()
-                        .padding(horizontal = 32.dp, vertical = 36.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Spacer(Modifier.height(48.dp))
-                        Box(
-                            modifier = Modifier
-                                .offset(x = (slide.value * -(screenWidthDp + 120)).dp)
-                                .graphicsLayer {
-                                    scaleX = settle.value
-                                    scaleY = settle.value
-                                    rotationZ = slide.value * -16f
-                                }
-                                .size(118.dp),
-                        ) {
-                            // flat shadow plate: far cheaper than an animated shadowElevation.
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .offset(y = 7.dp)
-                                    .clip(RoundedCornerShape(38.dp))
-                                    .background(Color.Black.copy(alpha = 0.10f)),
-                            )
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(34.dp)),
-                            ) {
-                                iconBitmap?.let {
-                                    Image(
-                                        bitmap = it,
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(30.dp))
-                        Text(
-                            "屿灵",
-                            color = colors.onSurface,
-                            fontSize = 40.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.graphicsLayer {
-                                alpha = reveal(0f)
-                                translationY = (1f - reveal(0f)) * 18.dp.toPx()
-                            },
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            "每一首歌，都有落脚的地方。",
-                            color = colors.onSurfaceVariant,
-                            fontSize = 15.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.graphicsLayer {
-                                alpha = reveal(0.10f)
-                                translationY = (1f - reveal(0.10f)) * 18.dp.toPx()
-                            },
-                        )
-                        Spacer(Modifier.height(40.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            introPoints.forEachIndexed { i, line ->
-                                val a = reveal(0.24f + i * 0.16f)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.graphicsLayer {
-                                        alpha = a
-                                        translationY = (1f - a) * 22.dp.toPx()
-                                    },
-                                ) {
-                                    Box(Modifier.size(6.dp).background(colors.primary, CircleShape))
-                                    Text(line, color = colors.onSurface, fontSize = 14.sp)
-                                }
-                            }
+                }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            event.changes.forEach { if (!it.isConsumed) it.consume() }
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val fa = reveal(0.72f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    alpha = fa * btnFade.value
-                                    val shrink = 0.92f + 0.08f * btnFade.value
-                                    scaleX = pressScale * shrink
-                                    scaleY = pressScale * shrink
-                                    translationY = (1f - fa) * 26.dp.toPx()
-                                }
-                                .background(colors.primary, RoundedCornerShape(50))
-                                .clickable(
-                                    interactionSource = pressSource,
-                                    indication = null,
-                                    enabled = fa > 0.9f && !leaving,
-                                    role = Role.Button,
-                                ) { leaving = true }
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("开始使用", color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                },
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 32.dp)
+                .graphicsLayer {
+                    alpha = enter.value * contentFade
+                    translationY = -ramp(0f, 0.32f, p) * 46.dp.toPx()
+                },
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(118.dp)) {
+                    // flat shadow plate: cheaper than an animated shadow and stable across frames
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .offset(y = 8.dp)
+                            .clip(RoundedCornerShape(36.dp))
+                            .background(colors.onSurface.copy(alpha = 0.10f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(34.dp))
+                            .background(plate),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        icon?.let {
+                            Image(
+                                bitmap = it,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(0.62f),
+                            )
                         }
-                        Text(
-                            "没有网络，岛上也有歌。",
-                            color = colors.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = reveal(0.80f) * btnFade.value },
-                            textAlign = TextAlign.Center,
-                        )
                     }
                 }
+                Spacer(Modifier.height(26.dp))
+                Text(
+                    text = "屿灵",
+                    color = colors.onSurface,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.graphicsLayer {
+                        val e = enter.value
+                        translationY = (1f - e) * (1f - e) * 14.dp.toPx()
+                    },
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 34.dp)
+                    .graphicsLayer {
+                        val a = ramp(0.15f, 0.45f, enter.value)
+                        alpha = a
+                        scaleX = pressScale * (0.95f + 0.05f * a)
+                        scaleY = pressScale * (0.95f + 0.05f * a)
+                    }
+                    .background(colors.primary, RoundedCornerShape(50))
+                    .clickable(
+                        interactionSource = press,
+                        indication = null,
+                        enabled = !leaving,
+                        role = Role.Button,
+                    ) { leaving = true }
+                    .padding(vertical = 17.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "开始体验",
+                    color = colors.onPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        Canvas(Modifier.fillMaxSize()) {
+            if (p <= 0.001f) return@Canvas
+            val w = size.width
+            val h = size.height
+            // mouth sits just under the bottom edge, so the first puff appears to grow out of it
+            val mouth = h + 26f
+            val span = h + 180f
+
+            val glow = ramp(0f, 0.10f, p) * (1f - ramp(0.34f, 0.82f, p))
+            if (glow > 0.01f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, colors.primary.copy(alpha = 0.16f * glow)),
+                        startY = h * 0.55f,
+                        endY = h,
+                    ),
+                    size = Size(w, h),
+                )
+            }
+
+            val core = lerp(colors.primary, Color.White, 0.42f)
+            for (i in 0 until dust.size) {
+                val wait = dust.delay[i]
+                if (p <= wait) continue
+                val life = ((p - wait) / (1f - wait)).coerceIn(0f, 1f)
+                val y = mouth - life * span * dust.speed[i]
+                if (y < -60f) continue
+                val a = ramp(0f, 0.08f, life) * (1f - ramp(0.55f, 1f, life))
+                if (a <= 0.004f) continue
+                val x = dust.lane[i] * w +
+                    sin(life * 6.2832f * dust.rate[i] + dust.phase[i]) * dust.sway[i] * (0.3f + 0.7f * life)
+                val r = dust.radius[i] * density * (1f - 0.3f * life)
+                drawCircle(
+                    color = colors.primary.copy(alpha = 0.20f * a),
+                    radius = r * 2.8f,
+                    center = Offset(x, y),
+                )
+                drawCircle(
+                    color = core.copy(alpha = a * 0.85f),
+                    radius = r,
+                    center = Offset(x, y),
+                )
             }
         }
     }
