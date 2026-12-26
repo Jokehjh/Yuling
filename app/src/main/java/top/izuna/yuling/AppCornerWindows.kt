@@ -117,7 +117,6 @@ internal fun AppCornerWindows(bridge: FoliaBridge,playerInFront: Boolean,player:
         Box(modifier.fillMaxSize().frostSource(frost)) {
             content()
         }
-        StatusBarScrim(dark)
         if(owner!=null) Canvas(Modifier.fillMaxSize().zIndex(1f).pointerInput(Unit){detectTapGestures{requested=null}}) {
             frame.intValue
             drawRect(Color.Black.copy(alpha=.18f*max(accountMotion.progress,settingsMotion.progress)))
@@ -285,33 +284,4 @@ internal fun AppCornerWindows(bridge: FoliaBridge,playerInFront: Boolean,player:
         }
       }
     }
-}
-
-/**
- * 状态栏那一条统一底色：列表滚到顶部时，状态栏里一半是卡片一半是背景，看着像被啃了一口。
- * 竖屏在状态栏高度内铺一层背景色、下沿 10dp 淡出；横屏系统栏是隐藏的，不加。
- */
-@Composable
-private fun StatusBarScrim(dark: Boolean) {
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    if (configuration.screenWidthDp > configuration.screenHeightDp) return
-    val inset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    if (inset <= 0.dp) return
-    val base = if (dark) Color(0xFF000000) else androidx.compose.material3.MaterialTheme.colorScheme.background
-    val total = inset + 10.dp
-    val solid = (inset.value / total.value).coerceIn(0f, 1f)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(total)
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0f to base,
-                        solid to base,
-                        1f to base.copy(alpha = 0f),
-                    ),
-                ),
-            ),
-    )
 }

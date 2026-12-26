@@ -116,7 +116,12 @@ internal fun UpdatePromptHost(dark: Boolean) {
 
     Dialog(
         onDismissRequest = dismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = !busy),
+        // decorFitsSystemWindows = false：弹窗窗口铺满整屏（含状态栏），压暗层才能盖到最上面那一条
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = !busy,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
             Modifier
