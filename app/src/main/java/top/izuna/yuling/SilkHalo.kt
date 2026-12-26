@@ -647,21 +647,27 @@ private class SilkPainter(
         // README 要的「轻微上下浮起」：整体慢慢浮一点，不做左右摆
         c.translate(0f, .014f * sin(t * .75f))
         c.rotate(mDeg(-.112f + .044f * cos(.9f * t)))
-        val n = floor(130f * DETAIL).toInt()
+        val n = floor(126f * DETAIL).toInt()
+        val seedBits = seed.toLong() and 0xFFFFFFFFL
         for (si in 0..1) {
-            val side = if (si == 0) -1 else 1
+            val dir = if (si == 0) -1 else 1
+            // 两片翼用同一条随机序列：蝴蝶本来就该左右一致，纹理对上才不歪。
+            rnd = seedBits
             c.save()
-            c.scale(side * (.969f + .048f * beat + .038f * side * sin(t)), 1f)
+            // 翼展压到 90%：2.35 倍画布留给蝶翼的余量本来只剩 5%，贴边一裁就是整片翼消失；
+            // 缩到 90% 后即使边上少 14%，看到的还是一整只蝶，而不是半只。
+            val s = .90f * (.969f + .048f * beat + .038f * dir * sin(t))
+            c.scale(dir * s, s)
             wing(big = true, beat = beat, n = n)
             wing(big = false, beat = beat, n = n)
             c.restore()
             // 触须
-            trace(26, 0f, 1f, .005f, null, light, .94f) { s ->
-                at(side * s * (.04f + s * .204f), -.125f - .31f * s - .034f * sin(4f * s))
+            trace(26, 0f, 1f, .005f, null, light, .94f) { v ->
+                at(dir * v * (.04f + v * .204f), -.125f - .31f * v - .034f * sin(4f * v))
             }
             // 头部一点点亮（原片是雾，这里只留亮核）
-            point(.245f * side, -.41f, .045f, light, .34f)
-            point(.245f * side, -.41f, .016f, shine, .55f)
+            point(.245f * dir, -.41f, .045f, light, .34f)
+            point(.245f * dir, -.41f, .016f, shine, .55f)
         }
         c.restore()
         // 躯干
@@ -699,66 +705,84 @@ private class SilkPainter(
         )
     }
 
-    /** 一片翼：纱面 + 细脉 + 主脉翅斑 + 翼缘勾边 + 鳞粉。 */
+    /**
+     * 一片翼：翼膜 + 细脉 + 横脉 + 主脉 + 翼缘勾边 + 鳞粉 + 抖落的微尘。
+     *
+     * 上一版的问题：翼膜只在深色画（浅色 alpha 章 0，Skia 直接不出像素），浅色下就只剩一把
+     * 细线，翅膀边界根本立不住；勾边又用 mid，跟底下的脉一个亮度，等于没描边。这一版把
+     * 翼膜改成深浅都铺、勾边提到最亮/最暗那档、主脉加粗一档，翅膀才"看得出是翅膀"。
+     */
     private fun wing(big: Boolean, beat: Float, n: Int) {
-        // 纱面：低透明度铺一层，密脉才有东西可叠。
-        // 浅色这一档 alpha 是 0（Skia 直接 early-out，一个像素都不出），却照样每片翼白采
-        // 129 个点建 path，四片翼就是 516 次。浅色直接整段跳过，视觉零变化。
-        if (dark) {
-            path.reset()
-            for (i in 0..128) {
-                wingAt(i / 128f, 1f, big, beat)
+        path.reset()
+        run {
+            val steps = 144
+            for (i in 0..steps) {
+                wingAt(i / steps.toFloat(), 1f, big, beat)
                 if (i == 0) path.moveTo(qx, qy) else path.lineTo(qx, qy)
             }
             path.close()
-            // 原片翼膜是正常合成铺底，只有脉走 lighter
-            lighter(false)
-            fill.shader = lin(.05f, .02f, 1f, -.62f, stopsWing)
-            fill.alpha = (.40f * 255).toInt()
-            c.drawPath(path, fill)
-            fill.shader = null
-            lighter(true)
         }
-        // 细脉：r 逐层散开，叠成扇形纱（深色底上要抬一档，否则整片糊成黑的）
-        // 脉的浓度：浅色要明显加重（trace 里还有 boost 1.85，折算后约 2.9 倍）
-        val lift = if (dark) 1.2f else 1.3f
-        // 一片翼 193 条脉，四片就是 772 次 drawPath；按三类各自并成 4 档后每片 12 次。
-        bandStart(null, mid, .0026f, .19f)
+        // 翼膜铺底走正常合成，只有脉走添加混合
+        lighter(false)
+        fill.shader = lin(.02f, .06f, 1f, -.64f, stopsWing)
+        fill.alpha = (if (dark) .46f else .34f).times(255).toInt()
+        c.drawPath(path, fill)
+        fill.shader = null
+        lighter(true)
+
+        val lift = if (dark) 1.18f else 1.45f
+        // 细脉：r 逐层散开，叠成扇形纱面
+        bandStart(null, mid, .0022f, .15f)
         for (i in 0 until n) {
-            val r = .076f + .924f * sin(i.toFloat() / n * PI.toFloat() * .5f)
-            val a = (.5f + .5f * sin(r * 22f)).pow(2)
-            bandAdd((.06f + .085f * a) * lift, 48, 0f, 1f) { v -> wingAt(v, r, big, beat) }
+            val r = .07f + .93f * sin(i.toFloat() / n * PI.toFloat() * .5f)
+            val a = (.5f + .5f * sin(r * 20f)).pow(2)
+            bandAdd((.05f + .072f * a) * lift, 46, 0f, 1f) { v -> wingAt(v, r, big, beat) }
         }
         bandFlush()
         // 沿翼缘方向的短脉
-        bandStart(null, if (big) deep else mid, .0026f, .32f)
+        bandStart(null, if (big) deep else mid, .0022f, .30f)
         for (i in 0 until n) {
             val v = (i + .6f) / n
-            val rays = .1f + .146f * (.5f + .5f * cos(v * 38f + 1.16f)).pow(3)
-            bandAdd(rays * (.48f + .45f * rand()) * lift, 18, 0f, 1f) { r -> wingAt(v, r, big, beat) }
+            val rays = .09f + .13f * (.5f + .5f * cos(v * 36f + 1.16f)).pow(3)
+            bandAdd(rays * (.55f + .40f * rand()) * lift, 16, 0f, 1f) { r -> wingAt(v, r, big, beat) }
         }
         bandFlush()
-        // 七根主脉 + 翅斑
-        bandStart(null, mid, .0032f, .416f)
-        for (i in 0 until 7) {
-            val v = .061f + i * .147f
-            bandAdd(.32f * lift, 22, 0f, 1f) { r -> wingAt(v, r, big, beat) }
+        // 横脉：两道顺着翼缘走向的弧，把主脉连成面，翅膀才有骨架感，不再是一把扇子
+        bandStart(null, mid, .0018f, .30f)
+        for (r in floatArrayOf(.44f, .70f)) {
+            bandAdd(.30f * lift, 44, 0f, 1f) { v -> wingAt(v, r, big, beat) }
         }
         bandFlush()
-        for (i in 0 until 7) {
-            val v = .061f + i * .147f
-            wingAt(v, .871f, big, beat)
-            point(qx, qy, .0098f + rand() * .0065f, light, .92f)
+        // 八根主脉：比细脉粗一档、亮一档，翼形靠它们立起来
+        bandStart(null, if (dark) light else deep, .0034f, .58f)
+        for (i in 0 until 8) {
+            val v = .05f + i * .129f
+            bandAdd(.52f * lift, 24, 0f, 1f) { r -> wingAt(v, r, big, beat) }
         }
-        // 翼缘两道勾边
-        trace(96, 0f, 1f, .0047f, null, mid, .94f) { v -> wingAt(v, 1f, big, beat) }
-        trace(96, 0f, 1f, .0023f, null, mid, .49f) { v -> wingAt(v, .953f, big, beat) }
-        // 鳞粉
-        for (i in 0 until 90) {
-            val v = rand()
-            val r = .76f + rand() * .255f
-            wingAt(v, r, big, beat)
-            point(qx, qy, .001f + .0042f * rand(), shine, .12f + rand() * .5f)
+        bandFlush()
+        for (i in 0 until 8) {
+            val v = .05f + i * .129f
+            wingAt(v, .88f, big, beat)
+            point(qx, qy, .0068f + rand() * .0052f, light, .95f)
+        }
+        // 翼缘勾边：外缘用最亮（浅色用最暗）那一档压一道，边界一眼分得出来
+        trace(110, 0f, 1f, .0056f, null, if (dark) light else deep, .95f) { v -> wingAt(v, 1f, big, beat) }
+        trace(110, .05f, .95f, .0028f, null, mid, .55f) { v -> wingAt(v, .956f, big, beat) }
+        // 鳞粉：大小、亮度、闪烁都随位置走，不是一把同尺寸的点
+        for (i in 0 until 76) {
+            val v = .04f + .92f * rand()
+            val edge = .74f + .24f * rand()
+            wingAt(v, edge, big, beat)
+            val tw = .58f + .42f * sin(t * 2.1f + v * 11f + i * .31f)
+            point(qx, qy, .0009f + .0042f * rand(), if (i % 3 == 0) light else shine, (.12f + .50f * rand()) * tw)
+        }
+        // 抖落的鳞粉：从翼缘往外飘一小段再淡掉，边缘才有"活的"感觉
+        for (i in 0 until 20) {
+            val v = .05f + .90f * rand()
+            val phase = (rand() + t * .17f) % 1f
+            wingAt(v, .90f + .16f * phase, big, beat)
+            val fade = (1f - phase) * (1f - phase)
+            point(qx, qy, .0011f + .0030f * rand(), light, .40f * fade)
         }
     }
 
