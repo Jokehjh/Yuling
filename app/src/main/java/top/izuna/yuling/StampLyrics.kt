@@ -724,7 +724,8 @@ private fun BoxScope.ImmersiveSlot(
             val dy = if (entering) off * startDy else -off * leaveRise
             val sc = if (entering) startScale + (1f - startScale) * p else 1f + 0.02f * off
             val textTop = top + dy - areaTop
-            val left = sidePadPx + dx
+            // 上行居中：整句按自身宽度在可用宽度里对中，不再贴左侧
+            val left = sidePadPx + (widthPx - layout.size.width) * 0.5f + dx
             scale(scaleX = sc, scaleY = sc, pivot = pivot) {
                 if (blurredFlag) {
                     drawStaggered(
