@@ -8,7 +8,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -103,52 +110,96 @@ internal object YulingUpdater {
         return false
     }
 
-    fun download(context: Context, url: String, expectedVersion: String? = null, onProgress: (Int) -> Unit = {}): File? = runCatching {
+    private const val PART_NAME = "Yuling-update.apk.part"
+
+    /** 下载到一半的字节数，界面上显示「已暂停 · 42%」时用得上。 */
+    fun downloadedBytes(context: Context): Long =
+        File(File(context.cacheDir, "updates"), PART_NAME).let { if (it.exists()) it.length() else 0L }
+
+    /**
+     * 可暂停的下载：字节先落在 .part 里，取消（暂停）时不删，下次带 Range 续传；
+     * 只有校验通过的完整包才改名成正式文件，所以「暂停」在任何一个字节位置都安全。
+     */
+    suspend fun download(
+        context: Context,
+        url: String,
+        expectedVersion: String? = null,
+        onProgress: (Int) -> Unit = {},
+    ): File? = try {
+        perform(context, url, expectedVersion, onProgress)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Throwable) {
+        android.util.Log.w("YulingUpdater", "download failed for $url", error)
+        null
+    }
+
+    private suspend fun perform(
+        context: Context,
+        url: String,
+        expectedVersion: String?,
+        onProgress: (Int) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "Yuling-update.apk")
-        // A previous attempt may already have fetched the very same build (for example the
-        // install-permission prompt interrupted it); reuse it instead of pulling 40 MB again.
+        val part = File(dir, PART_NAME)
+        // 同一个包上次已经下完了（比如安装权限被拦），别再拉 40 MB。
         if (target.length() > 1_000_000L) {
             val existing = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
             if (existing?.packageName == context.packageName &&
-                (expectedVersion == null || existing.versionName == expectedVersion)) return@runCatching target
+                (expectedVersion == null || existing.versionName == expectedVersion)
+            ) return@withContext target
         }
-        dir.listFiles()?.forEach { it.delete() }
+        target.delete()
+        var offset = if (part.exists()) part.length() else 0L
+        if (offset < 256 * 1024L) { part.delete(); offset = 0L }
         val connection = open(url)
+        connection.setRequestProperty("Range", if (offset > 0) "bytes=$offset-" else "bytes=0-")
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IllegalStateException("HTTP $code from ${connection.url}")
-            val total = connection.contentLengthLong
-            val length = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-            val known = if (total > 0) total else length
+            val resumed = code == 206
+            if (!resumed && code !in 200..299) throw IllegalStateException("HTTP $code from ${connection.url}")
+            if (!resumed) { part.delete(); offset = 0L }
+            val length = connection.contentLengthLong
+            val total = if (resumed && length > 0) offset + length else length
+            if (resumed && total > 0) onProgress(((offset * 100) / total).toInt().coerceIn(0, 100))
             connection.inputStream.use { input ->
-                target.outputStream().use { output ->
+                FileOutputStream(part, resumed).use { fileOut ->
+                    val output = BufferedOutputStream(fileOut, 64 * 1024)
                     val buffer = ByteArray(64 * 1024)
-                    var copied = 0L
+                    var copied = offset
                     var lastPercent = -1
                     while (true) {
+                        // 暂停就是在这里抛出去：文件已经落了盘，续传接着写。
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         copied += read
-                        if (known > 0) {
-                            val percent = (copied * 100 / known).toInt().coerceIn(0, 100)
+                        if (total > 0) {
+                            val percent = (copied * 100 / total).toInt().coerceIn(0, 100)
                             if (percent != lastPercent) { lastPercent = percent; onProgress(percent) }
                         } else if (copied / (4 * 1024 * 1024) != (copied - read) / (4 * 1024 * 1024)) {
                             onProgress(-1)
                         }
                     }
+                    output.flush()
                 }
             }
         } finally {
             connection.disconnect()
         }
-        if (target.length() <= 1_000_000L) throw IllegalStateException("downloaded ${target.length()} bytes")
-        val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+        if (part.length() <= 1_000_000L) throw IllegalStateException("downloaded ${part.length()} bytes")
+        val archive = context.packageManager.getPackageArchiveInfo(part.absolutePath, 0)
             ?: throw IllegalStateException("not an apk")
         if (archive.packageName != context.packageName) throw IllegalStateException("package mismatch: ${archive.packageName}")
+        if (target.exists()) target.delete()
+        if (!part.renameTo(target)) {
+            part.copyTo(target, overwrite = true)
+            part.delete()
+        }
         target
-    }.onFailure { android.util.Log.w("YulingUpdater", "download failed for $url", it) }.getOrNull()
+    }
 
     /** One manual hop loop: HttpURLConnection skips some cross-host redirects on older devices. */
     private fun open(address: String): HttpURLConnection {

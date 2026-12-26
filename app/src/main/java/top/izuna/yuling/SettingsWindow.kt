@@ -130,38 +130,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                         }
                     }
                     DownloadManagerCard(bridge = bridge, dark = dark, active = interactive)
-                }
-                "appearance" -> WindowGroup(null,dark) {
-                    SettingsUiScaleSlider(
-                        value = app.displaySettings.uiScalePercent,
-                        dark = dark,
-                        onCommit = { pct ->
-                            if (pct != app.displaySettings.uiScalePercent) {
-                                app.displaySettings.setUiScale(pct)
-                                activity?.recreate()
-                            }
-                        },
-                    )
-                    SettingsToggle("HDR",null,app.displaySettings.hdrEnabled,dark,app.displaySettings::setHdr)
-                    SettingsToggle("屏幕常亮","开着时只要屿灵在前台，屏幕就不会自己熄灭",app.displaySettings.keepScreenOn,dark,app.displaySettings::setStayAwake)
-                    SettingsToggle("播放条居中展开","展开时居中，收起为圆钮仍随握持贴边",app.displaySettings.centerMusicBarEnabled,dark,app.displaySettings::setCenterMusicBar)
-                    SettingsToggle("点击空白处隐藏控制","歌词页轻点空白区域可手动隐藏或唤出控制栏",app.displaySettings.lyricsTapToHideEnabled,dark,app.displaySettings::setLyricsTapToHide)
-                    SettingsToggle("歌词页自动隐藏控制","播放时无操作自动隐藏浮层（横屏莫奈保留封面卡）",app.displaySettings.lyricsAutoHideEnabled,dark,app.displaySettings::setLyricsAutoHide)
-                    AnimatedVisibility(
-                        visible = app.displaySettings.lyricsAutoHideEnabled,
-                        enter = expandVertically(tween(130, easing = FastOutSlowInEasing)) + fadeIn(tween(110)),
-                        exit = shrinkVertically(tween(110, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
-                    ) {
-                        SettingsDetentSlider(
-                            title = "自动隐藏延时",
-                            value = app.displaySettings.lyricsAutoHideSeconds.coerceIn(2, 10),
-                            min = 2,
-                            max = 10,
-                            unit = "秒",
-                            dark = dark,
-                            onValueChange = app.displaySettings::setLyricsAutoHideDelay,
-                        )
-                    }
+                    WindowGroup(null, dark) {
                     SettingsToggle(
                         "桌面悬浮歌词",
                         "切到后台或其他应用时悬浮显示歌词",
@@ -248,6 +217,39 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                                 }
                             }
                         }
+                    }
+                    }
+                }
+                "appearance" -> WindowGroup(null,dark) {
+                    SettingsUiScaleSlider(
+                        value = app.displaySettings.uiScalePercent,
+                        dark = dark,
+                        onCommit = { pct ->
+                            if (pct != app.displaySettings.uiScalePercent) {
+                                app.displaySettings.setUiScale(pct)
+                                activity?.recreate()
+                            }
+                        },
+                    )
+                    SettingsToggle("HDR",null,app.displaySettings.hdrEnabled,dark,app.displaySettings::setHdr)
+                    SettingsToggle("屏幕常亮","开着时只要屿灵在前台，屏幕就不会自己熄灭",app.displaySettings.keepScreenOn,dark,app.displaySettings::setStayAwake)
+                    SettingsToggle("播放条居中展开","展开时居中，收起为圆钮仍随握持贴边",app.displaySettings.centerMusicBarEnabled,dark,app.displaySettings::setCenterMusicBar)
+                    SettingsToggle("点击空白处隐藏控制","歌词页轻点空白区域可手动隐藏或唤出控制栏",app.displaySettings.lyricsTapToHideEnabled,dark,app.displaySettings::setLyricsTapToHide)
+                    SettingsToggle("歌词页自动隐藏控制","播放时无操作自动隐藏浮层（横屏莫奈保留封面卡）",app.displaySettings.lyricsAutoHideEnabled,dark,app.displaySettings::setLyricsAutoHide)
+                    AnimatedVisibility(
+                        visible = app.displaySettings.lyricsAutoHideEnabled,
+                        enter = expandVertically(tween(130, easing = FastOutSlowInEasing)) + fadeIn(tween(110)),
+                        exit = shrinkVertically(tween(110, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
+                    ) {
+                        SettingsDetentSlider(
+                            title = "自动隐藏延时",
+                            value = app.displaySettings.lyricsAutoHideSeconds.coerceIn(2, 10),
+                            min = 2,
+                            max = 10,
+                            unit = "秒",
+                            dark = dark,
+                            onValueChange = app.displaySettings::setLyricsAutoHideDelay,
+                        )
                     }
                     AppearanceChoices(app.displaySettings)
                     SettingsDropdown("界面语言",language,languages,dark,menu=="language"&&interactive,

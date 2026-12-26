@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,14 +69,49 @@ internal fun UpdatePromptHost(dark: Boolean) {
             bitmap.asImageBitmap()
         }.getOrNull()
     }
-    var busy by remember { mutableStateOf(false) }
+    // 下载三态：闲置、下载中、已暂停。暂停不丢进度，继续时从 .part 断点续传。
+    var phase by remember { mutableStateOf(DlPhase.Idle) }
+    var percent by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
+    val busy = phase == DlPhase.Running
 
     val dismiss = {
-        if (!busy) {
+        if (phase != DlPhase.Running) {
+            job?.cancel()
             UpdateCenter.dismiss()
         }
+    }
+    val onProgress: (Int) -> Unit = { value ->
+        if (value >= 0) percent = value
+    }
+    val startDownload: () -> Unit = {
+        if (phase == DlPhase.Running) {
+            // 已经在跑，重复点不叠加第二个任务
+        } else {
+        phase = DlPhase.Running
+        status = "正在下载…"
+        job = scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                YulingUpdater.download(context, info.url, info.version, onProgress)
+            }
+            if (phase != DlPhase.Running) return@launch
+            phase = DlPhase.Idle
+            status = when {
+                file == null -> "下载失败：网络中断或安装包校验未通过，可再点一次继续"
+                !YulingUpdater.install(context, file) -> "请先允许 屿灵 安装未知来源应用，再点一次"
+                else -> "下载完成，正在调起安装器"
+            }
+            if (file != null) UpdateCenter.pending = null
+        }
+        }
+    }
+    val pause: () -> Unit = {
+        job?.cancel()
+        job = null
+        phase = DlPhase.Paused
+        status = "已暂停 $percent%，点继续接着下"
     }
 
     Dialog(
@@ -189,6 +225,7 @@ internal fun UpdatePromptHost(dark: Boolean) {
 
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 左键随状态切换：闲置=暂不更新，下载中=暂停，已暂停=继续
                     Box(
                         Modifier
                             .weight(1f)
@@ -198,13 +235,26 @@ internal fun UpdatePromptHost(dark: Boolean) {
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                enabled = !busy,
-                            ) { dismiss() },
+                            ) {
+                                when (phase) {
+                                    DlPhase.Running -> pause()
+                                    DlPhase.Paused -> startDownload()
+                                    DlPhase.Idle -> dismiss()
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         BasicText(
-                            if (busy) "下载中" else "暂不更新",
-                            style = TextStyle(color = ink.copy(alpha = if (busy) 0.35f else 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                            when (phase) {
+                                DlPhase.Running -> "暂停"
+                                DlPhase.Paused -> "继续"
+                                DlPhase.Idle -> "暂不更新"
+                            },
+                            style = TextStyle(
+                                color = ink.copy(alpha = if (phase == DlPhase.Idle) 0.75f else 0.9f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
                         )
                     }
                     Box(
@@ -212,48 +262,32 @@ internal fun UpdatePromptHost(dark: Boolean) {
                             .weight(1.3f)
                             .heightIn(min = 46.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(accent)
+                            .background(accent.copy(alpha = if (phase == DlPhase.Idle) 1f else 0.82f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                enabled = !busy,
+                                enabled = phase == DlPhase.Idle,
                             ) {
-                                if (busy) return@clickable
-                                busy = true
-                                status = "正在下载…"
-                                scope.launch {
-                                    val progress: (Int) -> Unit = { percent ->
-                                        status = if (percent >= 0) "正在下载 $percent%" else "正在下载…"
-                                    }
-                                    val file = withContext(Dispatchers.IO) {
-                                        YulingUpdater.download(context, info.url, info.version, progress)
-                                            ?: run {
-                                                kotlinx.coroutines.delay(2_000)
-                                                YulingUpdater.download(context, info.url, info.version, progress)
-                                            }
-                                    }
-                                    busy = false
-                                    status = when {
-                                        file == null -> "下载失败：网络中断或安装包校验未通过"
-                                        !YulingUpdater.install(context, file) -> "请先允许 屿灵 安装未知来源应用，再点一次"
-                                        else -> "下载完成，正在调起安装器"
-                                    }
-                                    if (file != null) UpdateCenter.pending = null
-                                }
+                                if (phase == DlPhase.Idle) startDownload()
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (busy) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White,
-                                )
-                                BasicText("下载中", style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium))
-                            }
-                        } else {
+                        if (phase == DlPhase.Idle) {
                             BasicText("立即更新", style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (phase == DlPhase.Running) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                }
+                                BasicText(
+                                    if (phase == DlPhase.Running) "下载中 $percent%" else "已暂停 $percent%",
+                                    style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                                )
+                            }
                         }
                     }
                 }
@@ -275,3 +309,6 @@ private fun NoteLine(text: String, ink: Color) {
         )
     }
 }
+
+/** 更新页的两个按钮共用这一个小状态机。 */
+private enum class DlPhase { Idle, Running, Paused }
