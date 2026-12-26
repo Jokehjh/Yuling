@@ -589,7 +589,7 @@ private fun BoxScope.ImmersiveStamp(
         nextEnter.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
     }
 
-    val centerY = screenHPx * (if (landscape) 0.330f else 0.355f)
+    val centerY = screenHPx * (if (landscape) 0.345f else 0.355f)
     val prevLayout = remember(prevText, style, widthPx) {
         prevText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
@@ -599,7 +599,7 @@ private fun BoxScope.ImmersiveStamp(
     val curTop = centerY - blockH * 0.5f
     val gapPx = with(density) { (sp * 0.55f).dp.toPx() }
     val nextH = (nextLayout?.size?.height ?: 0).toFloat()
-    val nextTop = if (landscape) screenHPx * 0.455f - nextH * 0.5f else screenHPx * 0.775f - nextH * 0.5f
+    val nextTop = screenHPx * (if (landscape) 0.440f else 0.775f) - nextH * 0.5f
 
     // 上行入场从下行那一带升上来：偏右、偏下一个行距、小一号。
     val riseDx = widthPx * 0.30f
@@ -669,24 +669,14 @@ private fun BoxScope.ImmersiveStamp(
                     .fillMaxWidth()
                     .height(screenH),
             ) {
-                if (landscape) {
-                    drawRightAligned(
-                        layout = nextLayout,
-                        top = nextTop,
-                        left = sidePadPx + dx,
-                        widthPx = widthPx,
-                        color = unsungColor.copy(alpha = a),
-                    )
-                } else {
-                    drawText(
-                        nextLayout,
-                        topLeft = Offset(
-                            x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
-                            y = nextTop,
-                        ),
-                        color = unsungColor.copy(alpha = a),
-                    )
-                }
+                drawText(
+                    nextLayout,
+                    topLeft = Offset(
+                        x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
+                        y = nextTop,
+                    ),
+                    color = unsungColor.copy(alpha = a),
+                )
             }
         }
     }
