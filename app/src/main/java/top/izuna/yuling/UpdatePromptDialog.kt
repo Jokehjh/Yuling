@@ -99,7 +99,7 @@ internal fun UpdatePromptHost(dark: Boolean) {
             if (phase != DlPhase.Running) return@launch
             phase = DlPhase.Idle
             status = when {
-                file == null -> "下载失败：网络中断或安装包校验未通过，可再点一次继续"
+                file == null -> "下载失败：${YulingUpdater.lastError ?: "未知原因"}，可再点一次继续".take(90)
                 !YulingUpdater.install(context, file) -> "请先允许 屿灵 安装未知来源应用，再点一次"
                 else -> "下载完成，正在调起安装器"
             }

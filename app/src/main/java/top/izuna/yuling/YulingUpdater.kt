@@ -126,19 +126,26 @@ internal object YulingUpdater {
         expectedVersion: String? = null,
         onProgress: (Int) -> Unit = {},
     ): File? = try {
+        lastError = null
         perform(context, url, expectedVersion, onProgress)
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Throwable) {
         android.util.Log.w("YulingUpdater", "download failed for $url", error)
+        lastError = error.message ?: error.javaClass.simpleName
         null
     }
+
+    /** 上一次下载失败的真正原因，设置页与弹窗都直接显示它，不再糊成一句「网络中断」。 */
+    @Volatile
+    var lastError: String? = null
 
     private suspend fun perform(
         context: Context,
         url: String,
         expectedVersion: String?,
         onProgress: (Int) -> Unit,
+        retried: Boolean = false,
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "Yuling-update.apk")
@@ -153,10 +160,17 @@ internal object YulingUpdater {
         target.delete()
         var offset = if (part.exists()) part.length() else 0L
         if (offset < 256 * 1024L) { part.delete(); offset = 0L }
-        val connection = open(url)
-        connection.setRequestProperty("Range", if (offset > 0) "bytes=$offset-" else "bytes=0-")
+        // Range 必须在 open() 建连之前设好：读过 responseCode 再 setRequestProperty 会抛
+        // IllegalStateException: Already connected，下载会当场失败。
+        val connection = open(url, offset, resume = offset > 0L)
         try {
             val code = connection.responseCode
+            if (code == 416 && offset > 0L && !retried) {
+                // 本地残包比服务器上的包还长（上一个版本留下的），丢掉从 0 重来。
+                connection.disconnect()
+                part.delete()
+                return@withContext perform(context, url, expectedVersion, onProgress, true)
+            }
             val resumed = code == 206
             if (!resumed && code !in 200..299) throw IllegalStateException("HTTP $code from ${connection.url}")
             if (!resumed) { part.delete(); offset = 0L }
@@ -202,7 +216,7 @@ internal object YulingUpdater {
     }
 
     /** One manual hop loop: HttpURLConnection skips some cross-host redirects on older devices. */
-    private fun open(address: String): HttpURLConnection {
+    private fun open(address: String, offset: Long = 0L, resume: Boolean = false): HttpURLConnection {
         var current = address
         repeat(6) {
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
@@ -211,6 +225,8 @@ internal object YulingUpdater {
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "Yuling-Updater")
                 setRequestProperty("Accept", "*/*")
+                // 续传要求从 offset 开始；跳转后的新连接也要带，所以放在这里统一设。
+                if (resume && offset > 0L) setRequestProperty("Range", "bytes=$offset-")
             }
             if (connection.responseCode in 300..399) {
                 val location = connection.getHeaderField("Location") ?: return connection

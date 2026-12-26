@@ -95,7 +95,7 @@ internal fun AboutSettingsSection(dark: Boolean, interactive: Boolean) {
                                 ?: run { kotlinx.coroutines.delay(2_000); YulingUpdater.download(context, info.url, info.version, progress) }
                         }
                         busy = false
-                        status = if (file == null) "下载失败：网络中断或安装包校验未通过，请稍后重试"
+                        status = if (file == null) "下载失败：${YulingUpdater.lastError ?: "未知原因，稍后重试"}".take(90)
                         else if (!YulingUpdater.install(context, file)) "请先允许 屿灵 安装未知来源应用，再点一次检查更新"
                         else "下载完成，正在调起安装器"
                     }
