@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
+@androidx.compose.runtime.Immutable
 data class Shell(
     val playback: PlaybackSnapshot,
     val scan: ScanSnapshot,
@@ -145,6 +146,14 @@ class MainActivity : ComponentActivity() {
         resumed.intValue += 1
     }
 
+    // 有的 ROM（以及分屏/小窗切回来）会在这里把 display mode 改回默认那档 60Hz，
+    // 窗口属性还是旧值，系统却不重新应用 —— 表现就是"整个界面变钝"但没人知道为什么。
+    // 拿到焦点时再递一次，代价是两次属性写，不触发重建。
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyPeakRefreshRate()
+    }
+
     override fun onPause() {
         super.onPause()
         val app = FoliaApp.from(this)
@@ -179,12 +188,16 @@ private fun ComponentActivity.applyPeakRefreshRate() {
     runCatching {
         val modes = display?.supportedModes ?: return
         val peak = modes.maxByOrNull { it.refreshRate } ?: return
-        if (window.attributes.preferredDisplayModeId != peak.modeId || window.attributes.preferredRefreshRate != peak.refreshRate) {
-            window.attributes = window.attributes.apply {
+        val attrs = window.attributes
+        if (attrs.preferredDisplayModeId != peak.modeId || attrs.preferredRefreshRate != peak.refreshRate) {
+            window.attributes = attrs.apply {
                 preferredDisplayModeId = peak.modeId
                 preferredRefreshRate = peak.refreshRate
             }
         }
+        // 不要在这里用 Surface/Window 级 setFrameRate：它只覆盖被它作用的那一块 buffer，
+        // 页面换层或进入沉浸页后就失效，反而让刷新率在 60/120 之间来回跳（肉眼是"一顿一顿"）。
+        // 走 preferredDisplayModeId + preferredRefreshRate 是整窗生效的那条路。
     }
 }
 
@@ -281,7 +294,19 @@ private fun FoliaScreen(bridge: FoliaBridge, resumeEpoch: Int) {
                 }
                 if (next != null) {
                     tracks = next.third
-                    value = Shell(next.first, next.second, tracks)
+                    // 250ms 的轮询只为「进度」而存在，但整个 Shell 换代会让首页、空间墙、设置页
+                    // 一起重组一遍 —— 播放时等于每秒四轮全树遍历，120Hz 下每 30 帧就被打断一次。
+                    // 各进度组件本来是「快照当锚点 + 帧内插值」（StampLyrics/MusicBar/桌面歌词都如此），
+                    // 所以这里把换代压到「结构变了」或「前进满一秒」或「位置回退」时才发生。
+                    val snap = next.first
+                    val prev = value.playback
+                    val drift = snap.positionSeconds - prev.positionSeconds
+                    val structural = snap.copy(positionSeconds = 0.0) != prev.copy(positionSeconds = 0.0)
+                    if (structural || drift < -0.25 || drift >= 1.0 ||
+                        tracks !== value.tracks || value.scan != next.second
+                    ) {
+                        value = Shell(snap, next.second, tracks)
+                    }
                 }
                 delay(250)
             }

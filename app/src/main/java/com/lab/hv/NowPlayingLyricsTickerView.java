@@ -4584,10 +4584,12 @@ public class NowPlayingLyricsTickerView extends FrameLayout {
          // Removing child zero repeatedly shifts the remaining array for every row.
          // Keep order from rowHolders, detach once, and coalesce the parent layout request.
          this.rowBuildContainer.removeAllViews();
-         this.trackContainer.suppressLayout(true);
+         // ViewGroup#suppressLayout is API 29; minSdk is 26, so guard it instead of crashing there.
+         final boolean suppress = android.os.Build.VERSION.SDK_INT >= 29;
+         if (suppress) this.trackContainer.suppressLayout(true);
          try {
             for (RowHolder holder : this.rowHolders) this.trackContainer.addView(holder.row);
-         } finally { this.trackContainer.suppressLayout(false); }
+         } finally { if (suppress) this.trackContainer.suppressLayout(false); }
       }
       int translationCount = 0;
 

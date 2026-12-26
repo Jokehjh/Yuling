@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.view.Choreographer
+import android.view.WindowManager
 import java.util.Locale
 
 internal object PerfLog {
@@ -40,8 +41,14 @@ internal object PerfLog {
         return true
     }
 
+    /** 面板刷新率。`Context.getDisplay()` 是 API 30 才有的，minSdk 26 上直接调会 NoSuchMethodError。 */
+    private fun refreshRateOf(context: Context): Float = runCatching {
+        if (Build.VERSION.SDK_INT >= 30) context.display?.refreshRate
+        else @Suppress("DEPRECATION") (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.refreshRate
+    }.getOrNull()?.takeIf { it > 1f } ?: 0f
+
     fun start(context: Context) {
-        val rate = context.display?.refreshRate?.takeIf { it > 1f } ?: 60f
+        val rate = refreshRateOf(context).takeIf { it > 1f } ?: 60f
         synchronized(lock) {
             if (running) return
             targetNs = (1_000_000_000f / rate).toLong().coerceAtLeast(4_000_000L)
@@ -118,7 +125,7 @@ internal object PerfLog {
                 frames / seconds.coerceAtLeast(0.001f), janks * 100f / total, worstNs / 1e6f,
             )
         }
-        val rate = context.display?.refreshRate ?: 0f
+        val rate = refreshRateOf(context)
         return buildString {
             append("屿灵 v").append(BuildConfig.VERSION_NAME).append(" · 性能日志\n")
             append(Build.MANUFACTURER).append(' ').append(Build.MODEL)

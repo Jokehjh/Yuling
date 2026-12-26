@@ -44,10 +44,10 @@ internal object AlbumLyricsChip {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         val label = "歌词"
-        val icon = context.getDrawable(R.drawable.spatial_lyrics)!!
+        val icon = context.getDrawable(R.drawable.spatial_lyrics)
         val left = ((bitmap.width - 64f - 12f - paint.measureText(label)) * .5f).toInt()
-        icon.setBounds(left, 28, left + 64, 92)
-        icon.draw(canvas)
+        icon?.setBounds(left, 28, left + 64, 92)
+        icon?.draw(canvas)
         canvas.drawText(label, left + 76f, 60f - (paint.ascent() + paint.descent()) * .5f, paint)
         val id = IntArray(1)
         GLES30.glGenTextures(1, id, 0)

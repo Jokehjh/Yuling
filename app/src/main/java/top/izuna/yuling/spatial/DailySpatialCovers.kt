@@ -260,6 +260,9 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
     }
 
     private fun decodeScaled(bytes: ByteArray, size: Int): Bitmap? {
+        // ImageDecoder 是 API 28；minSdk 是 26，26/27 上直接调会 NoClassDefFoundError。
+        // 老系统走 BitmapFactory：先按采样率解码，再居中裁方、缩到 size，结果和上面那条一致。
+        if (Build.VERSION.SDK_INT < 28) return decodeScaledLegacy(bytes, size)
         val image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
             val side = minOf(info.size.width, info.size.height)
             val width = maxOf(size, Math.round(info.size.width.toDouble() * size / side).toInt())
@@ -274,6 +277,25 @@ internal class DailySpatialCovers(context: Context, private val source: (String)
         // The upload ABI is exactly RGBA8 even for high-bit-depth source images.
         if (image.config == Bitmap.Config.ARGB_8888) return image
         return try { image.copy(Bitmap.Config.ARGB_8888, false) } finally { image.recycle() }
+    }
+
+    private fun decodeScaledLegacy(bytes: ByteArray, size: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val side = minOf(bounds.outWidth, bounds.outHeight)
+        if (side <= 0) return null
+        var sample = 1
+        while (side / (sample * 2) >= size) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        val squareSide = minOf(decoded.width, decoded.height)
+        val square = Bitmap.createBitmap(decoded, (decoded.width - squareSide) / 2, (decoded.height - squareSide) / 2, squareSide, squareSide)
+        if (square !== decoded) decoded.recycle()
+        val out = Bitmap.createScaledBitmap(square, size, size, true)
+        if (out !== square) square.recycle()
+        return out
     }
 
     /** Folia also supports API 26/27, where ImageDecoder is unavailable. */

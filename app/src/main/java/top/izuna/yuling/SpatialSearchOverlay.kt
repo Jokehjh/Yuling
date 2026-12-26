@@ -617,6 +617,8 @@ private fun initialOf(text: String): Char? {
     val first = text.trim().firstOrNull() ?: return null
     if (first.code < 128 && first.isLetter()) return first.uppercaseChar()
     if (first.isDigit()) return '#'
+    // Transliterator 是 API 29（ICU4J 只在 29+ 暴露这个入口）。26-28 上首字母不分桶，别去撞异常。
+    if (android.os.Build.VERSION.SDK_INT < 29) return null
     return runCatching {
         val latin = android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII").transliterate(first.toString())
         latin.firstOrNull { it.code < 128 && it.isLetter() }?.uppercaseChar()

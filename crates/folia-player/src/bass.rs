@@ -27,6 +27,11 @@ pub fn set_output_gain(db: f32) {
 pub fn output_gain() -> f32 {
     f32::from_bits(OUTPUT_GAIN.load(Ordering::Relaxed) as u32)
 }
+/// 低音合成当前是否启用。输出级据此决定要不要在 0.94 起做软拐点收口：
+/// 不开低音时完全没有抬电平，收口就不该介入（否则母带峰值会被无条件压掉，听感发闷）。
+pub fn enabled() -> bool {
+    (PARAMETERS.load(Ordering::Acquire) >> 32) != 0
+}
 pub fn set_system_muted(muted: bool) {
     SYSTEM_MUTED.store(muted, Ordering::Release);
 }

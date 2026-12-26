@@ -38,17 +38,22 @@ internal fun FoliaTheme(bridge: FoliaBridge,dark: Boolean,playback: PlaybackSnap
         if(key==null) {seedOwner=null;value=ArtworkPalette(SkyBlue.toArgb());return@produceState}
         cache.get(key)?.let {if(latestIdentity.value==key) {seedOwner=key;value=it};return@produceState}
         // Keep the displayed seed during a cover fetch; do not flash blue between tracks.
-        val found=bridge.readArtwork(key) { bytes ->
-            val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
-            BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
-            var sample=1
-            while(maxOf(bounds.outWidth,bounds.outHeight)/sample>96) sample*=2
-            val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply {inSampleSize=sample}) ?: return@readArtwork null
-            try {
-                val pixels=IntArray(bitmap.width*bitmap.height)
-                bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height)
-                if(pixels.any {(it ushr 24)>=20}) ArtworkPalette(SpatialNative.coverAccent(pixels),SpatialNative.coverClusters(pixels,bitmap.width,bitmap.height)) else ArtworkPalette(SkyBlue.toArgb())
-            } finally {bitmap.recycle()}
+        // 这段是同步 uniffi 调用：读封面字节 → 解码 → 逐像素取色 → native 聚类，几毫秒到十几毫秒。
+        // 以前就跑在 produceState 默认的主线程上，正好落在切歌那一帧里（120Hz 只有 8.3ms 预算），
+        // 表现就是每次切歌画面顿一下。这里挪到 IO，结果回来再落 state（cache 只在这条主线程路径读写）。
+        val found=withContext(Dispatchers.IO) {
+            bridge.readArtwork(key) { bytes ->
+                val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
+                BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                var sample=1
+                while(maxOf(bounds.outWidth,bounds.outHeight)/sample>96) sample*=2
+                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply {inSampleSize=sample}) ?: return@readArtwork null
+                try {
+                    val pixels=IntArray(bitmap.width*bitmap.height)
+                    bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height)
+                    if(pixels.any {(it ushr 24)>=20}) ArtworkPalette(SpatialNative.coverAccent(pixels),SpatialNative.coverClusters(pixels,bitmap.width,bitmap.height)) else ArtworkPalette(SkyBlue.toArgb())
+                } finally {bitmap.recycle()}
+            }
         }
         if(latestIdentity.value==key) {
             if(found!=null) cache.put(key,found)

@@ -24,7 +24,10 @@ unsafe extern "C" {
     fn folia_output_close(p: *mut c_void);
 }
 /// 软限幅拐点：以下完全不动，越过后渐近 1.0。
-const SOFT_KNEE: f32 = 0.94;
+/// 低音合成开着时才用它 —— 那一层会把低频抬起来，峰值本来就容易越界。
+const SOFT_KNEE_BASS: f32 = 0.94;
+/// 低音合成关着时的拐点：只守住 0 dBFS，正常素材一个采样都不动。
+const SOFT_KNEE_DRY: f32 = 0.9995;
 
 struct Callback {
     consumer: Consumer<f32>,
@@ -171,14 +174,19 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         }
         c.fade = c.fade.saturating_sub(available / 2);
     }
-    // 虚拟低音抬低频后峰值常越过 0dBFS，硬削波听起来就是破音；这里做一次软拐点收口。
-    // 膝形用 tanh：拐点处一阶导数正好是 1，不会在 0.94 那里留一个三阶失真点（听感是发毛的沙音）；
+    // 虚拟低音抬低频后峰值常越过 0dBFS，硬削波听起来就是破音；这时才需要软拐点收口。
+    // 膝形用 tanh：拐点处一阶导数正好是 1，不会在拐点那里留一个三阶失真点（听感是发毛的沙音）；
     // 高电平平滑收敛到 1.0，而不是被压成一条死平线再硬转回线性。
+    //
+    // 关键：这一级只在低音合成真的开着时介入。原来不分模式一律从 0.94（≈ −0.54 dBFS）起压，
+    // 而母带峰值通常就在 −0.3 ~ 0 dBFS，等于整首歌的鼓点峰一直在被 tanh 压着 —— 听感上就是
+    // 发糊、发毛、不通透。那不是解码的问题，是这一级永远在动。关掉低音时输出即解码原样。
+    let knee = if bass::enabled() { SOFT_KNEE_BASS } else { SOFT_KNEE_DRY };
     for sample in out[..available].iter_mut() {
         let magnitude = sample.abs();
-        if magnitude > SOFT_KNEE {
-            let over = (magnitude - SOFT_KNEE) / (1. - SOFT_KNEE);
-            let limited = SOFT_KNEE + (1. - SOFT_KNEE) * over.tanh();
+        if magnitude > knee {
+            let over = (magnitude - knee) / (1. - knee);
+            let limited = knee + (1. - knee) * over.tanh();
             *sample = limited.copysign(*sample);
         }
     }
