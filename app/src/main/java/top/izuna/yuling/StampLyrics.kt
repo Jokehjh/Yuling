@@ -522,7 +522,7 @@ private fun BoxScope.ImmersiveStamp(
     val screenHPx = with(density) { screenH.toPx() }
     val sidePadPx = screenWPx * (if (landscape) 0.07f else 0.08f)
     val widthPx = (screenWPx - sidePadPx * 2f).roundToInt().coerceAtLeast(1)
-    val sp = (baseSp * (if (landscape) 1.06f else 1.18f)).coerceIn(12f, if (landscape) 36f else 42f)
+    val sp = (baseSp * (if (landscape) 1.58f else 1.18f)).coerceIn(12f, if (landscape) 64f else 42f)
     val style = remember(sp) {
         TextStyle(
             fontSize = sp.sp,
@@ -531,7 +531,7 @@ private fun BoxScope.ImmersiveStamp(
             fontWeight = FontWeight.Normal,
         )
     }
-    val nextSpFactor = if (landscape) 0.62f else 0.42f
+    val nextSpFactor = if (landscape) 0.56f else 0.42f
     val nextStyle = remember(sp, landscape) {
         TextStyle(
             fontSize = (sp * nextSpFactor).sp,
@@ -589,7 +589,7 @@ private fun BoxScope.ImmersiveStamp(
         nextEnter.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
     }
 
-    val centerY = screenHPx * (if (landscape) 0.345f else 0.355f)
+    val centerY = screenHPx * (if (landscape) 0.500f else 0.355f)
     val prevLayout = remember(prevText, style, widthPx) {
         prevText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
@@ -599,7 +599,7 @@ private fun BoxScope.ImmersiveStamp(
     val curTop = centerY - blockH * 0.5f
     val gapPx = with(density) { (sp * 0.55f).dp.toPx() }
     val nextH = (nextLayout?.size?.height ?: 0).toFloat()
-    val nextTop = screenHPx * (if (landscape) 0.440f else 0.775f) - nextH * 0.5f
+    val nextTop = screenHPx * (if (landscape) 0.700f else 0.775f) - nextH * 0.5f
 
     // 上行入场从下行那一带升上来：偏右、偏下一个行距、小一号。
     val riseDx = widthPx * 0.30f
@@ -633,6 +633,7 @@ private fun BoxScope.ImmersiveStamp(
                 leaveShift = leaveShift,
                 leaveRise = leaveRise,
                 blurDp = blurDp,
+                centered = landscape,
             )
         }
     }
@@ -656,6 +657,7 @@ private fun BoxScope.ImmersiveStamp(
             leaveShift = leaveShift,
             leaveRise = leaveRise,
             blurDp = blurDp,
+            centered = landscape,
         )
     }
     // 下行：下一句，靠右压暗压虚，等它升上来。
@@ -669,10 +671,11 @@ private fun BoxScope.ImmersiveStamp(
                     .fillMaxWidth()
                     .height(screenH),
             ) {
+                val nextShift = if (landscape) screenWPx * 0.09f else 0f
                 drawText(
                     nextLayout,
                     topLeft = Offset(
-                        x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
+                        x = (screenWPx - nextLayout.size.width) * 0.5f + nextShift + dx,
                         y = nextTop,
                     ),
                     color = unsungColor.copy(alpha = a),
@@ -709,11 +712,17 @@ private fun BoxScope.ImmersiveSlot(
     leaveShift: Float,
     leaveRise: Float,
     blurDp: Float,
+    centered: Boolean,
 ) {
     val density = LocalDensity.current
     val areaTopDp = with(density) { areaTop.toDp() }
     val areaHeightDp = with(density) { areaHeight.toDp() }
-    val pivot = Offset(sidePadPx + widthPx * 0.5f, top + layout.size.height * 0.5f - areaTop)
+    val baseLeft = if (centered) sidePadPx + (widthPx - layout.size.width) * 0.5f else sidePadPx
+    val stagger = !centered
+    val pivot = Offset(
+        x = if (centered) baseLeft + layout.size.width * 0.5f else sidePadPx + widthPx * 0.5f,
+        y = top + layout.size.height * 0.5f - areaTop,
+    )
 
     val body: DrawScope.(Boolean) -> Unit = { blurredFlag ->
         val p = progress().coerceIn(0f, 1f)
@@ -724,8 +733,7 @@ private fun BoxScope.ImmersiveSlot(
             val dy = if (entering) off * startDy else -off * leaveRise
             val sc = if (entering) startScale + (1f - startScale) * p else 1f + 0.02f * off
             val textTop = top + dy - areaTop
-            // 上行居中：整句按自身宽度在可用宽度里对中，不再贴左侧
-            val left = sidePadPx + (widthPx - layout.size.width) * 0.5f + dx
+            val left = baseLeft + dx
             scale(scaleX = sc, scaleY = sc, pivot = pivot) {
                 if (blurredFlag) {
                     drawStaggered(
@@ -734,6 +742,7 @@ private fun BoxScope.ImmersiveSlot(
                         left = left,
                         widthPx = widthPx,
                         color = unsungColor.copy(alpha = 0.92f * alpha),
+                        stagger = stagger,
                     )
                 } else {
                     val pos = clock.longValue
@@ -746,6 +755,7 @@ private fun BoxScope.ImmersiveSlot(
                         left = left,
                         widthPx = widthPx,
                         color = sungColor.copy(alpha = alpha),
+                        stagger = stagger,
                     )
                 }
             }
@@ -839,9 +849,10 @@ private fun DrawScope.drawStaggered(
     left: Float,
     widthPx: Int,
     color: Color,
+    stagger: Boolean = true,
 ) {
     for (i in 0 until layout.lineCount) {
-        val dx = lineOffset(layout, i, widthPx)
+        val dx = if (stagger) lineOffset(layout, i, widthPx) else 0f
         clipRect(
             left = left + dx + layout.getLineLeft(i),
             top = top + layout.getLineTop(i),
@@ -861,6 +872,7 @@ private fun DrawScope.drawStaggeredSung(
     left: Float,
     widthPx: Int,
     color: Color,
+    stagger: Boolean = true,
 ) {
     if (progress <= 0f) return
     val committed = progress.toInt()
@@ -869,7 +881,7 @@ private fun DrawScope.drawStaggeredSung(
         val ls = layout.getLineStart(i)
         val le = layout.getLineEnd(i)
         if (progress <= ls) continue
-        val dx = lineOffset(layout, i, widthPx)
+        val dx = if (stagger) lineOffset(layout, i, widthPx) else 0f
         val edge = if (progress >= le) {
             layout.getLineRight(i)
         } else {
