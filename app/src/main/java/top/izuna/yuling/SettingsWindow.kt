@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import top.izuna.yuling.motion.AppleSwitch
 import top.izuna.yuling.motion.GlowSlider
 import top.izuna.yuling.motion.GlassSwitch
 import top.izuna.yuling.motion.MagnetSnapSlider
@@ -304,7 +305,7 @@ private fun SettingsToggle(title: String,detail: String?,checked: Boolean,dark: 
             WindowText(title,ink,15,FontWeight.Medium,lineHeight=22)
             if(detail!=null) WindowText(detail,ink.copy(alpha=.55f),12,lineHeight=18)
         }
-        GlassSwitch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
+        AppleSwitch(checked=checked,onCheckedChange=change,modifier=Modifier.semantics {contentDescription=title})
     }
 }
 

@@ -4,7 +4,8 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 
 /*
- * 以下三个控件按「夏夏的AI灵感 · 动效源码库」（MIT）的原版画布坐标重写：
+ * 以下控件按「夏夏的AI灵感 · 动效源码库」（MIT）的原版画布坐标重写：
+ *  - AppleSwitch        第 26 期 01 极简苹果开关（560 × 280 原坐标）
  *  - JellySwitch        第 26 期 02 果冻弹跳开关（564 × 276 原坐标）
  *  - LiquidProgressBar  第 27 期 01 液态玻璃管进度条（840 × 128 原坐标）
  *  - StreamRing         第 30 期 02 流光圆环（环 r=241 / 盘 r=292 原坐标）
@@ -14,6 +15,8 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -94,6 +97,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -147,6 +151,270 @@ private fun mixColor(c1: Color, c2: Color, t: Float) = Color(
 /* ============================ 26 期 02 · 果冻弹跳开关 ============================ */
 
 private const val JELLY_TW = 564f
+/* ======================== 26 期 01 · 极简苹果开关 ======================== */
+/*
+ * 原版 drawSw_apple：560 × 280 的胶囊轨道（圆角 140），里侧一颗 236 高的纯白球钮，
+ * 左右边距各 22。按住时球钮横向拉伸（最多 +52）并整体微缩 1.8%，松手后按
+ * exp(-t·15)·42 收回，同时整体做 exp(-t·13)·sin(28t) 的轻微回弹；
+ * 位置弹簧用原版 380 / 25（高阻尼，几乎不过冲），轨道关态灰蓝、开态翠绿，配
+ * 开态竖白条与关态灰环两个小标记。
+ */
+private const val APPLE_TW = 560f
+private const val APPLE_TH = 280f
+private const val APPLE_THUMB_H = 236f
+
+private fun easeOutCubic(x: Float): Float {
+    val u = clamp01(x)
+    return 1f - (1f - u) * (1f - u) * (1f - u)
+}
+
+private fun easeOutQuart(x: Float): Float {
+    val u = clamp01(x)
+    val k = (1f - u) * (1f - u)
+    return 1f - k * k
+}
+
+/** Compose 画布没有高斯投影，用几层外扩递减的圆角矩形叠出柔光投影。 */
+private fun DrawScope.appleShadow(
+    cx: Float,
+    cy: Float,
+    w: Float,
+    h: Float,
+    r: Float,
+    color: Color,
+    blur: Float,
+    dy: Float,
+) {
+    val layers = 5
+    for (i in layers downTo 1) {
+        val t = i / layers.toFloat()
+        val grow = blur * 0.30f * t
+        drawRoundRect(
+            color = color.copy(alpha = color.alpha * 0.42f / layers * (2f - t)),
+            topLeft = Offset(cx - w / 2f - grow, cy - h / 2f - grow + dy * (1f - 0.35f * t)),
+            size = Size(w + grow * 2f, h + grow * 2f),
+            cornerRadius = CornerRadius(r + grow),
+        )
+    }
+}
+
+@Composable
+fun AppleSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val pos = remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+    val hit = remember { mutableFloatStateOf(-1f) }
+    val interaction = remember { MutableInteractionSource() }
+    // 父行（如设置项整行 toggleable）自己处理点击，这里只旁听按下状态，
+    // 所以走 Initial 阶段观察、不消费事件，按压拉伸才不会因为 onCheckedChange 为 null 而失效。
+    val down = remember { mutableStateOf(false) }
+    val pressP by animateFloatAsState(
+        targetValue = if (down.value && enabled) 1f else 0f,
+        animationSpec = tween(120),
+        label = "applePress",
+    )
+
+    LaunchedEffect(checked) {
+        val start = pos.floatValue
+        val target = if (checked) 1f else 0f
+        if (abs(start - target) < 0.001f) {
+            pos.floatValue = target
+            hit.floatValue = -1f
+            return@LaunchedEffect
+        }
+        val begin = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = (now - begin) / 1_000_000_000f
+            pos.floatValue = start + (target - start) * springEval(dt, 380f, 25f)
+            hit.floatValue = dt
+            if (dt > 0.6f) {
+                pos.floatValue = target
+                hit.floatValue = -1f
+                break
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .size(52.dp, 26.dp)
+            .pointerInput(enabled) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        down.value = event.changes.any { it.pressed }
+                    }
+                }
+            }
+            .then(
+                if (onCheckedChange != null) {
+                    Modifier.toggleable(
+                        value = checked,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = { onCheckedChange(it) },
+                        interactionSource = interaction,
+                        indication = null,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        val k = size.width / APPLE_TW
+        val on = clamp01(pos.floatValue)
+        val hitDt = hit.floatValue
+        val onT = smoothstep(0.05f, 0.85f, on)
+        val stretch = when {
+            pressP > 0f -> easeOutCubic(pressP) * 52f
+            hitDt >= 0f -> max(0f, exp(-hitDt * 15f) * 42f)
+            else -> 0f
+        }
+        val pressScale = when {
+            pressP > 0f -> 1f - 0.018f * easeOutCubic(pressP)
+            hitDt in 0f..0.6f -> 1f + 0.016f * exp(-hitDt * 13f) * sin(hitDt * 28f)
+            else -> 1f
+        }
+
+        translate(size.width / 2f, size.height / 2f) {
+            scale(pressScale, pressScale, pivot = Offset.Zero) {
+                scale(k, k, pivot = Offset.Zero) {
+                    val tw = APPLE_TW
+                    val th = APPLE_TH
+                    val tr = th / 2f
+                    val trackPath = Path().apply {
+                        addRoundRect(RoundRect(Rect(-tw / 2f, -th / 2f, tw / 2f, th / 2f), CornerRadius(tr)))
+                    }
+
+                    // 轨道投影：开态透一点翠绿
+                    appleShadow(
+                        cx = 0f, cy = 0f, w = tw, h = th, r = tr,
+                        color = if (onT > 0.3f) Color(0xFF1C963E).copy(alpha = 0.22f * onT + 0.08f)
+                        else Color(0xFF141C2D).copy(alpha = 0.14f),
+                        blur = 48f, dy = 24f,
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to mixColor(Color(0xFFCED2DA), Color(0xFF20B848), onT),
+                                0.55f to mixColor(Color(0xFFDEE1E8), Color(0xFF34C759), onT),
+                                1f to mixColor(Color(0xFFE7EAF0), Color(0xFF42D666), onT),
+                            ),
+                            startY = -th / 2f,
+                            endY = th / 2f,
+                        ),
+                        topLeft = Offset(-tw / 2f, -th / 2f),
+                        size = Size(tw, th),
+                        cornerRadius = CornerRadius(tr),
+                    )
+                    // 轨道内侧压深（原版 clip 内的黑色内阴影，blur 22 / 线宽 14）
+                    clipPath(trackPath) {
+                        repeat(3) { i ->
+                            val grow = 4f + i * 3f
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = 0.062f),
+                                topLeft = Offset(-tw / 2f - grow, -th / 2f - grow),
+                                size = Size(tw + grow * 2f, th + grow * 2f),
+                                cornerRadius = CornerRadius(tr + grow),
+                                style = Stroke(width = 14f - i * 4f),
+                            )
+                        }
+                    }
+                    // 上沿白色高光边
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.68f),
+                        topLeft = Offset(-tw / 2f + 1f, -th / 2f + 1f),
+                        size = Size(tw - 2f, th - 2f),
+                        cornerRadius = CornerRadius(tr - 1f),
+                        style = Stroke(width = 2f),
+                    )
+                    // 开态：左侧竖白条；关态：右侧灰环
+                    if (onT > 0.01f) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.55f * onT),
+                            topLeft = Offset(-tw / 2f + 128f, -32f),
+                            size = Size(10f, 64f),
+                            cornerRadius = CornerRadius(5f),
+                        )
+                    }
+                    if (onT < 0.99f) {
+                        drawCircle(
+                            color = Color(0xFF7A808D).copy(alpha = 0.34f * (1f - onT)),
+                            radius = 27f,
+                            center = Offset(tw / 2f - 134f, 0f),
+                            style = Stroke(width = 9f),
+                        )
+                    }
+
+                    // 球钮：宽度随按压拉伸，位置随弹簧走
+                    val thumbW = APPLE_THUMB_H + stretch
+                    val thumbX = lerp(-tw / 2f + 22f, tw / 2f - 22f - thumbW, on)
+                    val thumbCx = thumbX + thumbW / 2f
+                    appleShadow(
+                        cx = thumbCx + lerp(4f, -4f, on), cy = 0f,
+                        w = thumbW, h = APPLE_THUMB_H, r = APPLE_THUMB_H / 2f,
+                        color = Color(0xFF0F1623).copy(alpha = 0.24f),
+                        blur = 32f, dy = 14f,
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to Color(0xFFFFFFFF),
+                                0.72f to Color(0xFFF7F8FA),
+                                1f to Color(0xFFE6E9F0),
+                            ),
+                            startY = -APPLE_THUMB_H / 2f,
+                            endY = APPLE_THUMB_H / 2f,
+                        ),
+                        topLeft = Offset(thumbX, -APPLE_THUMB_H / 2f),
+                        size = Size(thumbW, APPLE_THUMB_H),
+                        cornerRadius = CornerRadius(APPLE_THUMB_H / 2f),
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.White.copy(alpha = 0.98f),
+                                0.35f to Color.White.copy(alpha = 0.12f),
+                                1f to Color.Black.copy(alpha = 0.06f),
+                            ),
+                            startY = -APPLE_THUMB_H / 2f,
+                            endY = APPLE_THUMB_H / 2f,
+                        ),
+                        topLeft = Offset(thumbX + 3f, -APPLE_THUMB_H / 2f + 3f),
+                        size = Size(thumbW - 6f, APPLE_THUMB_H - 6f),
+                        cornerRadius = CornerRadius((APPLE_THUMB_H - 6f) / 2f),
+                        style = Stroke(width = 3f),
+                    )
+
+                    // 指尖涟漪：按住收拢，松手扩散淡出
+                    val rippleColor = Color(0xFF34C759)
+                    if (pressP > 0f && hitDt < 0f) {
+                        val r = lerp(50f, 24f, easeOutCubic(pressP))
+                        drawCircle(
+                            color = rippleColor.copy(alpha = smoothstep(0f, 0.25f, pressP) * 0.5f),
+                            radius = r,
+                            center = Offset(thumbCx, 0f),
+                            style = Stroke(width = 3.2f),
+                        )
+                    } else if (hitDt in 0f..0.30f) {
+                        val u = hitDt / 0.30f
+                        drawCircle(
+                            color = rippleColor.copy(alpha = (1f - u) * (1f - u) * 0.40f),
+                            radius = lerp(24f, 92f, easeOutQuart(u)),
+                            center = Offset(thumbCx, 0f),
+                            style = Stroke(width = lerp(3.8f, 1f, u)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private const val JELLY_TH = 276f
 private const val JELLY_TR = 138f
 private const val JELLY_BLOB_R = 98f

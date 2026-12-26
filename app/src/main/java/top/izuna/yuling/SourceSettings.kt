@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import top.izuna.yuling.motion.AppleSwitch
 import top.izuna.yuling.bridge.CustomSourceInfo
 import top.izuna.yuling.bridge.FoliaBridge
 import top.izuna.yuling.motion.GlassSwitch
@@ -223,7 +224,7 @@ private fun CustomSourcePage(bridge: FoliaBridge, dark: Boolean, interactive: Bo
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            GlassSwitch(
+                            AppleSwitch(
                                 checked = source.enabled,
                                 onCheckedChange = { next ->
                                     pending = "enable"

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.izuna.yuling.motion.AppleSwitch
 import top.izuna.yuling.spatial.sceneInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -229,7 +230,7 @@ private fun AboutSwitch(
             WindowText(title, if (enabled) ink else ink.copy(alpha = .4f), 15, FontWeight.Medium, lineHeight = 22)
             WindowText(detail, ink.copy(alpha = .55f), 12, lineHeight = 18)
         }
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = if (enabled) onChange else null)
+        AppleSwitch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
     }
 }
 

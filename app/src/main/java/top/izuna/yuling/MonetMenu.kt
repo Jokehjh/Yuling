@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import top.izuna.yuling.motion.AppleSwitch
 import top.izuna.yuling.bridge.MonetOptions
 import top.izuna.yuling.bridge.NebbiaOptions
 import kotlinx.coroutines.CancellationException
@@ -970,7 +971,7 @@ private fun MonetSwitch(label: String, checked: Boolean, change: (Boolean) -> Un
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Switch(checked = checked, onCheckedChange = null)
+        AppleSwitch(checked = checked, onCheckedChange = null)
     }
 }
 

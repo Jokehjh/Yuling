@@ -40,6 +40,7 @@ import top.izuna.yuling.bridge.ScanSnapshot
 import top.izuna.yuling.spatial.SceneGlyph
 import top.izuna.yuling.spatial.drawSceneGlyph
 import top.izuna.yuling.spatial.sceneInk
+import top.izuna.yuling.motion.AppleSwitch
 import top.izuna.yuling.motion.LiquidProgressBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -301,7 +302,7 @@ internal fun LocalScanSheet(
                             WindowText("16 进制文件头识别", ink, 14, FontWeight.Medium, lineHeight = 20)
                             WindowText("不依赖后缀名，识别无后缀或改后缀的真音频", ink.copy(alpha = 0.55f), 12, lineHeight = 17)
                         }
-                        Switch(
+                        AppleSwitch(
                             checked = magicScan,
                             onCheckedChange = { if (!running) magicScan = it },
                             enabled = !running,
