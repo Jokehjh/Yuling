@@ -514,12 +514,6 @@ internal fun BoxScope.MonetMenu(settings: MonetPreferences, dark: Boolean, frost
                             MonetSwitch("沉浸模式", settings.stamp.immersive) {
                                 settings.updateStamp(settings.stamp.copy(immersive = it))
                             }
-                            Text(
-                                "只留正在唱的一句，下一句在下方淡显；横屏上一句左上、下一句左下",
-                                fontSize = 11.sp,
-                                color = LocalContentColor.current.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(start = 14.dp, bottom = 10.dp),
-                            )
                             LyricsDivider()
                             LyricsSlider("竖屏字号", "${(settings.stamp.fontScale * 100).roundToInt()}%",
                                 settings.stamp.fontScale, .7f..1.5f) {
