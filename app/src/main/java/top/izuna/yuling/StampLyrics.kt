@@ -531,10 +531,11 @@ private fun BoxScope.ImmersiveStamp(
             fontWeight = FontWeight.Normal,
         )
     }
-    val nextStyle = remember(sp) {
+    val nextSpFactor = if (landscape) 0.62f else 0.42f
+    val nextStyle = remember(sp, landscape) {
         TextStyle(
-            fontSize = (sp * 0.62f).sp,
-            lineHeight = (sp * 0.92f).sp,
+            fontSize = (sp * nextSpFactor).sp,
+            lineHeight = (sp * nextSpFactor * 1.24f).sp,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Normal,
         )
@@ -588,7 +589,7 @@ private fun BoxScope.ImmersiveStamp(
         nextEnter.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
     }
 
-    val centerY = screenHPx * (if (landscape) 0.655f else 0.355f)
+    val centerY = screenHPx * (if (landscape) 0.330f else 0.355f)
     val prevLayout = remember(prevText, style, widthPx) {
         prevText?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = widthPx)) }
     }
@@ -597,7 +598,8 @@ private fun BoxScope.ImmersiveStamp(
     val blockH = maxOf(curH, oldH)
     val curTop = centerY - blockH * 0.5f
     val gapPx = with(density) { (sp * 0.55f).dp.toPx() }
-    val nextTop = curTop + curH + gapPx
+    val nextH = (nextLayout?.size?.height ?: 0).toFloat()
+    val nextTop = if (landscape) screenHPx * 0.455f - nextH * 0.5f else screenHPx * 0.775f - nextH * 0.5f
 
     // 上行入场从下行那一带升上来：偏右、偏下一个行距、小一号。
     val riseDx = widthPx * 0.30f
@@ -658,8 +660,8 @@ private fun BoxScope.ImmersiveStamp(
     }
     // 下行：下一句，靠右压暗压虚，等它升上来。
     if (nextLayout != null) {
-        val a = 0.55f * nextEnter.value
-        val dx = (1f - nextEnter.value) * screenWPx * 0.06f
+        val a = (if (landscape) 0.55f else 0.58f) * nextEnter.value
+        val dx = (1f - nextEnter.value) * screenWPx * (if (landscape) 0.06f else 0.05f)
         if (a > 0.01f) {
             Canvas(
                 Modifier
@@ -667,13 +669,24 @@ private fun BoxScope.ImmersiveStamp(
                     .fillMaxWidth()
                     .height(screenH),
             ) {
-                drawRightAligned(
-                    layout = nextLayout,
-                    top = nextTop,
-                    left = sidePadPx + dx,
-                    widthPx = widthPx,
-                    color = unsungColor.copy(alpha = a),
-                )
+                if (landscape) {
+                    drawRightAligned(
+                        layout = nextLayout,
+                        top = nextTop,
+                        left = sidePadPx + dx,
+                        widthPx = widthPx,
+                        color = unsungColor.copy(alpha = a),
+                    )
+                } else {
+                    drawText(
+                        nextLayout,
+                        topLeft = Offset(
+                            x = (screenWPx - nextLayout.size.width) * 0.5f + dx,
+                            y = nextTop,
+                        ),
+                        color = unsungColor.copy(alpha = a),
+                    )
+                }
             }
         }
     }
