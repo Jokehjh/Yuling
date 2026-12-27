@@ -144,6 +144,12 @@ struct Playback {
     /// 单独放一个字段，是因为 `start_current` 会给新播放把 `position_on_load` 清 0，
     /// 直接写在 `position_on_load` 上会被清掉，下一首就从 0 秒又放一遍。
     resume_at: Option<f64>,
+    /// 起播后再跳过去的秒数。交叉接过来的那首不能拿加载位置去 seek：
+    /// 有的在线流一上来就要求 seek，整首起不来，`fail()` 就顺着往后跳一首，
+    /// 听感正是「交叉里响了下一首，真正切过去却变成下下首」。
+    pending_handoff_seek: Option<f64>,
+    /// 当前这首是从交叉窗口接过来的。它加载失败时只许重试自己，不许顺延。
+    crossfade_handoff: bool,
     restored: bool,
     want_play: bool,
     recovering: bool,
@@ -205,6 +211,8 @@ impl Playback {
             last_checkpoint: None,
             position_on_load: 0.0,
             resume_at: None,
+            pending_handoff_seek: None,
+            crossfade_handoff: false,
             restored: false,
             want_play: false,
             recovering: false,
@@ -484,6 +492,9 @@ impl Playback {
         self.prefetch_ready = false;
         // 拖进度以后原来的窗口位置作废：留着前奏会让这首歌放完白白跳过一段。
         self.clear_ghost();
+        // 用户自己拖了，就别再补跳交叉那一段。
+        self.pending_handoff_seek = None;
+        self.crossfade_handoff = false;
         if self.restored || self.loading {
             self.position_on_load = seconds;
             return Ok(());
@@ -496,6 +507,8 @@ impl Playback {
     fn stop(&mut self) -> Result<(), BridgeError> {
         self.cancel_audio();
         self.clear_ghost();
+        self.pending_handoff_seek = None;
+        self.crossfade_handoff = false;
         self.active_input = None;
         self.failed_inputs.clear();
         self.prefetch_ready = false;
@@ -672,6 +685,19 @@ impl Playback {
                     }
                 }
             }
+        }
+        if let Some(pending) = self.pending_handoff_seek
+            && !self.loading
+            && self.want_play
+            && status.as_ref().is_some_and(|s| {
+                s.state == PlayerState::Playing && s.position > 0.02
+            })
+        {
+            if let Some(player) = self.player.as_ref() {
+                player.seek(pending);
+            }
+            self.pending_handoff_seek = None;
+            tracing::info!(seconds = pending, "crossfade handoff: jumped to the overlapped position");
         }
         if let Some(status) = &status {
             self.crossfade_tick(status);
@@ -906,7 +932,10 @@ impl Playback {
         // 交叉过渡已经把下一首的前 `ghost_seconds` 秒播出去了，接上时从这里继续，
         // 不能从头再来一遍。
         let resume = self.take_ghost_position(finished);
-        self.resume_at = (resume > 0.0).then_some(resume);
+        // 加载路径完全照手动切歌走（0 秒起），出声以后再跳过去。
+        self.resume_at = None;
+        self.pending_handoff_seek = (resume > 0.0).then_some(resume);
+        self.crossfade_handoff = resume > 0.0;
         self.want_play = true;
         if self.queue.advance(finished).is_some() {
             self.start_current()
@@ -935,6 +964,18 @@ impl Playback {
     }
 
     fn fail(&mut self) -> Result<(), BridgeError> {
+        // 交叉接过来的这首起不来：先原样重试一次，绝不顺着往后跳。
+        // 重试时标记已清，真的坏第二次才按原来的规则跳过，不会绕圈。
+        if self.crossfade_handoff {
+            self.crossfade_handoff = false;
+            self.pending_handoff_seek = None;
+            self.position_on_load = 0.0;
+            self.failed_inputs.clear();
+            self.failures = 0;
+            self.restored = false;
+            tracing::warn!("crossfade handoff could not start; retrying the same track from the top");
+            return self.start_current();
+        }
         self.failures += 1;
         let len = self.queue.items().len();
         if !self.want_play || self.failures >= len || self.failures > MAX_UNAVAILABLE_AUTO_SKIPS {
