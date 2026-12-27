@@ -47,8 +47,7 @@ class FoliaApp : Application() {
         }
     }
 
-    internal lateinit var displaySettings: DisplaySettings
-        private set
+    internal val displaySettings: DisplaySettings by lazy { DisplaySettings(this) }
 
     internal lateinit var updateSettings: UpdateSettings
         private set
@@ -62,7 +61,6 @@ class FoliaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (CrashReporter.isCrashProcess(this)) return
-        displaySettings=DisplaySettings(this)
         AndroidContext.nativeInit(this)
         bridge = FoliaBridge.initialize(filesDir.absolutePath, cacheDir.absolutePath)
         bridge.setPreferGlesLyrics(CrashReporter.shouldPreferGlesLyrics(this))

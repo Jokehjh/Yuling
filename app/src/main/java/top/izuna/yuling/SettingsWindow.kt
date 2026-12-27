@@ -120,6 +120,45 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     }
                 }
                 "playback" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WindowGroup("幻湖智能过渡", dark) {
+                        SettingsToggle(
+                            "过渡",
+                            "上一首收尾前渐弱、下一首接着渐强，接缝处不留空档",
+                            app.displaySettings.transitionEnabled,
+                            dark,
+                            app.displaySettings::setTransition,
+                        )
+                        AnimatedVisibility(
+                            visible = app.displaySettings.transitionEnabled,
+                            enter = expandVertically(tween(130, easing = FastOutSlowInEasing)) + fadeIn(tween(110)),
+                            exit = shrinkVertically(tween(110, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
+                        ) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                    WindowText("过渡模式", ink, 14, FontWeight.Medium, lineHeight = 20)
+                                    MagnetSnapSlider(
+                                        index = app.displaySettings.transitionMode,
+                                        labels = listOf("幻湖 Crossfade", "幻湖 Automix"),
+                                        labelColor = if (dark) Color(0xB3DCE4F8) else ink.copy(alpha = .55f),
+                                        activeLabelColor = if (dark) Color.White else ink,
+                                        contentDescription = "过渡模式",
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                                        onSelect = app.displaySettings::applyTransitionMode,
+                                    )
+                                }
+                                SettingsDetentSlider(
+                                    title = "过渡最长时长",
+                                    value = app.displaySettings.transitionSeconds.coerceIn(3, 12),
+                                    min = 3,
+                                    max = 12,
+                                    unit = "秒",
+                                    dark = dark,
+                                    displayValue = app.displaySettings.transitionSeconds,
+                                    onValueChange = app.displaySettings::applyTransitionSeconds,
+                                )
+                            }
+                        }
+                    }
                     WindowGroup(null,dark) {
                         QualitySnapSlider(quality,qualities,dark) {id->
                             if(id!=quality) {bridge.setAudioQuality(id);quality=id}

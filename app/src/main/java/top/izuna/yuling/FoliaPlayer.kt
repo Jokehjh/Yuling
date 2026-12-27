@@ -59,6 +59,12 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var stuckPos=-1.0
     private var stuckAt=0L
     private val appContext = context.applicationContext
+    /** 幻湖智能过渡：收尾渐弱、切歌渐强，只走播放器内部增益。 */
+    private val transition = PlaybackTransition(
+        bridge,
+        (context.applicationContext as FoliaApp).displaySettings,
+        scope,
+    ).also { it.start() }
     private var lastHistoryKey: String? = null
     private var statKey: String? = null
     private var statPosition = 0.0
@@ -321,7 +327,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             .setPlayWhenReady(status.state == TransportState.PLAYING || (status.loading&&status.state!=TransportState.PAUSED), Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(playbackState)
             .setRepeatMode(repeatMode(status.repeatMode))
-            .setVolume(status.volume.coerceIn(0f, 1f))
+            .setVolume(transition.reportedVolume.coerceIn(0f, 1f))
             .setContentPositionMs(positionMs)
             .setContentBufferedPositionMs(PositionSupplier.getConstant(positionMs))
             .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE / 4)
@@ -360,7 +366,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     }
 
     override fun handleRelease(): ListenableFuture<*> {
-        released=true;scope.cancel();return Futures.immediateVoidFuture()
+        released=true;transition.stop();scope.cancel();return Futures.immediateVoidFuture()
     }
 
     override fun handleSetMediaItems(mediaItems: List<MediaItem>,startIndex: Int,startPositionMs: Long): ListenableFuture<*> = runBridge {
@@ -383,7 +389,8 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     }
 
     override fun handleSetVolume(volume: Float, volumeOperationType: Int): ListenableFuture<*> {
-        return runBridge { bridge.setVolume(if (volumeOperationType == C.VOLUME_OPERATION_TYPE_MUTE) 0f else volume) }
+        transition.setUserVolume(if (volumeOperationType == C.VOLUME_OPERATION_TYPE_MUTE) 0f else volume)
+        return Futures.immediateVoidFuture()
     }
 
     private fun playlist(status: PlaybackSnapshot): List<MediaItemData> {
