@@ -150,6 +150,10 @@ struct Playback {
     pending_handoff_seek: Option<f64>,
     /// 当前这首是从交叉窗口接过来的。它加载失败时只许重试自己，不许顺延。
     crossfade_handoff: bool,
+    /// 这首歌已经为过渡准备过几次前奏。上限两次，避免一直重下。
+    ghost_attempts: u8,
+    /// 本次准备开始的时刻。下载卡住时据此放掉 `ghost_pending`，否则这首歌永久退化成硬切。
+    ghost_started: Option<std::time::Instant>,
     restored: bool,
     want_play: bool,
     recovering: bool,
@@ -213,6 +217,8 @@ impl Playback {
             resume_at: None,
             pending_handoff_seek: None,
             crossfade_handoff: false,
+            ghost_attempts: 0,
+            ghost_started: None,
             restored: false,
             want_play: false,
             recovering: false,
@@ -836,16 +842,27 @@ impl Playback {
         if self.queue.repeat_mode() == Repeat::One {
             return;
         }
+        // 准备中超过 25 秒还没结果：放掉等待标记，别让这首歌永久退化成硬切。
+        if self.ghost_pending
+            && self.ghost_started.is_some_and(|at| at.elapsed().as_secs() > 25)
+        {
+            tracing::warn!("crossfade prelude timed out; giving up on this track");
+            self.ghost_pending = false;
+            self.ghost_started = None;
+        }
         if !self.want_play || self.loading || self.ghost_ready || self.ghost_pending {
+            return;
+        }
+        if self.ghost_attempts >= 2 {
             return;
         }
         if status.state != PlayerState::Playing || status.duration <= 1.0 {
             return;
         }
         let remain = status.duration - status.position;
-        // 留 12 秒给下载 + 解码：窗口 10 秒时是从还剩 22 秒就开始准备，
-        // 缓存慢一步也还赶得上。
-        if remain > window + 12.0 || remain < -0.5 {
+        // 从还剩 35 秒就开始准备：窗口 10 秒 + 25 秒下载解码余量。
+        // 之前只留 12 秒，在线歌慢一步就来不及，整首歌退化成硬切。
+        if remain > window + 25.0 || remain < -0.5 {
             return;
         }
         // 必须问「真正切下一首会到哪」：随机模式下 next_index 只是列表顺序的下一首，
@@ -867,6 +884,8 @@ impl Playback {
         // 记下发起时的代次：后台下载慢一步、中途已经切歌的话，这份前奏必须丢掉。
         let token = self.token;
         self.ghost_pending = true;
+        self.ghost_started = Some(std::time::Instant::now());
+        self.ghost_attempts += 1;
         let spawned = std::thread::Builder::new().name("folia-ghost".into()).spawn(move || {
             let prepared: Result<Vec<f32>, AudioFailure> = match cached {
                 Some(path) => {
@@ -879,11 +898,16 @@ impl Playback {
                         .map_err(|error| AudioFailure::Other(error.to_string()))
                 }),
             };
-            if let Ok(samples) = prepared
-                && !samples.is_empty()
-            {
-                let _ = commands.send(Command::Ghost { samples, seconds, token });
-            }
+            // 成败都回一条：失败也要让播放线程放掉 `ghost_pending`，
+            // 否则这首歌会永久退化成硬切，一次下载慢就整首没有过渡。
+            let samples = match prepared {
+                Ok(samples) => samples,
+                Err(error) => {
+                    tracing::warn!(?error, "crossfade prelude could not be prepared");
+                    Vec::new()
+                }
+            };
+            let _ = commands.send(Command::Ghost { samples, seconds, token });
         });
         if spawned.is_err() {
             self.ghost_pending = false;
@@ -892,6 +916,12 @@ impl Playback {
 
     fn install_ghost(&mut self, samples: Vec<f32>, seconds: f64, token: u64) {
         self.ghost_pending = false;
+        self.ghost_started = None;
+        // 没解出前奏（下载失败/格式不支持）：本次硬切，但标记已经放掉，下一轮还能再试。
+        if samples.is_empty() {
+            tracing::warn!(seconds, "crossfade prelude unavailable; hard cut this time");
+            return;
+        }
         // 已经换歌了：这份前奏对应的是上一首的下一首，装上只会让结尾叠自己。
         if token != self.token {
             tracing::info!("crossfade prelude discarded, track changed while preparing");
@@ -926,6 +956,7 @@ impl Playback {
         self.ghost_pending = false;
         self.ghost_ready = false;
         self.ghost_seconds = 0.0;
+        self.ghost_started = None;
         folia_player::set_ghost(None);
     }
 
@@ -942,6 +973,8 @@ impl Playback {
         self.resume_at = None;
         self.pending_handoff_seek = (resume > 0.0).then_some(resume);
         self.crossfade_handoff = resume > 0.0;
+        self.ghost_attempts = 0;
+        self.ghost_started = None;
         self.want_play = true;
         if self.queue.advance(finished).is_some() {
             self.start_current()
