@@ -1,30 +1,23 @@
 package top.izuna.yuling
 
 import android.util.Log
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.izuna.yuling.bridge.FoliaBridge
-import top.izuna.yuling.bridge.PlaybackSnapshot
-import top.izuna.yuling.bridge.TransportState
 
 /**
- * 屿灵智能过渡。
+ * 屿灵智能过渡：把「窗口多长」下发给音频线程，增益本身由 Rust 的 AAudio 回调逐帧算。
  *
- * 一首歌快放完时提前开始收，把输出增益从 1 线性压到 0；切到下一首的那一刻增益是 0，
- * 再在两秒内抬回 1。这样接缝处没有空档（增益到 0 的那一帧就是下一首的第一帧），
- * 听感是「上一首散掉、下一首浮上来」，而不是硬切。
+ * 之前那版在 Kotlin 里每 70ms 取一次快照再调 setVolume，问题有两个：一是走了会写进
+ * 设置的音量接口，等于每 70ms 落一次盘；二是跨线程往返让淡出变成一格一格的跳变，
+ * 听起来既不像过渡，也把音量设置改坏了。现在增益在音频线程里贴着播放时钟走，
+ * 淡到 0 的那一帧正好是这首歌的最后一帧，切歌后 1.4 秒抬回原样。
  *
- * 增益走的是播放器内部输出增益（[FoliaBridge.setVolume]），不是系统音量：
- * 淡出时音量条不会跟着滑，蓝牙的绝对音量也不会被改写。
- *
- * 真正的双流重叠（两首歌同时出声）需要引擎里再开一路解码器并混音，这里先按单流的
- * 交叉淡入淡出做，接缝能量最低点只有一帧，实际听不出断口。
+ * 这里只负责一件事：设置变了就把毫秒数推下去。
  */
 internal class PlaybackTransition(
     private val bridge: FoliaBridge,
@@ -32,29 +25,14 @@ internal class PlaybackTransition(
     private val scope: CoroutineScope,
 ) {
     private var job: Job? = null
-    /** 过渡增益，1 = 原样输出。 */
-    @Volatile private var gain = 1f
-    /** 用户自己的音量（MediaSession 音量），过渡增益乘在它上面。 */
-    @Volatile private var userVolume = 1f
-    private var lastTrack = Long.MIN_VALUE
-    private var lastIndex = Int.MIN_VALUE
-    private var applied = -1f
-
-    /** MediaSession 侧报给系统的音量：永远是用户音量，不带过渡增益，避免音量条跟着跳。 */
-    val reportedVolume: Float get() = userVolume
+    private var applied = -1
 
     fun start() {
         if (job != null) return
         job = scope.launch(Dispatchers.Default) {
             while (isActive) {
-                delay(TICK_MS)
-                try {
-                    step(bridge.status())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "transition tick failed", e)
-                }
+                push()
+                delay(POLL_MS)
             }
         }
     }
@@ -64,52 +42,24 @@ internal class PlaybackTransition(
         job = null
     }
 
-    /** 用户改了音量：记住它，实际下发的是「用户音量 × 过渡增益」。 */
-    fun setUserVolume(volume: Float) {
-        userVolume = volume.coerceIn(0f, 1f)
-        push(force = true)
-    }
-
-    private fun step(snapshot: PlaybackSnapshot) {
-        val duration = snapshot.durationSeconds
-        val remain = (duration - snapshot.positionSeconds).coerceAtLeast(0.0)
-        val playing = snapshot.state == TransportState.PLAYING
-        val switched = snapshot.trackId != lastTrack || snapshot.queueIndex != lastIndex
-        if (switched) {
-            lastTrack = snapshot.trackId
-            lastIndex = snapshot.queueIndex
+    private fun push() {
+        val milliseconds = if (settings.transitionEnabled) {
+            settings.transitionSeconds.coerceIn(3, 12) * 1000
+        } else {
+            0
         }
-
-        val wanted = if (!settings.transitionEnabled || !playing || duration <= 0.8 || switched) 1f else {
-            val window = settings.transitionSeconds.toFloat()
-            (remain / window).coerceIn(0.0, 1.0).toFloat()
-        }
-
-        gain = when {
-            // 往下走：直接贴着时间轴，70ms 一档就是 1.4%，听不出台阶
-            wanted < gain -> wanted
-            // 往上走：两秒多点抬满，避免「忽然响了」
-            else -> (gain + RISE_STEP).coerceAtMost(wanted)
-        }
-        push(force = false)
-    }
-
-    private fun push(force: Boolean) {
-        val target = (userVolume * gain).coerceIn(0f, 1f)
-        if (!force && kotlin.math.abs(target - applied) < .004f) return
-        applied = target
+        if (milliseconds == applied) return
+        applied = milliseconds
         try {
-            bridge.setVolume(target)
+            bridge.setCrossfade(milliseconds.toUInt())
         } catch (e: Exception) {
-            Log.e(TAG, "setVolume failed", e)
+            Log.e(TAG, "setCrossfade failed", e)
         }
     }
 
     private companion object {
         const val TAG = "PlaybackTransition"
-        /** 70ms 一档：5 秒淡出约 71 档，肉耳听不出跳变，FFI 频率也不高。 */
-        const val TICK_MS = 70L
-        /** 每档抬多少：1/0.05 ≈ 20 档 ≈ 1.4 秒抬满。 */
-        const val RISE_STEP = .05f
+        /** 设置改了最多半秒生效；读两个内存状态，代价可以忽略。 */
+        const val POLL_MS = 400L
     }
 }

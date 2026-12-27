@@ -59,7 +59,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var stuckPos=-1.0
     private var stuckAt=0L
     private val appContext = context.applicationContext
-    /** 屿灵智能过渡：收尾渐弱、切歌渐强，只走播放器内部增益。 */
+    /** 屿灵智能过渡：只把窗口时长下发给音频线程，增益由音频回调逐帧算。 */
     private val transition = PlaybackTransition(
         bridge,
         (context.applicationContext as FoliaApp).displaySettings,
@@ -327,7 +327,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
             .setPlayWhenReady(status.state == TransportState.PLAYING || (status.loading&&status.state!=TransportState.PAUSED), Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(playbackState)
             .setRepeatMode(repeatMode(status.repeatMode))
-            .setVolume(transition.reportedVolume.coerceIn(0f, 1f))
+            .setVolume(status.volume.coerceIn(0f, 1f))
             .setContentPositionMs(positionMs)
             .setContentBufferedPositionMs(PositionSupplier.getConstant(positionMs))
             .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE / 4)
@@ -389,8 +389,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     }
 
     override fun handleSetVolume(volume: Float, volumeOperationType: Int): ListenableFuture<*> {
-        transition.setUserVolume(if (volumeOperationType == C.VOLUME_OPERATION_TYPE_MUTE) 0f else volume)
-        return Futures.immediateVoidFuture()
+        return runBridge { bridge.setVolume(if (volumeOperationType == C.VOLUME_OPERATION_TYPE_MUTE) 0f else volume) }
     }
 
     private fun playlist(status: PlaybackSnapshot): List<MediaItemData> {

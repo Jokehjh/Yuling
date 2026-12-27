@@ -12,6 +12,14 @@ mod output;
 mod shared;
 mod source;
 
+/// 智能过渡窗口（毫秒，0 = 关）。下发到音频线程，逐帧生效。
+pub fn set_crossfade(ms: u32) {
+    #[cfg(target_os = "android")]
+    output::set_crossfade(ms);
+    #[cfg(not(target_os = "android"))]
+    let _ = ms;
+}
+
 pub use analyser::{Analyser, TAP_CAPACITY, push_samples};
 pub use convert::map_channels;
 pub use folia_core::AudioFrame;

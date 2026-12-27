@@ -8,7 +8,10 @@ use crate::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     ffi::c_void,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 unsafe extern "C" {
     fn folia_output_open(
@@ -23,6 +26,18 @@ unsafe extern "C" {
     fn folia_output_set_power_save(p: *mut c_void, enable: i32);
     fn folia_output_close(p: *mut c_void);
 }
+/// 智能过渡窗口（毫秒）。0 = 关闭。由 Kotlin 侧在设置变化时下发一次，
+/// 音频线程每个回调读一下，不经过命令队列、不写设置、不动系统音量。
+static CROSSFADE_MS: AtomicU32 = AtomicU32::new(0);
+
+/// 过渡淡出后重新抬满用的时长（秒）。切歌瞬间增益是 0，1.4 秒抬回原样。
+const CROSSFADE_RISE_SECS: f32 = 1.4;
+
+/// 下发过渡窗口。`ms = 0` 关掉。
+pub fn set_crossfade(ms: u32) {
+    CROSSFADE_MS.store(ms.min(30_000), Ordering::Release);
+}
+
 /// 软限幅拐点：以下完全不动，越过后渐近 1.0。
 /// 低音合成开着时才用它 —— 那一层会把低频抬起来，峰值本来就容易越界。
 const SOFT_KNEE_BASS: f32 = 0.94;
@@ -39,6 +54,8 @@ struct Callback {
     ramp: f32,
     /// 断流恢复后的淡入帧数，消掉硬切进来的咔哒。
     fade: usize,
+    /// 智能过渡增益：1 = 原样，0 = 静音。收尾沿时间轴往下走，切歌后逐帧抬回。
+    xf: f32,
 }
 pub struct Stream {
     raw: *mut c_void,
@@ -81,7 +98,7 @@ pub fn open(shared: Arc<Shared>, tap: Producer<f32>) -> Result<(Output, Producer
     let (producer, consumer) = RingBuffer::new(48000 * 2 * 4);
     let token = bass::next_token();
     let dsp = Bass::new(48000, 2, bass::HEADROOM).ok_or_else(|| PlayerError::Output("bass initialization".into()))?;
-    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0 });
+    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0, xf: 1. });
     let mut session = 0;
     let raw = unsafe { folia_output_open((&mut *callback as *mut Callback).cast(), render, on_error, &mut session) };
     if raw.is_null() {
@@ -192,12 +209,30 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     let volume = c.shared.volume();
     let muted = bass::SYSTEM_MUTED.load(Ordering::Acquire);
+    // 智能过渡：还差多少秒 / 窗口多长 = 这一块该有的增益。
+    // 位置取音频线程自己的播放时钟，跟正在出声音的样本同一条时间轴，
+    // 所以淡到 0 的那一帧正好是这首歌的最后一帧，中间不会留空档。
+    let window_ms = CROSSFADE_MS.load(Ordering::Relaxed);
+    let xf_end = if window_ms == 0 {
+        1.
+    } else {
+        let duration = c.shared.duration.load();
+        let position = c.shared.position(48000);
+        if duration > 0.5 {
+            (((duration - position) / (window_ms as f64 / 1000.)).clamp(0., 1.)) as f32
+        } else {
+            1.
+        }
+    };
+    let xf_rise = 1. / (48000. * CROSSFADE_RISE_SECS);
     let mut mono = [0.; 256];
     let mut len = 0;
     for frame in out[..available].as_chunks_mut::<2>().0 {
         // Ramp strictly to 0.0 when system STREAM_MUSIC is muted so vendor +55 dB DP cannot leak audio.
         c.ramp = if muted { (c.ramp - 1. / 480.).max(0.) } else { (c.ramp + 1. / 480.).min(1.) };
-        let v = volume * c.ramp;
+        // 往下走贴着时间轴（精确到帧），往上走限速抬，避免切歌那一下突然变响。
+        c.xf = if xf_end < c.xf { xf_end } else { (c.xf + xf_rise).min(xf_end) };
+        let v = volume * c.ramp * c.xf;
         frame[0] *= v;
         frame[1] *= v;
         // 送分析器的信号要回到「未加 make-up gain」的尺度，频谱/电平才和以前一致。

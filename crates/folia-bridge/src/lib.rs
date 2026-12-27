@@ -508,6 +508,12 @@ impl FoliaBridge {
         self.playback.set_volume(volume)
     }
 
+    /// 智能过渡窗口（毫秒，0 = 关）。增益由音频线程逐帧计算，不经过命令队列，
+    /// 不会改动音量设置、系统音量条或 MediaSession 报告的 volume。
+    pub fn set_crossfade(&self, milliseconds: u32) {
+        folia_player::set_crossfade(milliseconds);
+    }
+
     pub fn volume(&self) -> Result<f32, BridgeError> {
         self.playback.volume()
     }
