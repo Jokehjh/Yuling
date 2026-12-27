@@ -44,6 +44,10 @@ pub struct Queue<T> {
     pub repeat: Repeat,
     /// Where shuffle actually went, so "previous" walks back instead of picking another random item.
     shuffle_history: Vec<usize>,
+    /// 随机模式下已经掷好、但还没真正切过去的那一首。
+    /// 交叉过渡要提前几十秒把下一首的前奏解出来，必须和 `advance` 落在同一首上；
+    /// 否则会出现「交叉里响的是列表下一首、真正切过去却是随机另一首」。
+    pending_shuffle: Option<usize>,
 }
 
 impl<T: PartialEq> PartialEq for Queue<T> {
@@ -58,7 +62,7 @@ impl<T: PartialEq> PartialEq for Queue<T> {
 
 impl<T> Default for Queue<T> {
     fn default() -> Self {
-        Self { items: Vec::new(), revision: 0, current: None, detached: None, origin: None, repeat: Repeat::Off, shuffle_history: Vec::new() }
+        Self { items: Vec::new(), revision: 0, current: None, detached: None, origin: None, repeat: Repeat::Off, shuffle_history: Vec::new(), pending_shuffle: None }
     }
 }
 
@@ -92,6 +96,7 @@ impl<T> Queue<T> {
         self.items = items;
         self.origin = None;
         self.shuffle_history.clear();
+        self.pending_shuffle = None;
     }
 
     /// `replace`, and records `origin` as where these songs were started.
@@ -307,6 +312,7 @@ impl<T> Queue<T> {
         self.revision = self.revision.wrapping_add(1);
         self.items = rest;
         self.shuffle_history.clear();
+        self.pending_shuffle = None;
         true
     }
 
@@ -318,16 +324,23 @@ impl<T> Queue<T> {
         }
         if self.repeat == Repeat::Shuffle && self.items.len() > 1 {
             let current = self.current.unwrap_or(0);
-            let next = random_other_index(self.items.len(), current, self.revision);
+            // 自然播完就兑现已经掷好的那一首（交叉预热的就是它）；手动切歌重新掷。
+            let rolled = self.pending_shuffle.take().filter(|index| *index < self.items.len() && *index != current);
+            let next = match (finished, rolled) {
+                (true, Some(index)) => index,
+                _ => random_other_index(self.items.len(), current, self.revision),
+            };
             // Remember the jump so a later "previous" retraces it instead of rolling again.
             self.shuffle_history.push(current);
             return self.select(next);
         }
+        self.pending_shuffle = None;
         self.select(self.next_index()?)
     }
 
     /// Moves to the previous item, wrapping only when repeating the whole queue.
     pub fn back(&mut self) -> Option<&T> {
+        self.pending_shuffle = None;
         if self.repeat == Repeat::Shuffle && self.items.len() > 1 {
             let current = self.current.unwrap_or(0);
             if let Some(prev) = self.shuffle_history.pop() {
@@ -339,6 +352,32 @@ impl<T> Queue<T> {
             return self.select(prev);
         }
         self.select(self.previous_index()?)
+    }
+
+    /// 真正切下一首会落到哪：随机模式下先掷一次并记住，`advance` 随后兑现同一个结果。
+    /// 交叉过渡预热前奏必须问这个，不能问 `next_index`。
+    pub fn peek_next(&mut self) -> Option<usize> {
+        if self.detached.is_some() {
+            return (!self.items.is_empty()).then_some(0);
+        }
+        let current = self.current?;
+        if self.repeat == Repeat::Shuffle && self.items.len() > 1 {
+            if let Some(index) = self.pending_shuffle
+                && index < self.items.len()
+                && index != current
+            {
+                return Some(index);
+            }
+            let index = random_other_index(self.items.len(), current, self.revision);
+            self.pending_shuffle = Some(index);
+            return Some(index);
+        }
+        self.next_index()
+    }
+
+    /// 单曲循环时"下一首"还是自己，交叉过渡没有意义。
+    pub fn repeat_mode(&self) -> Repeat {
+        self.repeat
     }
 
     /// The item a skip forward would play, wrapping only when repeating the whole queue.

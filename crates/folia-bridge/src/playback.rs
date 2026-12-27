@@ -832,6 +832,10 @@ impl Playback {
             }
             return;
         }
+        // 单曲循环的"下一首"还是自己，叠自己的前奏只会听成卡带。
+        if self.queue.repeat_mode() == Repeat::One {
+            return;
+        }
         if !self.want_play || self.loading || self.ghost_ready || self.ghost_pending {
             return;
         }
@@ -844,7 +848,9 @@ impl Playback {
         if remain > window + 12.0 || remain < -0.5 {
             return;
         }
-        let Some(next) = self.queue.next_index() else { return };
+        // 必须问「真正切下一首会到哪」：随机模式下 next_index 只是列表顺序的下一首，
+        // 而 advance 会另掷一首，两者不一致就是「交叉里响一首、切过去换一首」。
+        let Some(next) = self.queue.peek_next() else { return };
         let Some(track) = self.queue.items().get(next).cloned() else { return };
         self.prepare_ghost(track, window + 0.2);
     }
