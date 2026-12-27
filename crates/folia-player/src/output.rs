@@ -127,3 +127,11 @@ pub fn set_ghost(_ghost: Option<Ghost>) {}
 
 /// 桌面后端不做交叉过渡，窗口只记下来供上层查询。
 pub fn set_crossfade(_ms: u32) {}
+
+pub const HANDOFF_WINDOW_MS: u32 = 1_200;
+
+pub fn begin_handoff(_ms: u32) {}
+
+pub fn handoff_active() -> bool {
+    false
+}

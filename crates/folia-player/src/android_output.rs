@@ -30,6 +30,29 @@ unsafe extern "C" {
 /// 音频线程每个回调读一下，不经过命令队列、不写设置、不动系统音量。
 static CROSSFADE_MS: AtomicU32 = AtomicU32::new(0);
 
+/// 交接窗口（毫秒）。切歌后主路要跳到叠过的位置，解码器重定位会有几百毫秒没有输出，
+/// 这段时间前奏继续顶着，等主路真的出声了再由前奏淡出、主路淡入。
+static HANDOFF_MS: AtomicU32 = AtomicU32::new(0);
+/// 交接剩余毫秒，音频线程每块自己减，减到 0 就回到普通输出。
+static HANDOFF_LEFT: AtomicU32 = AtomicU32::new(0);
+
+/// 交接窗口总长。前 58% 前奏满音量顶着，后 42% 两路等功率交叉。
+pub const HANDOFF_WINDOW_MS: u32 = 1_200;
+/// 前奏满音量顶住的占比：主路 seek 通常 300–400 ms，留一点余量。
+const HANDOFF_HOLD: f32 = 0.58;
+
+/// 开始一次交接。`ms = 0` 立即结束。
+pub fn begin_handoff(ms: u32) {
+    let ms = ms.min(3_000);
+    HANDOFF_MS.store(ms, Ordering::Release);
+    HANDOFF_LEFT.store(ms, Ordering::Release);
+}
+
+/// 交接是否还在进行。
+pub fn handoff_active() -> bool {
+    HANDOFF_LEFT.load(Ordering::Acquire) > 0
+}
+
 /// 下发过渡窗口。`ms = 0` 关掉。
 pub fn set_crossfade(ms: u32) {
     CROSSFADE_MS.store(ms.min(30_000), Ordering::Release);
@@ -447,7 +470,23 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
             0.
         }
     };
-    let in_window = p > 0.;
+    // 交接：切歌瞬间主路还没出声，前奏顶着；主路出声后等功率交叉、前奏退场。
+    let handoff_left = HANDOFF_LEFT.load(Ordering::Acquire);
+    let handoff_total = HANDOFF_MS.load(Ordering::Acquire).max(1);
+    let handoff = handoff_left > 0;
+    let (handoff_main, handoff_ghost) = if handoff {
+        let passed = 1. - handoff_left as f32 / handoff_total as f32;
+        if passed <= HANDOFF_HOLD {
+            (0., 1.)
+        } else {
+            let t = ((passed - HANDOFF_HOLD) / (1. - HANDOFF_HOLD)).clamp(0., 1.);
+            let angle = t * std::f32::consts::FRAC_PI_2;
+            (angle.sin(), angle.cos())
+        }
+    } else {
+        (1., 0.)
+    };
+    let in_window = p > 0. && !handoff;
     if in_window {
         c.mix.tune(p, window_secs);
     }
@@ -471,12 +510,16 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
             left = c.mix.a_bass.run(0, left);
             right = c.mix.a_bass.run(1, right);
         }
-        let v = volume * c.ramp * a_gain as f32;
+        let v = if handoff {
+            volume * c.ramp * handoff_main
+        } else {
+            volume * c.ramp * a_gain as f32
+        };
         frame[0] = (left * v as f64) as f32;
         frame[1] = (right * v as f64) as f32;
         // B（下一首前奏）：先过高通与低频架，再乘自己的音量曲线，叠进同一路输出。
         if let Some((samples, cursor)) = ghost_start
-            && in_window
+            && (in_window || handoff)
         {
             let at = cursor + index * 2;
             if at + 1 < samples.len() {
@@ -484,7 +527,11 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
                 let gr = c.mix.b_hpf.run(1, samples[at + 1] as f64);
                 let bl = c.mix.b_bass.run(0, gl);
                 let br = c.mix.b_bass.run(1, gr);
-                let w = volume * c.ramp * b_gain as f32;
+                let w = if handoff {
+                    volume * c.ramp * handoff_ghost
+                } else {
+                    volume * c.ramp * b_gain as f32
+                };
                 frame[0] += (bl * w as f64) as f32;
                 frame[1] += (br * w as f64) as f32;
                 // 两路相加最坏会到 1.1 上下（A 还在 0 dB、B 已到 −18 dB 那一段），
@@ -511,9 +558,14 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     // 只有真的进入过渡窗口才消耗前奏：提前装好的那几秒不能被静默吃掉。
     if let Some(g) = ghost.as_ref()
-        && in_window
+        && (in_window || handoff)
     {
         g.cursor.fetch_add(available, Ordering::Relaxed);
+    }
+    if handoff {
+        let spent = ((available as f32 / 2. / 48.) as u32).max(1);
+        let left = HANDOFF_LEFT.load(Ordering::Acquire);
+        HANDOFF_LEFT.fetch_sub(left.min(spent), Ordering::AcqRel);
     }
     c.shared.add_played((available / 2) as u64);
     if available == 0 && done {

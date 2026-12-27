@@ -154,6 +154,8 @@ struct Playback {
     ghost_attempts: u8,
     /// 本次准备开始的时刻。下载卡住时据此放掉 `ghost_pending`，否则这首歌永久退化成硬切。
     ghost_started: Option<std::time::Instant>,
+    /// 交接开始时刻。前奏在这段时间里顶着，等主路 seek 完出声再退场。
+    handoff_at: Option<std::time::Instant>,
     restored: bool,
     want_play: bool,
     recovering: bool,
@@ -219,6 +221,7 @@ impl Playback {
             crossfade_handoff: false,
             ghost_attempts: 0,
             ghost_started: None,
+            handoff_at: None,
             restored: false,
             want_play: false,
             recovering: false,
@@ -842,6 +845,13 @@ impl Playback {
         if self.queue.repeat_mode() == Repeat::One {
             return;
         }
+        // 交接窗口用完：主路已经出声，前奏退场。
+        if self.handoff_at.is_some_and(|at| {
+            at.elapsed().as_millis() as u32 > folia_player::HANDOFF_WINDOW_MS + 200
+        }) {
+            self.handoff_at = None;
+            self.clear_ghost();
+        }
         // 准备中超过 25 秒还没结果：放掉等待标记，别让这首歌永久退化成硬切。
         if self.ghost_pending
             && self.ghost_started.is_some_and(|at| at.elapsed().as_secs() > 25)
@@ -869,7 +879,9 @@ impl Playback {
         // 而 advance 会另掷一首，两者不一致就是「交叉里响一首、切过去换一首」。
         let Some(next) = self.queue.peek_next() else { return };
         let Some(track) = self.queue.items().get(next).cloned() else { return };
-        self.prepare_ghost(track, window + 0.2);
+        // 多解 2 秒：交叉只需要 window，剩下的留给切歌后的交接——
+        // 主路跳到叠过的位置时解码器要重定位，那几百毫秒由这段前奏顶着。
+        self.prepare_ghost(track, window + 2.0);
     }
 
     fn prepare_ghost(&mut self, track: Queued, seconds: f64) {
@@ -946,7 +958,13 @@ impl Playback {
     /// 交叉结束后把前奏长度交给下一首当起始位置，并清掉前奏。
     fn take_ghost_position(&mut self, finished: bool) -> f64 {
         let seconds = if finished && self.ghost_ready { self.ghost_seconds } else { 0.0 };
-        if self.ghost_ready || self.ghost_pending {
+        if seconds > 0.0 {
+            // 保留前奏，交给交接窗口顶着主路的 seek 空档；窗口结束后由 tick 清掉。
+            self.ghost_pending = false;
+            self.ghost_started = None;
+            self.handoff_at = Some(std::time::Instant::now());
+            folia_player::begin_handoff(folia_player::HANDOFF_WINDOW_MS);
+        } else if self.ghost_ready || self.ghost_pending {
             self.clear_ghost();
         }
         seconds
@@ -957,6 +975,7 @@ impl Playback {
         self.ghost_ready = false;
         self.ghost_seconds = 0.0;
         self.ghost_started = None;
+        self.handoff_at = None;
         folia_player::set_ghost(None);
     }
 

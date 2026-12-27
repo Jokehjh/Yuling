@@ -59,7 +59,7 @@ pub fn prefix_samples(
 }
 
 pub use analyser::{Analyser, TAP_CAPACITY, push_samples};
-pub use output::Ghost;
+pub use output::{Ghost, begin_handoff, handoff_active, HANDOFF_WINDOW_MS};
 pub use convert::map_channels;
 pub use folia_core::AudioFrame;
 pub use shared::PlayerState;
