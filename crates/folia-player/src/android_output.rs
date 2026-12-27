@@ -241,15 +241,21 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     let ghost = GHOST.try_lock().ok().and_then(|slot| slot.clone());
     // 窗口只在装了下一首前奏时才生效：没准备好就完全不淡，宁可硬切也不留半截静音。
     let window_ms = ghost.as_ref().map_or(0, |g| g.window_ms);
-    let xf_end = if window_ms == 0 {
-        1.
+    // 等功率曲线：A = cos(u·π/2)，B = sin(u·π/2)，u 是窗口内走过的比例。
+    // 两首歌互不相关（低频互相关 ρ≈0），线性会让中点掉 3 dB —— 听感是过渡里声音突然软一下。
+    // 这条规则取自 candy-engine 的 equalPower（两首不同的歌一律 cos/sin）。
+    let (xf_end, in_window) = if window_ms == 0 {
+        (1., false)
     } else {
         let duration = c.shared.duration.load();
         let position = c.shared.position(48000);
         if duration > 0.5 {
-            (((duration - position) / (window_ms as f64 / 1000.)).clamp(0., 1.)) as f32
+            let window = window_ms as f64 / 1000.;
+            let remain = (duration - position).clamp(0., window);
+            let u = 1. - remain / window;
+            (((u * std::f64::consts::FRAC_PI_2).cos()) as f32, u > 0.)
         } else {
-            1.
+            (1., false)
         }
     };
     let xf_rise = 1. / (48000. * CROSSFADE_RISE_SECS);
@@ -277,7 +283,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         if let Some((samples, cursor)) = ghost_start {
             let at = cursor + index * 2;
             if at + 1 < samples.len() {
-                let w = volume * c.ramp * (1. - c.xf);
+                // sin 由 cos 反算：两路平方和恒为 1，交叉全程响度不掉。
+                let w = volume * c.ramp * (1. - c.xf * c.xf).max(0.).sqrt();
                 frame[0] += samples[at] * w;
                 frame[1] += samples[at + 1] * w;
             }
@@ -295,7 +302,7 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     // 只有真的进入过渡窗口才消耗前奏：提前装好的那几秒不能被静默吃掉。
     if let Some(g) = ghost.as_ref()
-        && xf_end < 0.9995
+        && in_window
     {
         g.cursor.fetch_add(available, Ordering::Relaxed);
     }
