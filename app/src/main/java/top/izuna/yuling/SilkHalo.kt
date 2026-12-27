@@ -222,6 +222,15 @@ private class SilkPainter(
     private fun point(x: Float, y: Float, r: Float, color: Int, alpha: Float) =
         dotAdd(x, y, r, color, alpha)
 
+    /**
+     * 把「想要多少像素半径」换成 unit 半径。
+     *
+     * 画布进来已经 scale(unit)，unit 在角窗上只有 100 出头像素，所以原来那些 .001~.005 unit
+     * 的鳞粉半径实际只有 0.1~0.5 像素——画出来是亚像素的抗锯齿残影，肉眼一个点都看不见。
+     * 蝶翼「左边没有粒子」不是没画，是画的点小到不存在。粒子半径一律走这里。
+     */
+    private fun pxR(px: Float) = px / max(unit, .001f)
+
     private fun pointShader(x: Float, y: Float, r: Float, shader: Shader, alpha: Float) {
         fill.shader = shader
         fill.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
@@ -377,9 +386,9 @@ private class SilkPainter(
             val y = sin(a) * ry * r + .021f * cos(i * 3 + t)
             val strength = rand().pow(3)
             val k = .45f + .55f * sqSin(i + t)
-            val core = .0012f + strength * .0048f
+            val core = pxR((if (dark) .55f else .60f) + strength * 1.55f)
             val glow = (.20f + strength * .78f) * k
-            if (i % 3 == 0) spark(x, y, core * 2.7f, if (i % 6 == 0) light else mid, glow)
+            if (i % 3 == 0) spark(x, y, core * 1.7f, if (i % 6 == 0) light else mid, glow)
             else point(x, y, core, if (rand() < .3f) shine else mid, glow)
         }
     }
@@ -725,7 +734,7 @@ private class SilkPainter(
         // 翼膜铺底走正常合成，只有脉走添加混合
         lighter(false)
         fill.shader = lin(.02f, .06f, 1f, -.64f, stopsWing)
-        fill.alpha = (if (dark) .46f else .34f).times(255).toInt()
+        fill.alpha = (if (dark) .40f else .30f).times(255).toInt()
         c.drawPath(path, fill)
         fill.shader = null
         lighter(true)
@@ -763,26 +772,36 @@ private class SilkPainter(
         for (i in 0 until 8) {
             val v = .05f + i * .129f
             wingAt(v, .88f, big, beat)
-            point(qx, qy, .0068f + rand() * .0052f, light, .95f)
+            point(qx, qy, pxR(1.0f + rand() * 1.4f), light, .95f)
         }
         // 翼缘勾边：外缘用最亮（浅色用最暗）那一档压一道，边界一眼分得出来
         trace(110, 0f, 1f, .0056f, null, if (dark) light else deep, .95f) { v -> wingAt(v, 1f, big, beat) }
         trace(110, .05f, .95f, .0028f, null, mid, .55f) { v -> wingAt(v, .956f, big, beat) }
-        // 鳞粉：大小、亮度、闪烁都随位置走，不是一把同尺寸的点
-        for (i in 0 until 76) {
-            val v = .04f + .92f * rand()
-            val edge = .74f + .24f * rand()
+        // 鳞粉：半径按像素给（原来 .001~.005 unit 在角窗上不足半个像素，等于没画），
+        // 从翅根到翼缘铺满整片翼面，大小、亮度各自随机，还带一点上浮与闪烁。
+        val grain = if (dark) 110 else 118
+        val base = if (dark) .34f else .19f
+        for (i in 0 until grain) {
+            val v = .035f + .93f * rand()
+            val edge = .22f + .76f * rand().pow(.72f)
             wingAt(v, edge, big, beat)
-            val tw = .58f + .42f * sin(t * 2.1f + v * 11f + i * .31f)
-            point(qx, qy, .0009f + .0042f * rand(), if (i % 3 == 0) light else shine, (.12f + .50f * rand()) * tw)
+            val tw = .52f + .48f * sin(t * 2.1f + v * 11f + i * .31f)
+            val lift2 = .022f * (.5f + .5f * sin(t * 1.15f + i * 1.73f))
+            point(
+                qx + .014f * sin(t * .9f + i * 2.19f),
+                qy - lift2,
+                pxR((if (dark) .55f else .60f) + rand() * 1.75f),
+                if (i % 5 == 0) light else shine,
+                (base + .58f * rand()) * tw,
+            )
         }
-        // 抖落的鳞粉：从翼缘往外飘一小段再淡掉，边缘才有"活的"感觉
-        for (i in 0 until 20) {
-            val v = .05f + .90f * rand()
-            val phase = (rand() + t * .17f) % 1f
-            wingAt(v, .90f + .16f * phase, big, beat)
+        // 抖落的鳞粉：从翼缘往外飘一段再按平方淡掉，边缘才有"活的"感觉
+        for (i in 0 until 30) {
+            val v = .04f + .92f * rand()
+            val phase = (rand() + t * .19f) % 1f
+            wingAt(v, .88f + .30f * phase, big, beat)
             val fade = (1f - phase) * (1f - phase)
-            point(qx, qy, .0011f + .0030f * rand(), light, .40f * fade)
+            point(qx, qy - .03f * phase, pxR(.5f + rand() * 1.35f), light, .52f * fade)
         }
     }
 
