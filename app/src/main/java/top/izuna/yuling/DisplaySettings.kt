@@ -57,13 +57,15 @@ internal class DisplaySettings(context: Context) {
         transitionEnabled=enabled
         store.edit().putBoolean("transition-enabled",enabled).apply()
     }
-    var transitionSeconds by mutableIntStateOf(store.getInt("transition-seconds",5).coerceIn(3,12))
+    // key 从 transition-seconds 换成 transition-overlap：0.5.171 那版默认 5 秒已经写进
+    // 一批人的偏好里，继续用旧 key 会让新默认形同没改。
+    var transitionSeconds by mutableIntStateOf(store.getInt("transition-overlap",10).coerceIn(3,12))
         private set
     fun applyTransitionSeconds(seconds: Int) {
         val clamped=seconds.coerceIn(3,12)
         if(transitionSeconds==clamped) return
         transitionSeconds=clamped
-        store.edit().putInt("transition-seconds",clamped).apply()
+        store.edit().putInt("transition-overlap",clamped).apply()
     }
     var hdrEnabled by mutableStateOf(store.getBoolean("hdr-enabled",false))
         private set

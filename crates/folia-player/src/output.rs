@@ -118,7 +118,7 @@ where
 pub struct Ghost;
 
 impl Ghost {
-    pub fn new(_samples: Vec<f32>) -> Self {
+    pub fn new(_samples: Vec<f32>, _window_ms: u32) -> Self {
         Ghost
     }
 }

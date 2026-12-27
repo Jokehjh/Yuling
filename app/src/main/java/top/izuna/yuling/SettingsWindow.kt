@@ -123,7 +123,7 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     WindowGroup("屿灵智能过渡", dark) {
                         SettingsToggle(
                             "过渡",
-                            "上一首收尾前渐弱、下一首接着渐强，接缝处不留空档",
+                            "上一首还剩几秒时下一首就起播，两首叠着走完这段，中途没有空档",
                             app.displaySettings.transitionEnabled,
                             dark,
                             app.displaySettings::setTransition,

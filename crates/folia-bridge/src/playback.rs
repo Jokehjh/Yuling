@@ -140,6 +140,10 @@ struct Playback {
     last_save: std::time::Instant,
     last_checkpoint: Option<Vec<u8>>,
     position_on_load: f64,
+    /// 交叉过渡叠出去的那段前奏长度，切歌后从这里接上。
+    /// 单独放一个字段，是因为 `start_current` 会给新播放把 `position_on_load` 清 0，
+    /// 直接写在 `position_on_load` 上会被清掉，下一首就从 0 秒又放一遍。
+    resume_at: Option<f64>,
     restored: bool,
     want_play: bool,
     recovering: bool,
@@ -200,6 +204,7 @@ impl Playback {
             last_save: std::time::Instant::now(),
             last_checkpoint: None,
             position_on_load: 0.0,
+            resume_at: None,
             restored: false,
             want_play: false,
             recovering: false,
@@ -367,7 +372,7 @@ impl Playback {
             }
             Command::Stop(reply) => reply_send(reply, self.stop()),
             Command::ClearQueue(reply) => reply_send(reply, self.clear_queue()),
-            Command::Ghost { samples, seconds } => self.install_ghost(samples, seconds),
+            Command::Ghost { samples, seconds, token } => self.install_ghost(samples, seconds, token),
             Command::SetVolume { volume, reply } => reply_send(reply, self.set_volume(volume)),
             Command::Volume(reply) => reply_send(reply, Ok(self.volume())),
             Command::Status(reply) => reply_send(reply, self.status()),
@@ -477,6 +482,8 @@ impl Playback {
         let seconds = seconds.max(0.0);
         self.position_on_load = seconds;
         self.prefetch_ready = false;
+        // 拖进度以后原来的窗口位置作废：留着前奏会让这首歌放完白白跳过一段。
+        self.clear_ghost();
         if self.restored || self.loading {
             self.position_on_load = seconds;
             return Ok(());
@@ -806,8 +813,9 @@ impl Playback {
             return;
         }
         let remain = status.duration - status.position;
-        // 留 8 秒给下载 + 解码：窗口 12 秒时其实是从还剩 20 秒就开始准备。
-        if remain > window + 8.0 || remain < -0.5 {
+        // 留 12 秒给下载 + 解码：窗口 10 秒时是从还剩 22 秒就开始准备，
+        // 缓存慢一步也还赶得上。
+        if remain > window + 12.0 || remain < -0.5 {
             return;
         }
         let Some(next) = self.queue.next_index() else { return };
@@ -822,16 +830,27 @@ impl Playback {
         let failed = self.failed_inputs.clone();
         let quality = self.quality;
         let core = track.core_track();
+        // 已经缓存成本地文件的直接读盘，省掉一次下载，起播也快得多。
+        let cached = track.path.is_file().then(|| track.path.clone());
+        // 记下发起时的代次：后台下载慢一步、中途已经切歌的话，这份前奏必须丢掉。
+        let token = self.token;
         self.ghost_pending = true;
         let spawned = std::thread::Builder::new().name("folia-ghost".into()).spawn(move || {
-            let prepared = fetch(core, quality, failed, cancelled.clone()).and_then(|input| {
-                folia_player::prefix_samples(&input, seconds, cancelled)
-                    .map_err(|error| AudioFailure::Other(error.to_string()))
-            });
+            let prepared: Result<Vec<f32>, AudioFailure> = match cached {
+                Some(path) => {
+                    let input: folia_core::AudioInput = path.into();
+                    folia_player::prefix_samples(&input, seconds, cancelled.clone())
+                        .map_err(|error| AudioFailure::Other(error.to_string()))
+                }
+                None => fetch(core, quality, failed, cancelled.clone()).and_then(|input| {
+                    folia_player::prefix_samples(&input, seconds, cancelled.clone())
+                        .map_err(|error| AudioFailure::Other(error.to_string()))
+                }),
+            };
             if let Ok(samples) = prepared
                 && !samples.is_empty()
             {
-                let _ = commands.send(Command::Ghost { samples, seconds });
+                let _ = commands.send(Command::Ghost { samples, seconds, token });
             }
         });
         if spawned.is_err() {
@@ -839,19 +858,26 @@ impl Playback {
         }
     }
 
-    fn install_ghost(&mut self, samples: Vec<f32>, seconds: f64) {
+    fn install_ghost(&mut self, samples: Vec<f32>, seconds: f64, token: u64) {
         self.ghost_pending = false;
+        // 已经换歌了：这份前奏对应的是上一首的下一首，装上只会让结尾叠自己。
+        if token != self.token {
+            tracing::info!("crossfade prelude discarded, track changed while preparing");
+            return;
+        }
         if samples.is_empty() || !self.want_play {
             return;
         }
         self.ghost_ready = true;
         // 交叉实际持续的是窗口长度；PCM 多出来的 0.2 秒只是余量，不算进跳过量。
-        self.ghost_seconds = if folia_player::crossfade_seconds() > 0.0 {
+        let window = if folia_player::crossfade_seconds() > 0.0 {
             folia_player::crossfade_seconds()
         } else {
             seconds
         };
-        folia_player::set_ghost(Some(folia_player::Ghost::new(samples)));
+        self.ghost_seconds = window;
+        let window_ms = (window * 1000.).round().clamp(0., 30_000.) as u32;
+        folia_player::set_ghost(Some(folia_player::Ghost::new(samples, window_ms)));
         tracing::info!(seconds, "crossfade prelude armed");
     }
 
@@ -879,7 +905,8 @@ impl Playback {
         self.restored = false;
         // 交叉过渡已经把下一首的前 `ghost_seconds` 秒播出去了，接上时从这里继续，
         // 不能从头再来一遍。
-        self.position_on_load = self.take_ghost_position(finished);
+        let resume = self.take_ghost_position(finished);
+        self.resume_at = (resume > 0.0).then_some(resume);
         self.want_play = true;
         if self.queue.advance(finished).is_some() {
             self.start_current()
@@ -952,10 +979,11 @@ impl Playback {
             return Err(BridgeError::Playback { reason: "queue is empty".into() });
         };
         if !self.restored {
-            self.position_on_load = 0.0;
+            self.position_on_load = self.resume_at.take().unwrap_or(0.0);
             self.want_play = true;
             self.recovering = false;
         }
+        self.resume_at = None;
         self.restored = false;
         self.cancel_audio();
         self.active_input = None;
@@ -1318,6 +1346,7 @@ enum Command {
     Ghost {
         samples: Vec<f32>,
         seconds: f64,
+        token: u64,
     },
     SetVolume {
         volume: f32,

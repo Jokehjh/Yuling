@@ -43,11 +43,13 @@ pub fn set_crossfade(ms: u32) {
 pub struct Ghost {
     samples: OnceLock<Vec<f32>>,
     cursor: AtomicUsize,
+    /// 这一段要在多少毫秒内交叉完。
+    window_ms: u32,
 }
 
 impl Ghost {
-    pub fn new(samples: Vec<f32>) -> Self {
-        let ghost = Self { samples: OnceLock::new(), cursor: AtomicUsize::new(0) };
+    pub fn new(samples: Vec<f32>, window_ms: u32) -> Self {
+        let ghost = Self { samples: OnceLock::new(), cursor: AtomicUsize::new(0), window_ms: window_ms.min(30_000) };
         let _ = ghost.samples.set(samples);
         ghost
     }
@@ -237,7 +239,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     // 所以淡到 0 的那一帧正好是这首歌的最后一帧，中间不会留空档。
     // 交叉期间叠在上一首结尾的下一首前奏。取不到锁就这一块不叠，不影响主路。
     let ghost = GHOST.try_lock().ok().and_then(|slot| slot.clone());
-    let window_ms = CROSSFADE_MS.load(Ordering::Relaxed);
+    // 窗口只在装了下一首前奏时才生效：没准备好就完全不淡，宁可硬切也不留半截静音。
+    let window_ms = ghost.as_ref().map_or(0, |g| g.window_ms);
     let xf_end = if window_ms == 0 {
         1.
     } else {
@@ -259,7 +262,14 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         // Ramp strictly to 0.0 when system STREAM_MUSIC is muted so vendor +55 dB DP cannot leak audio.
         c.ramp = if muted { (c.ramp - 1. / 480.).max(0.) } else { (c.ramp + 1. / 480.).min(1.) };
         // 往下走贴着时间轴（精确到帧），往上走限速抬，避免切歌那一下突然变响。
-        c.xf = if xf_end < c.xf { xf_end } else { (c.xf + xf_rise).min(xf_end) };
+        // 下降贴着时间轴走。上升只在「前奏已经装好、但还没进窗口」时慢慢抬；
+        // 没有前奏时（window_ms == 0，切歌瞬间就是这种）直接给满，
+        // 否则真交叉结束后主路会从 0 又爬 1.4 秒，听感是下一首突然变轻再涨回来。
+        c.xf = if xf_end <= c.xf || window_ms == 0 {
+            xf_end
+        } else {
+            (c.xf + xf_rise).min(xf_end)
+        };
         let v = volume * c.ramp * c.xf;
         frame[0] *= v;
         frame[1] *= v;
