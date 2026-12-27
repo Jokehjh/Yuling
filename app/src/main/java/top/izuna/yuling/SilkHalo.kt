@@ -659,16 +659,20 @@ private class SilkPainter(
         val n = floor(126f * DETAIL).toInt()
         val seedBits = seed.toLong() and 0xFFFFFFFFL
         for (si in 0..1) {
-            val dir = if (si == 0) -1 else 1
+            val dir = if (si == 0) -1f else 1f
             // 两片翼用同一条随机序列：蝴蝶本来就该左右一致，纹理对上才不歪。
             rnd = seedBits
             c.save()
             // 翼展压到 90%：2.35 倍画布留给蝶翼的余量本来只剩 5%，贴边一裁就是整片翼消失；
             // 缩到 90% 后即使边上少 14%，看到的还是一整只蝶，而不是半只。
-            val s = .90f * (.969f + .048f * beat + .038f * dir * sin(t))
-            c.scale(dir * s, s)
-            wing(big = true, beat = beat, n = n)
-            wing(big = false, beat = beat, n = n)
+            // 翼展收到 .86：2.35 倍画布留给蝶翼的余量本就不多，再收一档。
+            val s = .86f * (.969f + .048f * beat + .038f * dir * sin(t))
+            // 这里原来写 c.scale(dir * s, s) 做镜像：负缩放会把路径绕向翻过来，
+            // 走 placeWithLayer 的离屏 layer + 添加混合时左半边的包围盒算错，结果左翼整片不出像素
+            // （「蝴蝶只有一半」就是这么来的）。改成坐标系里直接取镜像，两片翼走同一条绘制路径。
+            c.scale(s, s)
+            wing(big = true, beat = beat, n = n, dir = dir)
+            wing(big = false, beat = beat, n = n, dir = dir)
             c.restore()
             // 触须
             trace(26, 0f, 1f, .005f, null, light, .94f) { v ->
@@ -693,7 +697,7 @@ private class SilkPainter(
     }
 
     /** 原片 wingAt：翼面参数曲面（v 沿翼缘走，r 从翅根到翼缘）。 */
-    private fun wingAt(v: Float, r: Float, big: Boolean, beat: Float) {
+    private fun wingAt(v: Float, r: Float, big: Boolean, beat: Float, dir: Float) {
         val p = PI.toFloat()
         val f = sin(p * v)
         val flute = .035f * cos(12f * p * v + .2f) * f
@@ -709,7 +713,7 @@ private class SilkPainter(
         val u = sin(p * r)
         val fold = .04f * sin(v * 6.44f + r * 2.64f + t * .43f) * u
         at(
-            .013f + r * wx - .096f * u + fold,
+            dir * (.013f + r * wx - .096f * u + fold),
             .012f + r * wy + (if (big) -.105f else .104f) * u + fold + .032f * r * beat,
         )
     }
@@ -721,12 +725,12 @@ private class SilkPainter(
      * 细线，翅膀边界根本立不住；勾边又用 mid，跟底下的脉一个亮度，等于没描边。这一版把
      * 翼膜改成深浅都铺、勾边提到最亮/最暗那档、主脉加粗一档，翅膀才"看得出是翅膀"。
      */
-    private fun wing(big: Boolean, beat: Float, n: Int) {
+    private fun wing(big: Boolean, beat: Float, n: Int, dir: Float) {
         path.reset()
         run {
             val steps = 144
             for (i in 0..steps) {
-                wingAt(i / steps.toFloat(), 1f, big, beat)
+                wingAt(i / steps.toFloat(), 1f, big, beat, dir)
                 if (i == 0) path.moveTo(qx, qy) else path.lineTo(qx, qy)
             }
             path.close()
@@ -745,7 +749,7 @@ private class SilkPainter(
         for (i in 0 until n) {
             val r = .07f + .93f * sin(i.toFloat() / n * PI.toFloat() * .5f)
             val a = (.5f + .5f * sin(r * 20f)).pow(2)
-            bandAdd((.05f + .072f * a) * lift, 46, 0f, 1f) { v -> wingAt(v, r, big, beat) }
+            bandAdd((.05f + .072f * a) * lift, 46, 0f, 1f) { v -> wingAt(v, r, big, beat, dir) }
         }
         bandFlush()
         // 沿翼缘方向的短脉
@@ -753,30 +757,30 @@ private class SilkPainter(
         for (i in 0 until n) {
             val v = (i + .6f) / n
             val rays = .09f + .13f * (.5f + .5f * cos(v * 36f + 1.16f)).pow(3)
-            bandAdd(rays * (.55f + .40f * rand()) * lift, 16, 0f, 1f) { r -> wingAt(v, r, big, beat) }
+            bandAdd(rays * (.55f + .40f * rand()) * lift, 16, 0f, 1f) { r -> wingAt(v, r, big, beat, dir) }
         }
         bandFlush()
         // 横脉：两道顺着翼缘走向的弧，把主脉连成面，翅膀才有骨架感，不再是一把扇子
         bandStart(null, mid, .0018f, .30f)
         for (r in floatArrayOf(.44f, .70f)) {
-            bandAdd(.30f * lift, 44, 0f, 1f) { v -> wingAt(v, r, big, beat) }
+            bandAdd(.30f * lift, 44, 0f, 1f) { v -> wingAt(v, r, big, beat, dir) }
         }
         bandFlush()
         // 八根主脉：比细脉粗一档、亮一档，翼形靠它们立起来
         bandStart(null, if (dark) light else deep, .0034f, .58f)
         for (i in 0 until 8) {
             val v = .05f + i * .129f
-            bandAdd(.52f * lift, 24, 0f, 1f) { r -> wingAt(v, r, big, beat) }
+            bandAdd(.52f * lift, 24, 0f, 1f) { r -> wingAt(v, r, big, beat, dir) }
         }
         bandFlush()
         for (i in 0 until 8) {
             val v = .05f + i * .129f
-            wingAt(v, .88f, big, beat)
+            wingAt(v, .88f, big, beat, dir)
             point(qx, qy, pxR(1.0f + rand() * 1.4f), light, .95f)
         }
         // 翼缘勾边：外缘用最亮（浅色用最暗）那一档压一道，边界一眼分得出来
-        trace(110, 0f, 1f, .0056f, null, if (dark) light else deep, .95f) { v -> wingAt(v, 1f, big, beat) }
-        trace(110, .05f, .95f, .0028f, null, mid, .55f) { v -> wingAt(v, .956f, big, beat) }
+        trace(110, 0f, 1f, .0056f, null, if (dark) light else deep, .95f) { v -> wingAt(v, 1f, big, beat, dir) }
+        trace(110, .05f, .95f, .0028f, null, mid, .55f) { v -> wingAt(v, .956f, big, beat, dir) }
         // 鳞粉：半径按像素给（原来 .001~.005 unit 在角窗上不足半个像素，等于没画），
         // 从翅根到翼缘铺满整片翼面，大小、亮度各自随机，还带一点上浮与闪烁。
         val grain = if (dark) 110 else 118
@@ -784,7 +788,7 @@ private class SilkPainter(
         for (i in 0 until grain) {
             val v = .035f + .93f * rand()
             val edge = .22f + .76f * rand().pow(.72f)
-            wingAt(v, edge, big, beat)
+            wingAt(v, edge, big, beat, dir)
             val tw = .52f + .48f * sin(t * 2.1f + v * 11f + i * .31f)
             val lift2 = .022f * (.5f + .5f * sin(t * 1.15f + i * 1.73f))
             point(
@@ -799,7 +803,7 @@ private class SilkPainter(
         for (i in 0 until 30) {
             val v = .04f + .92f * rand()
             val phase = (rand() + t * .19f) % 1f
-            wingAt(v, .88f + .30f * phase, big, beat)
+            wingAt(v, .88f + .30f * phase, big, beat, dir)
             val fade = (1f - phase) * (1f - phase)
             point(qx, qy - .03f * phase, pxR(.5f + rand() * 1.35f), light, .52f * fade)
         }
