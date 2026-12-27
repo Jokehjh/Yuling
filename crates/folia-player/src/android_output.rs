@@ -30,9 +30,6 @@ unsafe extern "C" {
 /// 音频线程每个回调读一下，不经过命令队列、不写设置、不动系统音量。
 static CROSSFADE_MS: AtomicU32 = AtomicU32::new(0);
 
-/// 过渡淡出后重新抬满用的时长（秒）。切歌瞬间增益是 0，1.4 秒抬回原样。
-const CROSSFADE_RISE_SECS: f32 = 1.4;
-
 /// 下发过渡窗口。`ms = 0` 关掉。
 pub fn set_crossfade(ms: u32) {
     CROSSFADE_MS.store(ms.min(30_000), Ordering::Release);
@@ -57,6 +54,200 @@ impl Ghost {
 
 static GHOST: Mutex<Option<Arc<Ghost>>> = Mutex::new(None);
 
+// ===== 交融过渡：整套曲线照搬 candy-engine 的 AM_A_POINTS / AM_B_POINTS =====
+//
+// 幻湖那套「交融」不是单纯调音量：A 出去时低通从 20 kHz 一路扫到 2.3 kHz（把高频让给 B，
+// 自己只剩中频），B 进来时高通从 10 kHz 落到 20 Hz（从「隔壁房间」走到满频），
+// 75% 处把 120 Hz 低频架从 A 抽走、B 早在 25% 就开始回正。合起来才有「接歌」的感觉，
+// 光调音量只能听出两首在打架。
+
+/// A 的低频在 75% 处让给 B（QQ 曲线里标的「低频切换」）。
+const AM_BASS_HANDOFF_P: f64 = 0.75;
+/// 最后 4% 把 A 从 −25 dB 再压到 −60 dB，收尾不留台阶。
+const AM_A_TAIL_P: f64 = 0.96;
+const AM_A_TAIL_DB: f64 = -60.;
+
+/// {进度, dB}
+const AM_A_DB: &[(f64, f64)] = &[
+    (0., 0.), (0.1, 0.), (0.15, 0.), (0.25, 0.), (0.35, 0.), (0.4, 0.), (0.55, -8.), (1., -25.),
+];
+/// {进度, 低通截止 Hz}
+const AM_A_LPF: &[(f64, f64)] = &[
+    (0., 20000.), (0.1, 10000.), (0.15, 6500.), (0.25, 6000.), (0.35, 4800.), (0.4, 3000.), (0.55, 2300.),
+];
+/// {进度, dB}  B 从 −60 dB 起步，不是从 0，听起来才是「飘进来」
+const AM_B_DB: &[(f64, f64)] = &[
+    (0., -60.), (0.12, -45.), (0.25, -30.), (0.4, -18.), (0.45, -12.), (0.55, -5.), (0.7, -2.), (0.9, 0.), (1., 0.),
+];
+/// {进度, 高通截止 Hz}
+const AM_B_HPF: &[(f64, f64)] = &[
+    (0., 10000.), (0.12, 10000.), (0.25, 8000.), (0.4, 1800.), (0.45, 500.), (0.55, 120.), (0.7, 60.), (0.9, 30.), (1., 20.),
+];
+/// {进度, 低频架 dB}
+const AM_B_BASS: &[(f64, f64)] = &[
+    (0., -15.), (0.12, -15.), (0.25, -12.), (0.4, -8.), (0.45, -4.), (0.55, 0.), (0.7, 0.),
+];
+
+/// 音量按 dB 线性插值（听感均匀），频率按对数插值（跟 exponentialRamp 一致）。
+fn am_curve(curve: &[(f64, f64)], p: f64) -> f64 {
+    if p <= curve[0].0 {
+        return curve[0].1;
+    }
+    for pair in curve.windows(2) {
+        let (p0, v0) = pair[0];
+        let (p1, v1) = pair[1];
+        if p <= p1 {
+            let t = (p - p0) / (p1 - p0);
+            return v0 + (v1 - v0) * t;
+        }
+    }
+    curve[curve.len() - 1].1
+}
+
+fn am_curve_log(curve: &[(f64, f64)], p: f64) -> f64 {
+    if p <= curve[0].0 {
+        return curve[0].1;
+    }
+    for pair in curve.windows(2) {
+        let (p0, v0) = pair[0];
+        let (p1, v1) = pair[1];
+        if p <= p1 {
+            let t = (p - p0) / (p1 - p0);
+            if v0 > 0. && v1 > 0. {
+                return (v0.ln() + (v1.ln() - v0.ln()) * t).exp();
+            }
+            return v0 + (v1 - v0) * t;
+        }
+    }
+    curve[curve.len() - 1].1
+}
+
+/// A 的增益：0 dB 一直撑到 40%，之后按 dB 收到 −25，最后 4% 再收到 −60。
+fn am_a_gain(p: f64) -> f64 {
+    if p >= 1. {
+        return 0.;
+    }
+    let db = am_curve(AM_A_DB, p);
+    let tail = if p <= AM_A_TAIL_P { 0. } else { (p - AM_A_TAIL_P) / (1. - AM_A_TAIL_P) };
+    let faded = db + (AM_A_TAIL_DB - db) * tail;
+    10f64.powf(faded / 20.)
+}
+
+fn am_b_gain(p: f64) -> f64 {
+    10f64.powf(am_curve(AM_B_DB, p) / 20.)
+}
+
+/// A 的低频架：交接点前后一小段从 0 掉到 −15 dB，避免底鼓被瞬间抽走。
+fn am_a_bass_db(p: f64, window_secs: f64) -> f64 {
+    let half = (0.12 / window_secs.max(0.1)).min(0.08);
+    let from = AM_BASS_HANDOFF_P - half;
+    let to = AM_BASS_HANDOFF_P + half;
+    if p <= from {
+        0.
+    } else if p >= to {
+        -15.
+    } else {
+        -15. * (p - from) / (to - from)
+    }
+}
+
+/// 直接型 II 转置二阶段，左右声道各一套状态。系数每块算一次，逐采样只做乘加。
+#[derive(Clone, Copy)]
+struct Biquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: [f64; 2],
+    z2: [f64; 2],
+}
+
+impl Biquad {
+    const fn new() -> Self {
+        Self { b0: 1., b1: 0., b2: 0., a1: 0., a2: 0., z1: [0.; 2], z2: [0.; 2] }
+    }
+
+    fn set(&mut self, b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) {
+        if a0.abs() < 1e-12 {
+            return;
+        }
+        self.b0 = b0 / a0;
+        self.b1 = b1 / a0;
+        self.b2 = b2 / a0;
+        self.a1 = a1 / a0;
+        self.a2 = a2 / a0;
+    }
+
+    fn lowpass(&mut self, hz: f64, q: f64) {
+        let w = std::f64::consts::TAU * hz.clamp(20., 20000.) / 48000.;
+        let (sn, cs) = w.sin_cos();
+        let alpha = sn / (2. * q);
+        let b1 = 1. - cs;
+        self.set(b1 / 2., b1, b1 / 2., 1. + alpha, -2. * cs, 1. - alpha);
+    }
+
+    fn highpass(&mut self, hz: f64, q: f64) {
+        let w = std::f64::consts::TAU * hz.clamp(20., 20000.) / 48000.;
+        let (sn, cs) = w.sin_cos();
+        let alpha = sn / (2. * q);
+        let b0 = (1. + cs) / 2.;
+        self.set(b0, -(1. + cs), b0, 1. + alpha, -2. * cs, 1. - alpha);
+    }
+
+    fn lowshelf(&mut self, hz: f64, db: f64) {
+        let amp = 10f64.powf(db / 40.);
+        let w = std::f64::consts::TAU * hz.clamp(20., 20000.) / 48000.;
+        let (sn, cs) = w.sin_cos();
+        // S = 1：斜率固定，搬幻湖那条 120 Hz 架就是这一档。
+        let alpha = sn / 2. * std::f64::consts::SQRT_2;
+        let beta = 2. * amp.sqrt() * alpha;
+        let b0 = amp * ((amp + 1.) - (amp - 1.) * cs + beta);
+        let b1 = 2. * amp * ((amp - 1.) - (amp + 1.) * cs);
+        let b2 = amp * ((amp + 1.) - (amp - 1.) * cs - beta);
+        let a0 = (amp + 1.) + (amp - 1.) * cs + beta;
+        let a1 = -2. * ((amp - 1.) + (amp + 1.) * cs);
+        let a2 = (amp + 1.) + (amp - 1.) * cs - beta;
+        self.set(b0, b1, b2, a0, a1, a2);
+    }
+
+    #[inline]
+    fn run(&mut self, channel: usize, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1[channel];
+        self.z1[channel] = self.b1 * x - self.a1 * y + self.z2[channel];
+        self.z2[channel] = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+/// 过渡期间两路各自的滤波链。窗口外完全旁路，不进采样。
+struct MixFilters {
+    a_lpf: Biquad,
+    a_bass: Biquad,
+    b_hpf: Biquad,
+    b_bass: Biquad,
+    tuned: f64,
+}
+
+impl MixFilters {
+    const fn new() -> Self {
+        Self { a_lpf: Biquad::new(), a_bass: Biquad::new(), b_hpf: Biquad::new(), b_bass: Biquad::new(), tuned: -1. }
+    }
+
+    /// 进度每推进一点重算一次系数；同一块内系数不变，逐采样只做乘加。
+    fn tune(&mut self, p: f64, window_secs: f64) {
+        if (p - self.tuned).abs() < 1e-4 {
+            return;
+        }
+        self.tuned = p;
+        self.a_lpf.lowpass(am_curve_log(AM_A_LPF, p), 0.707);
+        self.a_bass.lowshelf(120., am_a_bass_db(p, window_secs));
+        self.b_hpf.highpass(am_curve_log(AM_B_HPF, p), 0.707);
+        self.b_bass.lowshelf(120., am_curve(AM_B_BASS, p));
+    }
+}
+
+
 pub fn set_ghost(ghost: Option<Ghost>) {
     if let Ok(mut slot) = GHOST.lock() {
         *slot = ghost.map(Arc::new);
@@ -79,8 +270,8 @@ struct Callback {
     ramp: f32,
     /// 断流恢复后的淡入帧数，消掉硬切进来的咔哒。
     fade: usize,
-    /// 智能过渡增益：1 = 原样，0 = 静音。收尾沿时间轴往下走，切歌后逐帧抬回。
-    xf: f32,
+    /// 交融过渡：两路各自的滤波链与音量曲线。
+    mix: MixFilters,
 }
 pub struct Stream {
     raw: *mut c_void,
@@ -123,7 +314,7 @@ pub fn open(shared: Arc<Shared>, tap: Producer<f32>) -> Result<(Output, Producer
     let (producer, consumer) = RingBuffer::new(48000 * 2 * 4);
     let token = bass::next_token();
     let dsp = Bass::new(48000, 2, bass::HEADROOM).ok_or_else(|| PlayerError::Output("bass initialization".into()))?;
-    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0, xf: 1. });
+    let mut callback = Box::new(Callback { consumer, tap, shared, bass: dsp, token, session: 0, ramp: 0., fade: 0, mix: MixFilters::new() });
     let mut session = 0;
     let raw = unsafe { folia_output_open((&mut *callback as *mut Callback).cast(), render, on_error, &mut session) };
     if raw.is_null() {
@@ -241,24 +432,27 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     let ghost = GHOST.try_lock().ok().and_then(|slot| slot.clone());
     // 窗口只在装了下一首前奏时才生效：没准备好就完全不淡，宁可硬切也不留半截静音。
     let window_ms = ghost.as_ref().map_or(0, |g| g.window_ms);
-    // 等功率曲线：A = cos(u·π/2)，B = sin(u·π/2)，u 是窗口内走过的比例。
-    // 两首歌互不相关（低频互相关 ρ≈0），线性会让中点掉 3 dB —— 听感是过渡里声音突然软一下。
-    // 这条规则取自 candy-engine 的 equalPower（两首不同的歌一律 cos/sin）。
-    let (xf_end, in_window) = if window_ms == 0 {
-        (1., false)
+    // 交融进度：剩多少秒 / 窗口多长，取音频线程自己的播放时钟，
+    // 所以「进度=1」那一帧正好是这首歌的最后一帧，中间不会留空档。
+    let window_secs = window_ms as f64 / 1000.;
+    let p = if window_ms == 0 {
+        0.
     } else {
         let duration = c.shared.duration.load();
         let position = c.shared.position(48000);
         if duration > 0.5 {
-            let window = window_ms as f64 / 1000.;
-            let remain = (duration - position).clamp(0., window);
-            let u = 1. - remain / window;
-            (((u * std::f64::consts::FRAC_PI_2).cos()) as f32, u > 0.)
+            let remain = (duration - position).clamp(0., window_secs);
+            1. - remain / window_secs
         } else {
-            (1., false)
+            0.
         }
     };
-    let xf_rise = 1. / (48000. * CROSSFADE_RISE_SECS);
+    let in_window = p > 0.;
+    if in_window {
+        c.mix.tune(p, window_secs);
+    }
+    let a_gain = if in_window { am_a_gain(p) } else { 1. };
+    let b_gain = if in_window { am_b_gain(p) } else { 0. };
     let mut mono = [0.; 256];
     let mut len = 0;
     let ghost_start = ghost
@@ -267,26 +461,41 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     for (index, frame) in out[..available].as_chunks_mut::<2>().0.iter_mut().enumerate() {
         // Ramp strictly to 0.0 when system STREAM_MUSIC is muted so vendor +55 dB DP cannot leak audio.
         c.ramp = if muted { (c.ramp - 1. / 480.).max(0.) } else { (c.ramp + 1. / 480.).min(1.) };
-        // 往下走贴着时间轴（精确到帧），往上走限速抬，避免切歌那一下突然变响。
-        // 下降贴着时间轴走。上升只在「前奏已经装好、但还没进窗口」时慢慢抬；
-        // 没有前奏时（window_ms == 0，切歌瞬间就是这种）直接给满，
-        // 否则真交叉结束后主路会从 0 又爬 1.4 秒，听感是下一首突然变轻再涨回来。
-        c.xf = if xf_end <= c.xf || window_ms == 0 {
-            xf_end
-        } else {
-            (c.xf + xf_rise).min(xf_end)
-        };
-        let v = volume * c.ramp * c.xf;
-        frame[0] *= v;
-        frame[1] *= v;
-        // 线性交叉：上一首乘 xf、下一首前奏乘 1-xf，两路相加不会越过单曲峰值。
-        if let Some((samples, cursor)) = ghost_start {
+        // A（正在播的这首）：先过低通与低频架，再乘自己的音量曲线。
+        // 窗口外整条链旁路，一个采样都不碰。
+        let mut left = frame[0] as f64;
+        let mut right = frame[1] as f64;
+        if in_window {
+            left = c.mix.a_lpf.run(0, left);
+            right = c.mix.a_lpf.run(1, right);
+            left = c.mix.a_bass.run(0, left);
+            right = c.mix.a_bass.run(1, right);
+        }
+        let v = volume * c.ramp * a_gain as f32;
+        frame[0] = (left * v as f64) as f32;
+        frame[1] = (right * v as f64) as f32;
+        // B（下一首前奏）：先过高通与低频架，再乘自己的音量曲线，叠进同一路输出。
+        if let Some((samples, cursor)) = ghost_start
+            && in_window
+        {
             let at = cursor + index * 2;
             if at + 1 < samples.len() {
-                // sin 由 cos 反算：两路平方和恒为 1，交叉全程响度不掉。
-                let w = volume * c.ramp * (1. - c.xf * c.xf).max(0.).sqrt();
-                frame[0] += samples[at] * w;
-                frame[1] += samples[at + 1] * w;
+                let gl = c.mix.b_hpf.run(0, samples[at] as f64);
+                let gr = c.mix.b_hpf.run(1, samples[at + 1] as f64);
+                let bl = c.mix.b_bass.run(0, gl);
+                let br = c.mix.b_bass.run(1, gr);
+                let w = volume * c.ramp * b_gain as f32;
+                frame[0] += (bl * w as f64) as f32;
+                frame[1] += (br * w as f64) as f32;
+                // 两路相加最坏会到 1.1 上下（A 还在 0 dB、B 已到 −18 dB 那一段），
+                // 过渡这十秒单独收一次口，跟前面同一档膝形，不留硬削。
+                for sample in frame.iter_mut() {
+                    let magnitude = sample.abs();
+                    if magnitude > SOFT_KNEE_DRY {
+                        let over = (magnitude - SOFT_KNEE_DRY) / (1. - SOFT_KNEE_DRY);
+                        *sample = (SOFT_KNEE_DRY + (1. - SOFT_KNEE_DRY) * over.tanh()).copysign(*sample);
+                    }
+                }
             }
         }
         // 送分析器的信号要回到「未加 make-up gain」的尺度，频谱/电平才和以前一致。
