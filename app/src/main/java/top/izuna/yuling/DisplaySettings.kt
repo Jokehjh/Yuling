@@ -47,8 +47,8 @@ internal class DisplaySettings(context: Context) {
         store.edit().putInt("silk-palette",clamped).apply()
     }
     /**
-     * 幻湖智能过渡：一首歌收尾前把输出渐弱，切到下一首再渐强，接缝处不留空档。
-     * 模式 0 = 幻湖 Crossfade（按滑块时长线性淡），1 = 幻湖 Automix（尾段收得更快、更快接上）。
+     * 屿灵智能过渡：一首歌收尾前把输出渐弱，切到下一首再渐强，接缝处不留空档。
+     * 只有一种接法：屿灵 Crossfade，按滑块时长线性淡出、切歌后渐强。
      */
     var transitionEnabled by mutableStateOf(store.getBoolean("transition-enabled",true))
         private set
@@ -56,14 +56,6 @@ internal class DisplaySettings(context: Context) {
         if(transitionEnabled==enabled) return
         transitionEnabled=enabled
         store.edit().putBoolean("transition-enabled",enabled).apply()
-    }
-    var transitionMode by mutableIntStateOf(store.getInt("transition-mode",0).coerceIn(0,1))
-        private set
-    fun applyTransitionMode(mode: Int) {
-        val clamped=mode.coerceIn(0,1)
-        if(transitionMode==clamped) return
-        transitionMode=clamped
-        store.edit().putInt("transition-mode",clamped).apply()
     }
     var transitionSeconds by mutableIntStateOf(store.getInt("transition-seconds",5).coerceIn(3,12))
         private set

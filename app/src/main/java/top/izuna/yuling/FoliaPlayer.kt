@@ -59,7 +59,7 @@ class FoliaPlayer(context: Context, private val bridge: FoliaBridge, looper: Loo
     private var stuckPos=-1.0
     private var stuckAt=0L
     private val appContext = context.applicationContext
-    /** 幻湖智能过渡：收尾渐弱、切歌渐强，只走播放器内部增益。 */
+    /** 屿灵智能过渡：收尾渐弱、切歌渐强，只走播放器内部增益。 */
     private val transition = PlaybackTransition(
         bridge,
         (context.applicationContext as FoliaApp).displaySettings,

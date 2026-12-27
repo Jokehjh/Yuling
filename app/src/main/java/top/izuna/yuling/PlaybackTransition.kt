@@ -12,10 +12,9 @@ import kotlinx.coroutines.withContext
 import top.izuna.yuling.bridge.FoliaBridge
 import top.izuna.yuling.bridge.PlaybackSnapshot
 import top.izuna.yuling.bridge.TransportState
-import kotlin.math.pow
 
 /**
- * 幻湖智能过渡。
+ * 屿灵智能过渡。
  *
  * 一首歌快放完时提前开始收，把输出增益从 1 线性压到 0；切到下一首的那一刻增益是 0，
  * 再在两秒内抬回 1。这样接缝处没有空档（增益到 0 的那一帧就是下一首的第一帧），
@@ -82,10 +81,8 @@ internal class PlaybackTransition(
         }
 
         val wanted = if (!settings.transitionEnabled || !playing || duration <= 0.8 || switched) 1f else {
-            // Automix 把窗口收窄，尾段衰减更快，听感更接近「自动接上」而不是固定时长淡出。
-            val window = settings.transitionSeconds.toFloat() * if (settings.transitionMode == 1) .62f else 1f
-            val linear = (remain / window).coerceIn(0.0, 1.0).toFloat()
-            if (settings.transitionMode == 1) linear.pow(.62f) else linear
+            val window = settings.transitionSeconds.toFloat()
+            (remain / window).coerceIn(0.0, 1.0).toFloat()
         }
 
         gain = when {
