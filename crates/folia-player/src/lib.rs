@@ -14,13 +14,52 @@ mod source;
 
 /// 智能过渡窗口（毫秒，0 = 关）。下发到音频线程，逐帧生效。
 pub fn set_crossfade(ms: u32) {
-    #[cfg(target_os = "android")]
+    CROSSFADE_MS.store(ms.min(30_000), std::sync::atomic::Ordering::Release);
     output::set_crossfade(ms);
-    #[cfg(not(target_os = "android"))]
-    let _ = ms;
+}
+
+/// 当前过渡窗口（秒）。0 表示关。
+pub fn crossfade_seconds() -> f64 {
+    CROSSFADE_MS.load(std::sync::atomic::Ordering::Acquire) as f64 / 1000.
+}
+
+static CROSSFADE_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 装上（或清掉）下一首的前奏，让它叠在上一首结尾上。
+pub fn set_ghost(ghost: Option<output::Ghost>) {
+    output::set_ghost(ghost);
+}
+
+/// 把一首歌的前 `seconds` 秒解码成 48k 立体声 PCM。`cancelled` 一置位就提前收工。
+pub fn prefix_samples(
+    input: &folia_core::AudioInput,
+    seconds: f64,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<Vec<f32>, PlayerError> {
+    let mut source = source::Source::open_input(input, cancelled.clone())?;
+    let mut converter = convert::Converter::new(2, 48000);
+    let want = (seconds.max(0.5) * 48000. * 2.) as usize;
+    let mut samples = Vec::with_capacity(want + 8192);
+    while samples.len() < want {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
+        match source.next_packet() {
+            Ok(Some(block)) => {
+                if converter.push(&block, &mut samples).is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    samples.truncate(want);
+    Ok(samples)
 }
 
 pub use analyser::{Analyser, TAP_CAPACITY, push_samples};
+pub use output::Ghost;
 pub use convert::map_channels;
 pub use folia_core::AudioFrame;
 pub use shared::PlayerState;

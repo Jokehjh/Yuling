@@ -119,6 +119,12 @@ struct Playback {
     failed_inputs: Vec<PathBuf>,
     prefetch: Arc<PrefetchFn>,
     prefetch_ready: bool,
+    /// 下一首的前奏已经在准备（下载 + 解码）。
+    ghost_pending: bool,
+    /// 前奏已经装进输出线程，交叉正在进行。
+    ghost_ready: bool,
+    /// 这段前奏有多长：这一首播完切歌时，下一首要从这里接着播。
+    ghost_seconds: f64,
     prefetch_policy: PrefetchPolicy,
     power_save: bool,
     issue: Option<PlaybackIssue>,
@@ -176,6 +182,9 @@ impl Playback {
             failed_inputs: Vec::new(),
             prefetch,
             prefetch_ready: false,
+            ghost_pending: false,
+            ghost_ready: false,
+            ghost_seconds: 0.0,
             prefetch_policy: PrefetchPolicy::Full,
             power_save: false,
             issue: None,
@@ -358,6 +367,7 @@ impl Playback {
             }
             Command::Stop(reply) => reply_send(reply, self.stop()),
             Command::ClearQueue(reply) => reply_send(reply, self.clear_queue()),
+            Command::Ghost { samples, seconds } => self.install_ghost(samples, seconds),
             Command::SetVolume { volume, reply } => reply_send(reply, self.set_volume(volume)),
             Command::Volume(reply) => reply_send(reply, Ok(self.volume())),
             Command::Status(reply) => reply_send(reply, self.status()),
@@ -478,6 +488,7 @@ impl Playback {
 
     fn stop(&mut self) -> Result<(), BridgeError> {
         self.cancel_audio();
+        self.clear_ghost();
         self.active_input = None;
         self.failed_inputs.clear();
         self.prefetch_ready = false;
@@ -655,6 +666,9 @@ impl Playback {
                 }
             }
         }
+        if let Some(status) = &status {
+            self.crossfade_tick(status);
+        }
         if let Some(status) = status {
             // Watchdog for the tail of a track. The tail is where a stream can end without the
             // decoder ever reporting `Ended`: the last segment never arrives, the decoder thread
@@ -775,13 +789,97 @@ impl Playback {
         }
     }
 
+    /// 剩余时间进入过渡窗口时，提前把下一首的前奏取下来解成 PCM 交给音频线程。
+    /// 下载和解码都在后台线程，失败就静默放弃（退回只有淡出的老路径）。
+    fn crossfade_tick(&mut self, status: &folia_player::Status) {
+        let window = folia_player::crossfade_seconds();
+        if window <= 0.0 {
+            if self.ghost_ready || self.ghost_pending {
+                self.clear_ghost();
+            }
+            return;
+        }
+        if !self.want_play || self.loading || self.ghost_ready || self.ghost_pending {
+            return;
+        }
+        if status.state != PlayerState::Playing || status.duration <= 1.0 {
+            return;
+        }
+        let remain = status.duration - status.position;
+        // 留 8 秒给下载 + 解码：窗口 12 秒时其实是从还剩 20 秒就开始准备。
+        if remain > window + 8.0 || remain < -0.5 {
+            return;
+        }
+        let Some(next) = self.queue.next_index() else { return };
+        let Some(track) = self.queue.items().get(next).cloned() else { return };
+        self.prepare_ghost(track, window + 0.2);
+    }
+
+    fn prepare_ghost(&mut self, track: Queued, seconds: f64) {
+        let fetch = Arc::clone(&self.audio_fetch);
+        let commands = self.commands.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let failed = self.failed_inputs.clone();
+        let quality = self.quality;
+        let core = track.core_track();
+        self.ghost_pending = true;
+        let spawned = std::thread::Builder::new().name("folia-ghost".into()).spawn(move || {
+            let prepared = fetch(core, quality, failed, cancelled.clone()).and_then(|input| {
+                folia_player::prefix_samples(&input, seconds, cancelled)
+                    .map_err(|error| AudioFailure::Other(error.to_string()))
+            });
+            if let Ok(samples) = prepared
+                && !samples.is_empty()
+            {
+                let _ = commands.send(Command::Ghost { samples, seconds });
+            }
+        });
+        if spawned.is_err() {
+            self.ghost_pending = false;
+        }
+    }
+
+    fn install_ghost(&mut self, samples: Vec<f32>, seconds: f64) {
+        self.ghost_pending = false;
+        if samples.is_empty() || !self.want_play {
+            return;
+        }
+        self.ghost_ready = true;
+        // 交叉实际持续的是窗口长度；PCM 多出来的 0.2 秒只是余量，不算进跳过量。
+        self.ghost_seconds = if folia_player::crossfade_seconds() > 0.0 {
+            folia_player::crossfade_seconds()
+        } else {
+            seconds
+        };
+        folia_player::set_ghost(Some(folia_player::Ghost::new(samples)));
+        tracing::info!(seconds, "crossfade prelude armed");
+    }
+
+    /// 交叉结束后把前奏长度交给下一首当起始位置，并清掉前奏。
+    fn take_ghost_position(&mut self, finished: bool) -> f64 {
+        let seconds = if finished && self.ghost_ready { self.ghost_seconds } else { 0.0 };
+        if self.ghost_ready || self.ghost_pending {
+            self.clear_ghost();
+        }
+        seconds
+    }
+
+    fn clear_ghost(&mut self) {
+        self.ghost_pending = false;
+        self.ghost_ready = false;
+        self.ghost_seconds = 0.0;
+        folia_player::set_ghost(None);
+    }
+
     fn advance(&mut self, finished: bool) -> Result<(), BridgeError> {
         self.failure_direction = FailureDirection::Forward;
         if finished {
             self.failures = 0;
         }
         self.restored = false;
-        self.position_on_load = 0.0;
+        // 交叉过渡已经把下一首的前 `ghost_seconds` 秒播出去了，接上时从这里继续，
+        // 不能从头再来一遍。
+        self.position_on_load = self.take_ghost_position(finished);
         self.want_play = true;
         if self.queue.advance(finished).is_some() {
             self.start_current()
@@ -1217,6 +1315,10 @@ enum Command {
     },
     Stop(Sender<Result<(), BridgeError>>),
     ClearQueue(Sender<Result<(), BridgeError>>),
+    Ghost {
+        samples: Vec<f32>,
+        seconds: f64,
+    },
     SetVolume {
         volume: f32,
         reply: Sender<Result<(), BridgeError>>,

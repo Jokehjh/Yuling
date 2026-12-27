@@ -9,8 +9,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     ffi::c_void,
     sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU32, AtomicUsize, Ordering},
     },
 };
 unsafe extern "C" {
@@ -36,6 +36,29 @@ const CROSSFADE_RISE_SECS: f32 = 1.4;
 /// 下发过渡窗口。`ms = 0` 关掉。
 pub fn set_crossfade(ms: u32) {
     CROSSFADE_MS.store(ms.min(30_000), Ordering::Release);
+}
+
+/// 交叉过渡要叠进来的「下一首前奏」。控制线程装一次，音频线程只读：
+/// 样本写死在 OnceLock 里，游标是原子的，音频线程不加锁、不分配。
+pub struct Ghost {
+    samples: OnceLock<Vec<f32>>,
+    cursor: AtomicUsize,
+}
+
+impl Ghost {
+    pub fn new(samples: Vec<f32>) -> Self {
+        let ghost = Self { samples: OnceLock::new(), cursor: AtomicUsize::new(0) };
+        let _ = ghost.samples.set(samples);
+        ghost
+    }
+}
+
+static GHOST: Mutex<Option<Arc<Ghost>>> = Mutex::new(None);
+
+pub fn set_ghost(ghost: Option<Ghost>) {
+    if let Ok(mut slot) = GHOST.lock() {
+        *slot = ghost.map(Arc::new);
+    }
 }
 
 /// 软限幅拐点：以下完全不动，越过后渐近 1.0。
@@ -212,6 +235,8 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     // 智能过渡：还差多少秒 / 窗口多长 = 这一块该有的增益。
     // 位置取音频线程自己的播放时钟，跟正在出声音的样本同一条时间轴，
     // 所以淡到 0 的那一帧正好是这首歌的最后一帧，中间不会留空档。
+    // 交叉期间叠在上一首结尾的下一首前奏。取不到锁就这一块不叠，不影响主路。
+    let ghost = GHOST.try_lock().ok().and_then(|slot| slot.clone());
     let window_ms = CROSSFADE_MS.load(Ordering::Relaxed);
     let xf_end = if window_ms == 0 {
         1.
@@ -227,7 +252,10 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     let xf_rise = 1. / (48000. * CROSSFADE_RISE_SECS);
     let mut mono = [0.; 256];
     let mut len = 0;
-    for frame in out[..available].as_chunks_mut::<2>().0 {
+    let ghost_start = ghost
+        .as_ref()
+        .and_then(|g| g.samples.get().map(|samples| (samples, g.cursor.load(Ordering::Relaxed))));
+    for (index, frame) in out[..available].as_chunks_mut::<2>().0.iter_mut().enumerate() {
         // Ramp strictly to 0.0 when system STREAM_MUSIC is muted so vendor +55 dB DP cannot leak audio.
         c.ramp = if muted { (c.ramp - 1. / 480.).max(0.) } else { (c.ramp + 1. / 480.).min(1.) };
         // 往下走贴着时间轴（精确到帧），往上走限速抬，避免切歌那一下突然变响。
@@ -235,6 +263,15 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         let v = volume * c.ramp * c.xf;
         frame[0] *= v;
         frame[1] *= v;
+        // 线性交叉：上一首乘 xf、下一首前奏乘 1-xf，两路相加不会越过单曲峰值。
+        if let Some((samples, cursor)) = ghost_start {
+            let at = cursor + index * 2;
+            if at + 1 < samples.len() {
+                let w = volume * c.ramp * (1. - c.xf);
+                frame[0] += samples[at] * w;
+                frame[1] += samples[at + 1] * w;
+            }
+        }
         // 送分析器的信号要回到「未加 make-up gain」的尺度，频谱/电平才和以前一致。
         mono[len] = (frame[0] + frame[1]) * 0.5 / (bass::HEADROOM * bass::output_gain());
         len += 1;
@@ -245,6 +282,12 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
     }
     if len > 0 {
         push_samples(&mut c.tap, &mono[..len]);
+    }
+    // 只有真的进入过渡窗口才消耗前奏：提前装好的那几秒不能被静默吃掉。
+    if let Some(g) = ghost.as_ref()
+        && xf_end < 0.9995
+    {
+        g.cursor.fetch_add(available, Ordering::Relaxed);
     }
     c.shared.add_played((available / 2) as u64);
     if available == 0 && done {

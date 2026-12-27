@@ -112,3 +112,15 @@ where
     let on_error = |err: cpal::Error| tracing::error!(error = &err as &dyn std::error::Error, "audio output error");
     device.build_output_stream::<T, _, _>(config, callback, on_error, None).map_err(PlayerError::Device)
 }
+
+
+/// 桌面后端不跑交叉过渡：这里只提供同签名的空壳，让上层代码一份写法两处都能编。
+pub struct Ghost;
+
+impl Ghost {
+    pub fn new(_samples: Vec<f32>) -> Self {
+        Ghost
+    }
+}
+
+pub fn set_ghost(_ghost: Option<Ghost>) {}
