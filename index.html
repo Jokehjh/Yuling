@@ -354,7 +354,7 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
   footer{padding:56px 0 44px}
 }
 </style>
-<!--@@MANIFEST@@{"version": "0.5.165", "url": "https://aka.doubaocdn.com/s/VSNpd4jJSx", "notes": "粒子半径改按像素给：原来蝶翼鳞粉只有 0.1~0.5 像素，实际一个点都看不见\n蝶翼鳞粉加到每片 110 颗，从翅根铺到翼缘，带上浮与闪烁\n抖落微尘每片 30 颗，向外飘散后淡出，翅膀边缘不再是一条死线\n头像外围微尘同步改像素口径，整圈都能看见\n翼膜回落成纱面半透明，翅膀边界仍靠高对比勾边立住"}@@/MANIFEST@@-->
+<!--@@MANIFEST@@{"version": "0.5.166", "url": "https://aka.doubaocdn.com/s/lJ4wXRBEmy", "notes": "蝶翼不再用负缩放做镜像：负缩放会把路径绕向翻过来，走离屏图层时左半边包围盒算错，整片左翼一个像素都不出\n两片翼改为同一条绘制路径、同一个正缩放，镜像只存在于坐标里\n翼展再收一档，翼尖离画布边缘留出两成余量\n鳞粉与抖落微尘照旧铺满整片翼面"}@@/MANIFEST@@-->
 </head>
 <body>
 
