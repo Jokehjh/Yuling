@@ -749,8 +749,19 @@ impl Playback {
                 // Paused at the tail needs no patience: nothing is moving it. Playing gets 1.5 s
                 // so a genuine hiccup can refill the ring.
                 let limit = if status.state == PlayerState::Paused { 2 } else { 6 };
-                let finished = status.position + 0.25 >= status.duration && self.stall_polls >= 2;
-                if finished || self.stall_polls >= limit {
+                // 位置停在尾巴上，不等于这首播完了。容器上报的时长常常比真实音频短
+                // （VBR MP3 头估算、FLAC 头里的帧数与实际不符），位置一到时长就不再前进，
+                // 而缓冲里明明还有几秒没播出去 —— 这时切歌就是「末尾几秒被裁断，直接跳下一首」。
+                // 所以正在播时必须等缓冲也空了才算完；暂停时本来就不出声，照旧处理。
+                let drained = {
+                    let queued = folia_player::buffered_seconds();
+                    queued >= 0. && queued < 0.15
+                };
+                let may_finish = status.state != PlayerState::Playing || drained;
+                let finished = status.position + 0.25 >= status.duration
+                    && self.stall_polls >= 2
+                    && may_finish;
+                if may_finish && (finished || self.stall_polls >= limit) {
                     let polls = self.stall_polls;
                     self.stall_polls = 0;
                     tracing::warn!(
@@ -949,6 +960,19 @@ impl Playback {
         } else {
             seconds
         };
+        // 前奏必须能盖满整个窗口。解码不足时（在线流断在半路、格式只解出一截）
+        // 装上它等于让上一首从头让位、下一首却中途没声 —— 听感就是结尾被挖掉一块。
+        // 不够长就这次硬切，绝不让上一首白白退场。
+        let have = samples.len() as f64 / 2.0 / 48_000.0;
+        if have + 0.15 < window {
+            self.ghost_ready = false;
+            tracing::warn!(
+                have,
+                window,
+                "crossfade prelude shorter than the window; hard cut this time"
+            );
+            return;
+        }
         self.ghost_seconds = window;
         let window_ms = (window * 1000.).round().clamp(0., 30_000.) as u32;
         folia_player::set_ghost(Some(folia_player::Ghost::new(samples, window_ms)));

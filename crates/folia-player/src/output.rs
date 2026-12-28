@@ -132,6 +132,11 @@ pub const HANDOFF_WINDOW_MS: u32 = 1_200;
 
 pub fn begin_handoff(_ms: u32) {}
 
+/// 缓冲里还没播出去的音频还剩多少秒。非 Android 没有真实输出，永远「不知道」。
+pub fn buffered_seconds() -> f64 {
+    -1.
+}
+
 pub fn handoff_active() -> bool {
     false
 }

@@ -120,33 +120,6 @@ private fun SettingsBody(bridge: FoliaBridge,dark: Boolean,interactive: Boolean)
                     }
                 }
                 "playback" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    WindowGroup("屿灵智能过渡", dark) {
-                        SettingsToggle(
-                            "过渡",
-                            "上一首还剩几秒时下一首就起播，两首叠着走完这段，中途没有空档",
-                            app.displaySettings.transitionEnabled,
-                            dark,
-                            app.displaySettings::setTransition,
-                        )
-                        AnimatedVisibility(
-                            visible = app.displaySettings.transitionEnabled,
-                            enter = expandVertically(tween(130, easing = FastOutSlowInEasing)) + fadeIn(tween(110)),
-                            exit = shrinkVertically(tween(110, easing = FastOutSlowInEasing)) + fadeOut(tween(80)),
-                        ) {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                SettingsDetentSlider(
-                                    title = "过渡最长时长",
-                                    value = app.displaySettings.transitionSeconds.coerceIn(3, 12),
-                                    min = 3,
-                                    max = 12,
-                                    unit = "秒",
-                                    dark = dark,
-                                    displayValue = app.displaySettings.transitionSeconds,
-                                    onValueChange = app.displaySettings::applyTransitionSeconds,
-                                )
-                            }
-                        }
-                    }
                     WindowGroup(null,dark) {
                         QualitySnapSlider(quality,qualities,dark) {id->
                             if(id!=quality) {bridge.setAudioQuality(id);quality=id}

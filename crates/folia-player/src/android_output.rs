@@ -48,6 +48,12 @@ pub fn begin_handoff(ms: u32) {
     HANDOFF_LEFT.store(ms, Ordering::Release);
 }
 
+/// 缓冲里还没播出去的音频还剩多少秒。负数 = 不知道（还没有回调跑过）。
+/// 它是判断「这首歌播完了没有」唯一可靠的量。
+pub fn buffered_seconds() -> f64 {
+    f32::from_bits(QUEUED_MS.load(Ordering::Acquire)) as f64
+}
+
 /// 交接是否还在进行。
 pub fn handoff_active() -> bool {
     HANDOFF_LEFT.load(Ordering::Acquire) > 0
@@ -76,6 +82,9 @@ impl Ghost {
 }
 
 static GHOST: Mutex<Option<Arc<Ghost>>> = Mutex::new(None);
+/// 缓冲里还没播出去的音频还剩多少秒（f32 bits）。负数 = 不知道。
+/// 判断「这首歌到底播完没有」只能看它：容器上报的时长并不可靠。
+static QUEUED_MS: AtomicU32 = AtomicU32::new(0);
 
 // ===== 交融过渡：整套曲线照搬 candy-engine 的 AM_A_POINTS / AM_B_POINTS =====
 //
@@ -392,7 +401,9 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         c.ramp = 0.;
         return;
     }
-    let available = c.consumer.slots().min(out.len()) / 2 * 2;
+    let queued = c.consumer.slots();
+    QUEUED_MS.store(((queued as f32) / 96.).to_bits(), Ordering::Release);
+    let available = queued.min(out.len()) / 2 * 2;
     let done = c.shared.decoder_done.load(Ordering::Acquire);
     let short = available < out.len() && !done;
     let was_starved = c.shared.starved.swap(short, Ordering::Release);
@@ -464,7 +475,21 @@ unsafe extern "C" fn render(owner: *mut c_void, data: *mut f32, frames: i32, dev
         let duration = c.shared.duration.load();
         let position = c.shared.position(48000);
         if duration > 0.5 {
-            let remain = (duration - position).clamp(0., window_secs);
+            // 剩余时间不能只看「时长 - 位置」。容器上报的时长常常比真实音频短
+            // （VBR MP3 的头估算、FLAC 头里的帧数和实际不符），位置一到时长，
+            // 这里就把正在播的这首压到 -60 dB，而缓冲里其实还有几秒没播出去 ——
+            // 听感正是「末尾几秒被裁断，直接跳到下一首」。
+            // 取两者更小的：只有缓冲也空了，才承认它真的播完。
+            let queued = f32::from_bits(QUEUED_MS.load(Ordering::Acquire)) as f64;
+            let by_clock = (duration - position).clamp(0., window_secs);
+            // 取更大的一边：宁可晚一点让位，也绝不早——容器时长偏小时
+            // `duration - position` 会先归零，照它算就会把还有声音的尾巴压掉。
+            // 缓冲里有多少音频，就至少还能播多久，这是硬下限。
+            let remain = if queued >= 0. {
+                by_clock.max(queued.min(window_secs))
+            } else {
+                by_clock
+            };
             1. - remain / window_secs
         } else {
             0.

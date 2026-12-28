@@ -50,13 +50,14 @@ internal class DisplaySettings(context: Context) {
      * 屿灵智能过渡：一首歌收尾前把输出渐弱，切到下一首再渐强，接缝处不留空档。
      * 只有一种接法：屿灵 Crossfade，按滑块时长线性淡出、切歌后渐强。
      */
-    var transitionEnabled by mutableStateOf(store.getBoolean("transition-enabled",true))
-        private set
-    fun setTransition(enabled: Boolean) {
-        if(transitionEnabled==enabled) return
-        transitionEnabled=enabled
-        store.edit().putBoolean("transition-enabled",enabled).apply()
-    }
+    /**
+     * 屿灵智能过渡暂时下线：正式版先不提供，等内测版那套双声部做好、验稳了再放上来。
+     * 这里恒为 false，所以音频线程拿到的窗口永远是 0 —— 完全不淡、不提前，
+     * 一首歌播到最后一帧才换下一首。设置里的开关和滑杆也一并移除了。
+     */
+    val transitionEnabled: Boolean get() = false
+    /** 保留接口，避免残留调用点编译不过。暂时下线，不做任何事。 */
+    fun setTransition(@Suppress("UNUSED_PARAMETER") enabled: Boolean) = Unit
     // key 从 transition-seconds 换成 transition-overlap：0.5.171 那版默认 5 秒已经写进
     // 一批人的偏好里，继续用旧 key 会让新默认形同没改。
     var transitionSeconds by mutableIntStateOf(store.getInt("transition-overlap",10).coerceIn(3,12))
