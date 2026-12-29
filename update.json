@@ -1,5 +1,5 @@
 {
-  "version": "0.5.181",
-  "url": "https://aka.doubaocdn.com/s/SNYJXQsIYq",
-  "notes": "液态玻璃按钮与面板：三个角标按钮、设置面板、歌词设置面板换成实时渲染玻璃（边缘折射 + 微色散），页面内容保持原样"
+  "version": "0.5.182",
+  "url": "https://aka.doubaocdn.com/s/HbVx9GWqiV",
+  "notes": "液态玻璃只保留在「设置」面板，其余界面（角标按钮、账户窗、歌词设置、播放条）全部改回原磨砂材质"
 }
