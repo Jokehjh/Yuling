@@ -354,7 +354,7 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
   footer{padding:56px 0 44px}
 }
 </style>
-<!--@@MANIFEST@@{"version": "0.5.199", "url": "https://aka.doubaocdn.com/s/7usONXlWu6", "notes": "0.5.199\n· 修低频「电流声」：输出级换成本机前瞻限幅（1.33 ms 前瞻、左右联动，阈值以下逐位透明），取代原来逐采样的 tanh 硬削——之前 0.708 以上的峰值会被压成平顶，奇次谐波听感就是电流声\n· 补量增益默认从 +3 dB 归零（历史设置里存过的 +3 也会一次性归零），功率放大器不再推过 0 dBFS\n· 彻底移除「智能过渡 / 交叉过渡」全部遗留代码：前奏预解码、交接窗口、双路滤波混音、补跳定位、设置项与轮询全部删除，输出只剩单声部一条链\n· 其余功能（水波歌词、液态玻璃、低音合成）未改动"}@@/MANIFEST@@-->
+<!--@@MANIFEST@@{"version": "0.5.200", "url": "https://aka.doubaocdn.com/s/uGmVooCgGB", "notes": "0.5.200\n· 开屏换成羊年 / 2027 跨年版：红纸底、春联毛笔体金箔「2027」横批、天幕上 14 朵连芯炸开的烟花、满屏细金屑飘落，角标与文案全部金系；主按钮仍是干净的金色药丸\n· 开屏图标换成新年羊年图（只换开屏这一处，桌面 / 软件图标不变），已裁掉图自带的白框再满铺圆角，四周不留白边\n· 修「播完重播回到中间」：拖动进度条（或点歌词跳转）之后再自然播完，单曲循环会从这个秒数重放而不是从 0 开始。根因是切歌 / 重放路径沿用了上一次的起播位置，现已在自然播完、故障跳曲、播完再按播放三处清 0；顺序、列表循环、随机切下一首同样受益\n· 其余功能（水波歌词、液态玻璃、低音合成、低频限幅）未改动"}@@/MANIFEST@@-->
 </head>
 <body>
 
@@ -381,13 +381,13 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.199</p>
+        <p class="kicker">ANDROID MUSIC PLAYER · 0.5.200</p>
         <h1 class="serif">屿灵</h1>
         <p class="latin">YULING</p>
         <p class="lead">让每一首曲子，都有自己的位置。<br>本地曲库、三方登录、跟唱歌词、悬浮歌词，<em>一一安放</em>。</p>
         <p class="lead sub">开与不开网络，音乐都在。</p>
         <div class="actions">
-          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.199/Yuling-v0.5.199-open.apk" onclick="return yulingDownload(event)">下载 0.5.199</a>
+          <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.200/Yuling-v0.5.200-open.apk" onclick="return yulingDownload(event)">下载 0.5.200</a>
           <a class="pill" href="#features">看看它能做什么</a>
         </div>
         <p class="fine">Android 8.0 及以上 · arm64 · 约 41 MB · 与旧版同签名，可直接覆盖安装 · <a href="https://4mn06zfjx0bbm.doubao.link/app/app_17m0uetpudx" style="text-decoration:underline">打不开就走镜像站</a></p>
@@ -540,12 +540,12 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
         <div class="dlcard">
           <div class="top">
             <img src="assets/icon-360.png" alt="屿灵图标">
-            <div class="v">当前版本<strong>0.5.199</strong></div>
+            <div class="v">当前版本<strong>0.5.200</strong></div>
           </div>
 <p class="rel-notes">本次：· 粒子半径改按像素给：原来蝶翼鳞粉只有 0.1~0.5 像素，实际一个点都看不见<br>· 蝶翼鳞粉加到每片 110 颗，从翅根铺到翼缘，带上浮与闪烁<br>· 抖落微尘每片 30 颗，向外飘散后淡出，翅膀边缘不再是一条死线<br>· 头像外围微尘同步改像素口径，整圈都能看见<br>· 翼膜回落成纱面半透明，翅膀边界仍靠高对比勾边立住</p>
           <div class="btns">
-            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.199/Yuling-v0.5.199-open.apk" onclick="return yulingDownload(event)">下载 APK</a>
-            <a class="pill" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.199/Yuling-v0.5.199-open.apk" target="_blank" rel="noopener">GitHub 直链</a>
+            <a class="pill solid" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.200/Yuling-v0.5.200-open.apk" onclick="return yulingDownload(event)">下载 APK</a>
+            <a class="pill" href="https://github.com/Jokehjh/Yuling/releases/download/v0.5.200/Yuling-v0.5.200-open.apk" target="_blank" rel="noopener">GitHub 直链</a>
             <a class="pill" href="https://github.com/Jokehjh/Yuling/releases" target="_blank" rel="noopener">历史版本</a>
           </div>
           <p class="fine">首次安装需在系统设置里允许“安装未知应用”。若已装旧版，直接覆盖即可。下载慢或打不开时，可直接用上面的「下载 APK」（国内加速）或访问镜像站。</p>
@@ -747,7 +747,7 @@ footer{border-top:1px solid rgba(13,21,34,.07);padding:52px 0 66px;margin-top:30
    抓不到（网络/跨域/浏览器拦 Blob）就退回 GitHub 直链，保证一定能下。 */
 (function(){
   var CDN=(window.__YL&&window.__YL.url)||'https://aka.doubaocdn.com/s/VSNpd4jJSx';
-  var FALLBACK='https://github.com/Jokehjh/Yuling/releases/download/v0.5.199/Yuling-v0.5.199-open.apk';
+  var FALLBACK='https://github.com/Jokehjh/Yuling/releases/download/v0.5.200/Yuling-v0.5.200-open.apk';
   var NAME='屿灵-v'+((window.__YL&&window.__YL.version)||'0.5.165')+'.apk';
   window.yulingDownload=function(e){
     if(e) e.preventDefault();
